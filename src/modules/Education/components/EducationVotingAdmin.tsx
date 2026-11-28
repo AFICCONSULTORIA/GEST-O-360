@@ -36,12 +36,13 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 import { VotingService } from '../services/votingService';
-import { SchoolUnit, Candidate, CandidateRole, CANDIDATE_ROLE_LABELS, Election, VoteRecord, SchoolElectionStats, VoterSegment, VOTER_SEGMENT_LABELS } from '../types/voting';
+import { SchoolUnit, Candidate, CandidateRole, CANDIDATE_ROLE_LABELS, Election, VoteRecord, SchoolElectionStats } from '../types/voting';
 import { optimizeAvatarImage } from './EducationAvatar';
 import { VotingVotersRegistryTab } from './VotingVotersRegistryTab';
+import { VotingBulletinModal } from './VotingBulletinModal';
 import { showToast } from '../../../components/ui/Toast';
 
-export const EducationVotingAdmin: React.FC = () => {
+export const EducationVotingAdmin: React.FC<{ institutionName?: string; institutionLogoUrl?: string }> = ({ institutionName, institutionLogoUrl }) => {
   // Dados de estado
   const [schools, setSchools] = useState<SchoolUnit[]>([]);
   const [elections, setElections] = useState<Election[]>([]);
@@ -96,8 +97,9 @@ export const EducationVotingAdmin: React.FC = () => {
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Modal de Confirmação para Zerar Urna
+  // Modal de Confirmação para Zerar Urna e Boletim de Urna
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isBulletinOpen, setIsBulletinOpen] = useState(false);
 
   // Sincronização em Nuvem (Supabase) e Backup
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
@@ -482,7 +484,11 @@ DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.edu_voting_vote
   };
 
   const handlePrintBoletim = () => {
-    window.print();
+    if (!stats || schools.length === 0) {
+      showToast('Selecione uma escola com apuração disponível para gerar o Boletim de Urna.', 'warning');
+      return;
+    }
+    setIsBulletinOpen(true);
   };
 
   // --- Ações de Unidades Escolares ---
@@ -934,25 +940,6 @@ DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.edu_voting_vote
                 ))}
               </div>
             )}
-
-            {/* Distribuição por Segmento de Eleitores */}
-            <div className="pt-6 border-t border-neutral-100 dark:border-neutral-800">
-              <h5 className="text-xs font-black uppercase tracking-wider text-neutral-500 mb-3">
-                Distribuição de Participação por Segmento
-              </h5>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                {(Object.keys(VOTER_SEGMENT_LABELS) as VoterSegment[]).map(seg => (
-                  <div key={seg} className="p-3 rounded-2xl bg-neutral-50 dark:bg-neutral-800/40 border border-neutral-100 dark:border-neutral-800 text-center">
-                    <span className="text-base font-black text-neutral-900 dark:text-white">
-                      {stats.segmentDistribution[seg] || 0}
-                    </span>
-                    <p className="text-[10px] font-bold text-neutral-500 truncate mt-0.5">
-                      {VOTER_SEGMENT_LABELS[seg]}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       )}
@@ -2238,7 +2225,7 @@ DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.edu_voting_vote
           </div>
         )}
       </AnimatePresence>
-
+      {stats && <VotingBulletinModal isOpen={isBulletinOpen} onClose={() => setIsBulletinOpen(false)} school={schools.find(s => s.id === selectedSchoolId) || null} election={activeElection} stats={stats} institutionName={institutionName} institutionLogoUrl={institutionLogoUrl} />}
     </div>
   );
 };

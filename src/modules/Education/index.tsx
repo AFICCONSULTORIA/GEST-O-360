@@ -671,7 +671,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
                   exit={{ opacity: 0, y: -10 }}
                   transition={{ duration: 0.18 }}
                 >
-                  <EducationVotingAdmin />
+                  <EducationVotingAdmin institutionName={currentInstitution?.name} />
                 </motion.div>
               )}
 
