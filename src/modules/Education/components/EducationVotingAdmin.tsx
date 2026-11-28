@@ -40,6 +40,7 @@ import { SchoolUnit, Candidate, CandidateRole, CANDIDATE_ROLE_LABELS, Election, 
 import { optimizeAvatarImage } from './EducationAvatar';
 import { VotingVotersRegistryTab } from './VotingVotersRegistryTab';
 import { VotingBulletinModal } from './VotingBulletinModal';
+import { VotingAuditBulletinModal } from './VotingAuditBulletinModal';
 import { showToast } from '../../../components/ui/Toast';
 
 export const EducationVotingAdmin: React.FC<{ institutionName?: string; institutionLogoUrl?: string }> = ({ institutionName, institutionLogoUrl }) => {
@@ -100,6 +101,7 @@ export const EducationVotingAdmin: React.FC<{ institutionName?: string; institut
   // Modal de Confirmação para Zerar Urna e Boletim de Urna
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isBulletinOpen, setIsBulletinOpen] = useState(false);
+  const [isAuditBulletinOpen, setIsAuditBulletinOpen] = useState(false);
 
   // Sincronização em Nuvem (Supabase) e Backup
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
@@ -1417,15 +1419,24 @@ DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.edu_voting_vote
               </p>
             </div>
 
-            <div className="relative w-full sm:w-72">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" size={16} />
-              <input
-                type="text"
-                placeholder="Buscar por CPF ou Código..."
-                value={searchAudit}
-                onChange={(e) => setSearchAudit(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-              />
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+              <div className="relative w-full sm:w-64">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" size={16} />
+                <input
+                  type="text"
+                  placeholder="Buscar por CPF ou Código..."
+                  value={searchAudit}
+                  onChange={(e) => setSearchAudit(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAuditBulletinOpen(true)}
+                className="px-4 py-2.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer hover:bg-neutral-800 shadow-sm shrink-0"
+              >
+                <Printer size={15} /> Boletim de Auditoria
+              </button>
             </div>
           </div>
 
@@ -2226,6 +2237,7 @@ DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.edu_voting_vote
         )}
       </AnimatePresence>
       {stats && <VotingBulletinModal isOpen={isBulletinOpen} onClose={() => setIsBulletinOpen(false)} school={schools.find(s => s.id === selectedSchoolId) || null} election={activeElection} stats={stats} institutionName={institutionName} institutionLogoUrl={institutionLogoUrl} />}
+      <VotingAuditBulletinModal isOpen={isAuditBulletinOpen} onClose={() => setIsAuditBulletinOpen(false)} school={schools.find(s => s.id === selectedSchoolId) || null} election={activeElection} votes={filteredVotes} institutionName={institutionName} institutionLogoUrl={institutionLogoUrl} filterQuery={searchAudit.trim() || undefined} />
     </div>
   );
 };

@@ -93,8 +93,17 @@ function mapSchoolToDb(school: SchoolUnit) {
   };
 }
 
-function mapElectionFromDb(row: any): Election {
+function normalizeElectionPeriod(election: Election): Election {
+  const fixText = (text: string) => text.replace(/2027\s*\/\s*2029/g, '2027/2028');
   return {
+    ...election,
+    title: fixText(election.title || ''),
+    description: fixText(election.description || '')
+  };
+}
+
+function mapElectionFromDb(row: any): Election {
+  return normalizeElectionPeriod({
     id: row.id,
     title: row.title,
     description: row.description || '',
@@ -109,7 +118,7 @@ function mapElectionFromDb(row: any): Election {
       ? row.allowed_segments 
       : ['responsavel', 'aluno', 'professor', 'funcionario', 'comunidade'],
     createdAt: row.created_at
-  };
+  });
 }
 
 function mapElectionToDb(election: Election) {
@@ -522,7 +531,7 @@ export class VotingService {
       try {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return JSON.parse(JSON.stringify(parsed));
+          return (JSON.parse(JSON.stringify(parsed)) as Election[]).map(normalizeElectionPeriod);
         }
       } catch (e) {
         console.error('Erro ao ler eleições:', e);
