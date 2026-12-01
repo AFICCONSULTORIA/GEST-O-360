@@ -398,12 +398,12 @@ export const SettingsModule = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap gap-4 justify-between items-center">
         <div>
           <h2 className="text-2xl font-black text-neutral-900 dark:text-neutral-100">Configurações</h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">Gerencie os usuários, instituições e permissões.</p>
         </div>
-        <div className="flex bg-neutral-100 dark:bg-neutral-800 p-1 rounded-2xl">
+        <div className="flex flex-wrap bg-neutral-100 dark:bg-neutral-800 p-1 rounded-2xl">
           <button 
             onClick={() => setActiveTab('users')}
             className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${activeTab === 'users' ? 'bg-white dark:bg-neutral-900 shadow-sm text-neutral-900 dark:text-white' : 'text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300'}`}

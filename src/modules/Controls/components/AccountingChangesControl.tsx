@@ -912,7 +912,7 @@ export const AccountingChangesControl: React.FC<AccountingChangesControlProps> =
           <button
             type="button"
             onClick={() => setAccountingMode('livro')}
-            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider sm:whitespace-nowrap transition-all cursor-pointer ${
               accountingMode === 'livro'
                 ? 'bg-white dark:bg-neutral-700 text-indigo-600 dark:text-indigo-300 shadow-sm'
                 : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
@@ -925,7 +925,7 @@ export const AccountingChangesControl: React.FC<AccountingChangesControlProps> =
           <button
             type="button"
             onClick={() => setAccountingMode('src')}
-            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider sm:whitespace-nowrap transition-all cursor-pointer ${
               accountingMode === 'src'
                 ? 'bg-white dark:bg-neutral-700 text-indigo-600 dark:text-indigo-300 shadow-sm'
                 : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
@@ -938,7 +938,7 @@ export const AccountingChangesControl: React.FC<AccountingChangesControlProps> =
           <button
             type="button"
             onClick={() => setAccountingMode('suplementacao')}
-            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider sm:whitespace-nowrap transition-all cursor-pointer ${
               accountingMode === 'suplementacao'
                 ? 'bg-white dark:bg-neutral-700 text-indigo-600 dark:text-indigo-300 shadow-sm'
                 : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-white'

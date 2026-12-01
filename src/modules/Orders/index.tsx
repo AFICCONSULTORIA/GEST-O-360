@@ -92,12 +92,12 @@ const OrdersModule = ({ orders, onAdd, onEdit, setOrders }: { orders: OrderItem[
 
   return (
     <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-500">
-      <div className="flex justify-between items-center bg-white dark:bg-neutral-900 p-6 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm">
+      <div className="flex flex-wrap gap-4 justify-between items-center bg-white dark:bg-neutral-900 p-6 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm">
         <div>
           <h2 className="text-2xl font-bold dark:text-neutral-100">Central de Pedidos</h2>
           <p className="text-neutral-500 dark:text-neutral-400 text-sm">Gerencie suprimentos (Abrange) e veículos/serviços (GTF).</p>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3">
           <select
             className="bg-white dark:bg-neutral-800 border border-neutral-100 dark:border-neutral-700 px-4 py-3 rounded-2xl text-sm outline-none dark:text-neutral-100 min-w-[200px]"
             value={requesterFilter}

@@ -3383,7 +3383,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       </div>
 
       {/* 3. Barra de Pesquisa e Ações Clean (Opções e Tabelas centralizadas em Janela Popup) */}
-      <div className="bg-white dark:bg-neutral-900 p-3.5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+      <div className="bg-white dark:bg-neutral-900 p-3.5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm flex flex-col 2xl:flex-row items-stretch 2xl:items-center justify-between gap-3">
         {/* Pesquisa & Filtros */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1">
           <div className="relative flex-1">

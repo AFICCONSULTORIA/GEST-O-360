@@ -123,7 +123,7 @@ const ControlsModule = ({
           </div>
         </div>
 
-        <div className="flex bg-neutral-100 dark:bg-neutral-800 p-1.5 rounded-2xl gap-1 w-full md:w-auto">
+        <div className="flex flex-wrap bg-neutral-100 dark:bg-neutral-800 p-1.5 rounded-2xl gap-1 w-full md:w-auto">
           {navigationTabs.map(tab => (
             <button
               key={tab.id}

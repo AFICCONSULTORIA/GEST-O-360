@@ -335,7 +335,7 @@ export const AdministracaoModule: React.FC<AdministracaoModuleProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Card 1: Recursos Humanos */}
         <div className="bg-white dark:bg-[#171717] border border-neutral-100 dark:border-neutral-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between">
-          <div className="flex justify-between items-start mb-4">
+          <div className="flex flex-wrap gap-2 justify-between items-start mb-4">
             <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400">
               <Users size={18} />
               <h3 className="text-sm font-bold uppercase tracking-widest">Recursos Humanos</h3>
@@ -349,7 +349,7 @@ export const AdministracaoModule: React.FC<AdministracaoModuleProps> = ({
 
         {/* Card 2: Frota */}
         <div className="bg-white dark:bg-[#171717] border border-neutral-100 dark:border-neutral-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between">
-          <div className="flex justify-between items-start mb-4">
+          <div className="flex flex-wrap gap-2 justify-between items-start mb-4">
             <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400">
               <Car size={18} />
               <h3 className="text-sm font-bold uppercase tracking-widest">Controle de Frota</h3>
@@ -368,7 +368,7 @@ export const AdministracaoModule: React.FC<AdministracaoModuleProps> = ({
 
         {/* Card 3: Almoxarifado */}
         <div className="bg-white dark:bg-[#171717] border border-neutral-100 dark:border-neutral-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between">
-          <div className="flex justify-between items-start mb-4">
+          <div className="flex flex-wrap gap-2 justify-between items-start mb-4">
             <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400">
               <Box size={18} />
               <h3 className="text-sm font-bold uppercase tracking-widest">Almoxarifado</h3>

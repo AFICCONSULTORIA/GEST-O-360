@@ -103,7 +103,7 @@ const CalendarModule = ({ obligations, onAttach }: { obligations: any[], onAttac
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ delay: i * 0.1 }}
-            className="bg-white dark:bg-neutral-900 p-6 rounded-2xl border border-neutral-100 dark:border-neutral-800 flex items-center justify-between group hover:shadow-md transition-all"
+            className="bg-white dark:bg-neutral-900 p-6 rounded-2xl border border-neutral-100 dark:border-neutral-800 flex flex-wrap gap-4 items-center justify-between group hover:shadow-md transition-all"
           >
             <div className="flex items-center gap-6">
               <div className="flex flex-col items-center justify-center w-16 h-16 bg-neutral-50 dark:bg-neutral-800 rounded-2xl border border-neutral-100 dark:border-neutral-700">

@@ -410,3 +410,7 @@ html.emag-readable-spacing body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* Fundo de modais: ignora a margem herdada de space-y-*, que deixava uma faixa descoberta */
+#conteudo .fixed.inset-0:not([class*="m-auto"]) {
+  margin: 0;
+}

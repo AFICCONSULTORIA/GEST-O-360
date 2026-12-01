@@ -1034,7 +1034,7 @@ const PNTPModule = ({ selectedYear }: { selectedYear: string }) => {
       {/* ----------------------------------------------------
           TABS NAV BAR
          ---------------------------------------------------- */}
-      <div className="flex border-b border-neutral-200 dark:border-neutral-800">
+      <div className="flex flex-wrap border-b border-neutral-200 dark:border-neutral-800">
         {[
           { id: 'radar', label: 'Indicadores & Evidências', icon: Globe },
           { id: 'simulator', label: 'Simulador de Selo', icon: Sparkles },

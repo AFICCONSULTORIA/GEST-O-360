@@ -77,7 +77,11 @@ import { motion, AnimatePresence } from 'motion/react';
 // Extracted subcomponents
 const Gestao360Copilot = lazy(() => import('./components/AI/Gestao360Copilot').then(m => ({ default: m.Gestao360Copilot })));
 import { LogoCompass } from './components/LogoCompass';
-import { SidebarItem } from './components/SidebarItem';
+import { AppShell } from './components/navigation/AppShell';
+import { ModuleLoading } from './components/navigation/ModuleLoading';
+import { HomeHub } from './components/navigation/HomeHub';
+import { useAppNavigation } from './components/navigation/useAppNavigation';
+import { canAccessView, type NavAlert } from './components/navigation/navigationItems';
 const Dashboard = lazy(() => import('./components/Dashboard').then(m => ({ default: m.Dashboard })));
 const MayorDashboard = lazy(() => import('./components/MayorDashboard').then(m => ({ default: m.MayorDashboard })));
 const SalesLandingPage = lazy(() => import('./components/SalesLandingPage').then(m => ({ default: m.SalesLandingPage })));
@@ -109,7 +113,7 @@ import {
 // Mocks
 import {
   MOCK_DOCUMENTS, MOCK_ORDERS, MOCK_CONTROLS, COMPLIANCE_DATA, DEPT_DISTRIBUTION,
-  COLORS, getComplianceDataForYear, NAVBAR_CATEGORIES, AVAILABLE_PERMISSIONS,
+  COLORS, getComplianceDataForYear, AVAILABLE_PERMISSIONS,
   MOCK_INSTITUTIONS, MOCK_USERS, MOCK_COMPANIES, MOCK_TEMPLATES
 } from './lib/mockData'; import { bestEffort } from './lib/logger';
 
@@ -332,6 +336,7 @@ export default function App() {
       // Sincroniza estado da prefeitura com o histórico do navegador (botões Voltar/Avançar)
       const handlePopState = async () => {
         const sub = getSubdomain();
+        if (sub === subdomain) return; // navegação entre telas do mesmo município
         if (sub) {
           const inst = await fetchInstitutionBySubdomain(sub);
           setCurrentInstitution(inst);
@@ -640,11 +645,8 @@ export default function App() {
   const [editingControl, setEditingControl] = React.useState<CheckItem | null>(null);
   const [viewingControl, setViewingControl] = React.useState<CheckItem | null>(null);
   const [viewingHistory, setViewingHistory] = React.useState<CheckItem | null>(null);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
-  const [isNotificationsOpen, setIsNotificationsOpen] = React.useState(false);
-  const [isProfileOpen, setIsProfileOpen] = React.useState(false);
-  const [expandedCategory, setExpandedCategory] = React.useState<string | null>(null);
-  const [notifications, setNotifications] = React.useState<{ id: number; text: string; type: string; read: boolean }[]>([]);
+  const [isSearchOpen, setIsSearchOpen] = React.useState(false);
+  const [notifications, setNotifications] = React.useState<NavAlert[]>([]);
   const [obligations, setObligations] = React.useState([
     { id: 1, title: 'RREO - 5º Bimestre (LRF)', date: '2026-11-30', status: 'pending', priority: 'high' },
     { id: 2, title: 'APLIC/TCE - Remessa Mensal', date: '2026-11-15', status: 'pending', priority: 'high' },
@@ -654,14 +656,14 @@ export default function App() {
 
   // Atualiza notificações reais baseadas nos alertas operacionais do município
   React.useEffect(() => {
-    const dynamicAlerts: { id: number; text: string; type: string; read: boolean }[] = [];
+    const dynamicAlerts: NavAlert[] = [];
     const urgentControls = controls.filter(c => c.status === 'urgent' || c.status === 'pending');
     if (urgentControls.length > 0) {
       dynamicAlerts.push({
         id: 101,
         text: `${urgentControls.length} controle(s) interno(s) pendente(s) ou urgente(s)`,
         type: 'warning',
-        read: false
+        view: 'controls'
       });
     }
     const pendingOrders = orders.filter(o => o.status === 'Pendente' || o.status === 'Em Cotação');
@@ -670,7 +672,7 @@ export default function App() {
         id: 102,
         text: `${pendingOrders.length} pedido(s) de compra aguardando andamento`,
         type: 'info',
-        read: false
+        view: 'orders'
       });
     }
     if (pendingReportsCount > 0) {
@@ -678,7 +680,7 @@ export default function App() {
         id: 103,
         text: `${pendingReportsCount} nova(s) denúncia(s) ambiental(is) aguardando análise`,
         type: 'warning',
-        read: false
+        view: 'meio_ambiente'
       });
     }
     setNotifications(dynamicAlerts);
@@ -692,30 +694,11 @@ export default function App() {
   React.useEffect(() => {
 
   }, [currentUser]);
-  const [recentViews, setRecentViews] = React.useState<View[]>([]);
-
-  // Carrega os acessos recentes quando o usuário logar
-  React.useEffect(() => {
-    if (currentUser?.id) {
-      const saved = localStorage.getItem(`gestao360-recent-views-${currentUser.id}`);
-      if (saved) {
-        setRecentViews(JSON.parse(saved));
-      } else {
-        setRecentViews([]);
-      }
-    }
-  }, [currentUser?.id]);
-
-  // Salva o acesso recente sempre que mudar de view (atrelado ao usuário)
-  React.useEffect(() => {
-    if (activeView !== 'home' && currentUser?.id) {
-      setRecentViews(prev => {
-        const updated = [activeView, ...prev.filter(v => v !== activeView)].slice(0, 8);
-        localStorage.setItem(`gestao360-recent-views-${currentUser.id}`, JSON.stringify(updated));
-        return updated;
-      });
-    }
-  }, [activeView, currentUser?.id]);
+  const navigation = useAppNavigation({
+    enabled: isAuthenticated && !isSuperAdminPortal && !loadingInstitution,
+    activeView, setActiveView, currentUser, currentInstitution,
+  });
+  const visibleAlerts = notifications.filter(n => !n.view || canAccessView(currentUser, currentInstitution, n.view));
 
   // Atalho direto e imediato para o Formulário Público de Declaração / Presença via QR Code
   // Roda antes de loadingInstitution, isSuperAdminPortal ou qualquer redirecionamento (essencial para iPhone/Safari)
@@ -1546,275 +1529,23 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Top Navbar Component */}
-        <div className="flex-1 flex flex-col min-h-dvh print:min-h-0 print:h-auto print:block relative z-10 transition-all duration-300 w-full overflow-x-hidden print:overflow-visible bg-neutral-50 dark:bg-neutral-950">
-          <nav className="bg-white dark:bg-neutral-900 border-b border-neutral-100 dark:border-neutral-800 sticky top-0 z-40 transition-colors shadow-sm w-full print:hidden">
-            <div className="max-w-[1400px] mx-auto px-6">
-              <div className="flex items-center justify-between h-20">
-                <div className="flex items-center gap-10">
-                  <div className="flex items-center gap-3 cursor-pointer group" onClick={() => setActiveView('home')}>
-                    <div className="bg-white dark:bg-neutral-950 text-neutral-900 dark:text-white p-2 rounded-xl border border-neutral-100 dark:border-neutral-800 shadow-sm group-hover:scale-110 transition-transform flex items-center justify-center">
-                      <LogoCompass size={24} />
-                    </div>
-                    <div>
-                      <h1 className="text-xl font-black tracking-tight leading-none italic dark:text-white">Gestão <span className="text-neutral-400 font-normal">360</span></h1>
-                    </div>
-                  </div>
-
-                  {/* Desktop Navigation */}
-                  <div className="hidden lg:flex items-center gap-2">
-                    {NAVBAR_CATEGORIES.map((category) => {
-                      const allowedItems = category.items.filter(
-                        item => hasPermission(currentUser, item.id as View, 'view') && isInstitutionModuleActive(currentInstitution, item.id)
-                      );
-                      if (allowedItems.length === 0) return null;
-                      const isActiveCategory = allowedItems.some(i => i.id === activeView);
-
-                      return (
-                        <div key={category.id} className="relative">
-                          <button
-                            onClick={() => setExpandedCategory(expandedCategory === category.id ? null : category.id)}
-                            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm transition-colors ${isActiveCategory
-                                ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 shadow-md'
-                                : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white'
-                              }`}
-                          >
-                            <category.icon size={16} />
-                            {category.label}
-                            <ChevronRight size={14} className={`transition-transform duration-200 ${expandedCategory === category.id ? 'rotate-90' : ''}`} />
-                          </button>
-
-                          <AnimatePresence>
-                            {expandedCategory === category.id && (
-                              <>
-                                <div className="fixed inset-0 z-30" onClick={() => setExpandedCategory(null)} />
-                                <motion.div
-                                  initial={{ opacity: 0, scale: 0.95, y: -10 }}
-                                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                                  exit={{ opacity: 0, scale: 0.95, y: -10 }}
-                                  transition={{ duration: 0.15 }}
-                                  className="absolute left-0 mt-2 w-max min-w-[240px] z-40"
-                                >
-                                  <div className="pt-2">
-                                    <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-100 dark:border-neutral-800 shadow-xl overflow-hidden relative z-40 p-2">
-                                      {allowedItems.map((item) => (
-                                        <button
-                                          key={item.id}
-                                          onClick={() => {
-                                            setActiveView(item.id as View);
-                                            setExpandedCategory(null);
-                                          }}
-                                          className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-bold transition-all relative whitespace-nowrap ${activeView === item.id
-                                              ? 'bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-white'
-                                              : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white'
-                                            }`}
-                                        >
-                                          <item.icon size={16} className="shrink-0" />
-                                          {item.label}
-                                          {item.id === 'meio_ambiente' && pendingReportsCount > 0 && (
-                                            <span className="ml-auto bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[20px] text-center shadow-sm">
-                                              {pendingReportsCount}
-                                            </span>
-                                          )}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                </motion.div>
-                              </>
-                            )}
-                          </AnimatePresence>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 sm:gap-4">
-                  <VersionBadge variant="navbar" className="hidden sm:inline-flex" />
-                  {isDemoEnvironment(currentInstitution) && (
-                    <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20 shadow-sm">
-                      <Sparkles size={13} className="text-amber-500" /> Demonstração
-                    </span>
-                  )}
-                  {currentUser && (
-                    <button
-                      onClick={() => { setIsChangingPassword(true); setForcePasswordChange(false); }}
-                      className="hidden sm:flex items-center gap-2 mr-2 px-3 py-1.5 bg-neutral-50 hover:bg-neutral-100 dark:bg-neutral-800 dark:hover:bg-neutral-700 rounded-full border border-neutral-100 dark:border-neutral-700 transition-colors text-left"
-                      title="Alterar Senha"
-                    >
-                      <UserCircle size={16} className="text-neutral-500 dark:text-neutral-400" />
-                      <div className="flex flex-col text-left">
-                        <span className="text-[11px] font-bold leading-none text-neutral-900 dark:text-white truncate max-w-[120px]">{currentUser.name || currentUser.email}</span>
-                        <span className="text-[9px] leading-none text-neutral-500 dark:text-neutral-400 mt-0.5">{currentUser.role}</span>
-                      </div>
-                    </button>
-                  )}
-                  {/* Hamburger Button for Mobile */}
-                  <button
-                    onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-                    className="lg:hidden p-2.5 rounded-xl transition-all text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"
-                    title="Menu"
-                  >
-                    <Menu size={20} />
-                  </button>
-                  <button
-                    onClick={() => setDarkMode(!darkMode)}
-                    className="p-2.5 rounded-xl transition-all text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"
-                    title={darkMode ? "Mudar para Modo Claro" : "Mudar para Modo Escuro"}
-                  >
-                    {darkMode ? <Sun size={20} /> : <Moon size={20} />}
-                  </button>
-                  {hasPermission(currentUser, 'settings', 'view') && (
-                    <button
-                      onClick={() => setActiveView('settings')}
-                      className={`p-2.5 rounded-xl transition-all ${activeView === 'settings'
-                          ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 shadow-md'
-                          : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white'
-                        }`}
-                      title="Configurações e Usuários"
-                    >
-                      <Settings size={20} />
-                    </button>
-                  )}
-                  <button
-                    onClick={() => window.dispatchEvent(new CustomEvent('gestao360:open_announcements'))}
-                    className="p-2.5 rounded-xl transition-all text-neutral-500 hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-500/10 dark:hover:text-amber-400 cursor-pointer"
-                    title="Comunicados Oficiais AFIC"
-                  >
-                    <Bell size={20} />
-                  </button>
-                  <button
-                    onClick={() => setActiveView('support')}
-                    className={`p-2.5 rounded-xl transition-all ${activeView === 'support'
-                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
-                        : 'text-neutral-500 hover:bg-emerald-50 hover:text-emerald-600 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-400'
-                      }`}
-                    title="Suporte & Ajuda"
-                  >
-                    <LifeBuoy size={20} />
-                  </button>
-                  <a
-                    href="/"
-                    className="p-2.5 rounded-xl transition-all text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"
-                    title="Voltar à Página Inicial"
-                  >
-                    <Home size={20} />
-                  </a>
-                  <button
-                    onClick={handleLogout}
-                    className="hidden sm:block p-2.5 rounded-xl transition-all text-neutral-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400 cursor-pointer"
-                    title="Sair"
-                  >
-                    <LogOut size={20} />
-                  </button>
-                </div>
-
-              </div>
-            </div>
-
-            {/* Mobile Navigation Drawer */}
-            <AnimatePresence>
-              {isMobileMenuOpen && (
-                <>
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className="fixed inset-0 bg-neutral-900/60 backdrop-blur-sm z-40 lg:hidden print:hidden"
-                  />
-                  <motion.div
-                    initial={{ x: '-100%' }}
-                    animate={{ x: 0 }}
-                    exit={{ x: '-100%' }}
-                    transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                    className="fixed top-0 left-0 bottom-0 w-[280px] bg-white dark:bg-neutral-900 z-50 shadow-2xl flex flex-col lg:hidden print:hidden"
-                  >
-                    <div className="p-6 border-b border-neutral-100 dark:border-neutral-800 flex justify-between items-center">
-                      <div className="flex items-center gap-3">
-                        <div className="bg-emerald-500 text-white p-2 rounded-xl">
-                          <LogoCompass size={20} />
-                        </div>
-                        <h2 className="text-lg font-black italic dark:text-white">Gestão <span className="text-neutral-400 font-normal">360</span></h2>
-                      </div>
-                      <button onClick={() => setIsMobileMenuOpen(false)} className="text-neutral-400 hover:text-neutral-900 dark:hover:text-white">
-                        <X size={20} />
-                      </button>
-                    </div>
-                    <div className="flex-1 overflow-y-auto p-4 space-y-6">
-                      {NAVBAR_CATEGORIES.map((category) => {
-                        const allowedItems = category.items.filter(
-                          item => hasPermission(currentUser, item.id as View, 'view') && isInstitutionModuleActive(currentInstitution, item.id)
-                        );
-                        if (allowedItems.length === 0) return null;
-
-                        return (
-                          <div key={category.id} className="space-y-2">
-                            <h3 className="px-3 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500 flex items-center gap-2">
-                              <category.icon size={12} /> {category.label}
-                            </h3>
-                            <div className="space-y-1">
-                              {allowedItems.map((item) => (
-                                <button
-                                  key={item.id}
-                                  onClick={() => {
-                                    setActiveView(item.id as View);
-                                    setIsMobileMenuOpen(false);
-                                  }}
-                                  className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm font-bold transition-all ${activeView === item.id
-                                      ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 shadow-md'
-                                      : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-white'
-                                    }`}
-                                >
-                                  <item.icon size={16} />
-                                  {item.label}
-                                  {item.id === 'meio_ambiente' && pendingReportsCount > 0 && (
-                                    <span className="ml-auto bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[20px] text-center shadow-sm">
-                                      {pendingReportsCount}
-                                    </span>
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-
-                    {/* Mobile Drawer Footer (User & Logout) */}
-                    <div className="p-4 border-t border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-900/50">
-                      <div className="flex items-center justify-between mb-3 px-1">
-                        <span className="text-[10px] text-neutral-400 font-bold uppercase tracking-wider">Gestão 360</span>
-                        <VersionBadge variant="navbar" />
-                      </div>
-                      {currentUser && (
-                        <div className="flex items-center gap-3 px-3 py-2 mb-3">
-                          <div className="w-10 h-10 rounded-full bg-neutral-200 dark:bg-neutral-700 flex items-center justify-center shrink-0">
-                            <UserCircle size={20} className="text-neutral-500 dark:text-neutral-400" />
-                          </div>
-                          <div className="flex flex-col overflow-hidden">
-                            <span className="text-sm font-bold text-neutral-900 dark:text-white truncate">{currentUser.name || currentUser.email}</span>
-                            <span className="text-xs text-neutral-500 dark:text-neutral-400 truncate">{currentUser.role}</span>
-                          </div>
-                        </div>
-                      )}
-                      <button
-                        onClick={handleLogout}
-                        className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 dark:text-rose-400 rounded-xl font-bold transition-colors cursor-pointer"
-                      >
-                        <LogOut size={18} />
-                        Sair do Sistema
-                      </button>
-                    </div>
-                  </motion.div>
-                </>
-              )}
-            </AnimatePresence>
-          </nav>
-
-          <div className="flex-1 overflow-y-auto w-full relative z-10 custom-scrollbar print:overflow-visible print:h-auto">
-            <main className="min-h-full p-6 lg:p-10 pb-20 print:p-0 print:pb-0">
+        <AppShell
+          navigation={navigation}
+          activeView={activeView}
+          currentUser={currentUser}
+          currentInstitution={currentInstitution}
+          alerts={visibleAlerts}
+          badges={{ meio_ambiente: pendingReportsCount }}
+          darkMode={darkMode}
+          searchOpen={isSearchOpen}
+          onSearchOpenChange={setIsSearchOpen}
+          onNavigate={setActiveView}
+          onToggleTheme={() => setDarkMode(!darkMode)}
+          onChangePassword={() => { setIsChangingPassword(true); setForcePasswordChange(false); }}
+          onLogout={handleLogout}
+        >
+          <div className="flex-1 overflow-y-auto w-full custom-scrollbar print:overflow-visible print:h-auto">
+            <main id="conteudo" tabIndex={-1} className="outline-none min-h-full p-4 sm:p-6 lg:p-8 pb-24 lg:pb-24 print:p-0 print:pb-0">
               <div className="max-w-[1400px] mx-auto w-full">
                 <DemoModuleBanner activeView={activeView} currentInstitution={currentInstitution} />
                 {/* View Content */}
@@ -1826,7 +1557,7 @@ export default function App() {
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.2 }}
                   >
-
+                    <React.Suspense fallback={<ModuleLoading />}>
                     {activeView === 'patrimonio' && (
                       <PatrimonioModule
                         items={patrimonioItems}
@@ -1926,7 +1657,7 @@ export default function App() {
                         onAdd={async (newOrder) => {
                           const order = { ...newOrder, id: crypto.randomUUID() } as OrderItem;
                           setOrders([order, ...orders]);
-                          setNotifications([{ id: Date.now(), text: `Novo pedido recebido de ${order.requester}`, type: 'info', read: false }, ...notifications]);
+                          setNotifications([{ id: Date.now(), text: `Novo pedido recebido de ${order.requester}`, type: 'info', view: 'orders' }, ...notifications]);
                           showToast('Pedido registrado com sucesso!', 'success');
 
                           await supabase.from('orders').insert({
@@ -1957,72 +1688,18 @@ export default function App() {
                       />
                     )}
                     {activeView === 'home' && (
-                      <div className="w-full max-w-[1400px] mx-auto px-6 py-12 relative z-10 animate-in fade-in duration-500">
-                        <div className="mb-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-                          <div>
-                            <h2 className="text-3xl font-black text-neutral-900 dark:text-white tracking-tight">
-                              {recentViews.length > 0 ? 'Acessados Recentemente' : 'Acesso Rápido'}
-                            </h2>
-                            <p className="text-neutral-500 dark:text-neutral-400 mt-2">
-                              {recentViews.length > 0 ? 'Suas ferramentas mais utilizadas recentemente.' : 'Selecione um módulo para começar.'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 relative z-10">
-                          {(() => {
-                            // Flatten all allowed items
-                            const allAllowedItems = NAVBAR_CATEGORIES.flatMap(category =>
-                              category.items
-                                .filter(item => hasPermission(currentUser, item.id as View, 'view') && isInstitutionModuleActive(currentInstitution, item.id))
-                                .map(item => ({ ...item, categoryLabel: category.label }))
-                            );
-
-                            // If no recent views, show all allowed items
-                            let itemsToDisplay = allAllowedItems;
-
-                            if (recentViews.length > 0) {
-                              // Map recentViews to items, maintaining order
-                              itemsToDisplay = recentViews
-                                .map(viewId => allAllowedItems.find(item => item.id === viewId))
-                                .filter((item): item is typeof allAllowedItems[0] => item !== undefined);
-
-                              // If recent views somehow yielded no allowed items, fallback to all allowed
-                              if (itemsToDisplay.length === 0) {
-                                itemsToDisplay = allAllowedItems;
-                              }
-                            }
-
-                            return itemsToDisplay.map(item => (
-                              <button
-                                key={item.id}
-                                onClick={() => setActiveView(item.id as View)}
-                                className="group flex flex-col text-left p-6 bg-white dark:bg-neutral-900 rounded-[32px] shadow-sm border border-neutral-100 dark:border-neutral-800 hover:shadow-2xl hover:-translate-y-1 transition-all duration-300 relative overflow-hidden"
-                              >
-                                <div className="absolute top-0 right-0 w-32 h-32 bg-neutral-50 dark:bg-neutral-800/50 rounded-bl-[100px] -z-10 transition-transform duration-500 group-hover:scale-110" />
-
-                                <div className="w-14 h-14 rounded-2xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center mb-6 text-neutral-500 dark:text-neutral-400 group-hover:bg-neutral-900 group-hover:text-white dark:group-hover:bg-white dark:group-hover:text-neutral-900 transition-colors shadow-inner">
-                                  <item.icon size={24} />
-                                </div>
-
-                                <h3 className="text-lg font-black text-neutral-900 dark:text-white mb-1 group-hover:text-neutral-700 dark:group-hover:text-neutral-200 transition-colors">
-                                  {item.label}
-                                </h3>
-                                <p className="text-[11px] font-bold uppercase tracking-widest text-neutral-400">
-                                  {item.categoryLabel}
-                                </p>
-                              </button>
-                            ));
-                          })()}
-                        </div>
-
-
-                        {/* Minimal watermark background */}
-                        <div className="fixed bottom-0 right-0 p-12 pointer-events-none opacity-[0.06] dark:opacity-10 z-0 flex items-center scale-50 origin-bottom-right">
-                          <LogoCompass size={160} className="text-neutral-900 dark:text-white mr-8" />
-                          <h1 className="text-[140px] font-black tracking-tight leading-none italic text-neutral-900 dark:text-white">Gestão <span className="font-normal">360</span></h1>
-                        </div>
-                      </div>
+                      <HomeHub
+                        userName={currentUser?.name}
+                        institutionName={currentInstitution?.name}
+                        categories={navigation.categories}
+                        items={navigation.items}
+                        recentViews={navigation.recentViews}
+                        favorites={navigation.favorites}
+                        alerts={visibleAlerts}
+                        onNavigate={setActiveView}
+                        onToggleFavorite={navigation.toggleFavorite}
+                        onOpenSearch={() => setIsSearchOpen(true)}
+                      />
                     )}
                     {activeView === 'mayor' && (
                       <MayorDashboard darkMode={darkMode} userName={currentUser?.name} />
@@ -2129,6 +1806,7 @@ export default function App() {
                         </button>
                       </div>
                     )}
+                    </React.Suspense>
                   </motion.div>
                 </AnimatePresence>
               </div>
@@ -2145,6 +1823,7 @@ export default function App() {
           />
 
           {/* Copiloto Nativo com IA - Agente de Suporte e Tarefas do Gestão 360 */}
+          <React.Suspense fallback={null}>
           <Gestao360Copilot
             activeView={activeView}
             institutionName={currentInstitution?.name}
@@ -2160,8 +1839,9 @@ export default function App() {
             }}
             onToggleTheme={() => setDarkMode(prev => !prev)}
           />
+          </React.Suspense>
 
-        </div>
+        </AppShell>
       </div>
     </div>
   );
