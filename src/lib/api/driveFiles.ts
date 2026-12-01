@@ -60,19 +60,9 @@ export interface DriveListResponse {
 export const MAX_DIRECT_UPLOAD_MB = 3;
 export const MAX_DIRECT_UPLOAD_BYTES = MAX_DIRECT_UPLOAD_MB * 1024 * 1024;
 
-export async function listDriveFiles(params: {
-  institutionId: string;
-  category?: string;
-  search?: string;
-}): Promise<DriveListResponse> {
+export async function listDriveFiles(params: { institutionId: string }): Promise<DriveListResponse> {
   const url = new URL('/api/drive/files', window.location.origin);
   url.searchParams.set('institutionId', params.institutionId || 'inst_1');
-  if (params.category && params.category !== 'Todas') {
-    url.searchParams.set('category', params.category);
-  }
-  if (params.search?.trim()) {
-    url.searchParams.set('search', params.search.trim());
-  }
 
   const headers = await getApiAuthHeaders();
   const resp = await fetch(url.toString(), { method: 'GET', headers });
@@ -106,9 +96,8 @@ export async function uploadDriveFile(params: {
   file: File;
   institutionId: string;
   institutionName: string;
-  category: string;
+  /** Pasta de destino (null = raiz). folder_category é derivado no servidor. */
   folderId?: string | null;
-  targetDriveFolderId?: string | null;
   tags?: string[];
   description?: string;
   uploadedByName?: string;
@@ -129,9 +118,7 @@ export async function uploadDriveFile(params: {
       action: 'upload',
       institutionId: params.institutionId || 'inst_1',
       institutionName: params.institutionName || 'Prefeitura Municipal',
-      category: params.category || 'Geral',
       folderId: params.folderId || null,
-      targetDriveFolderId: params.targetDriveFolderId || null,
       tags: params.tags || [],
       fileName: params.file.name,
       mimeType: params.file.type || 'application/octet-stream',
@@ -153,7 +140,6 @@ export async function createDriveFolder(params: {
   institutionName: string;
   name: string;
   parentId?: string | null;
-  parentDriveFolderId?: string | null;
   color?: string;
   createdByName?: string;
 }): Promise<DriveFolderRecord> {
@@ -167,7 +153,6 @@ export async function createDriveFolder(params: {
       institutionName: params.institutionName || 'Prefeitura Municipal',
       name: params.name.trim(),
       parentId: params.parentId || null,
-      parentDriveFolderId: params.parentDriveFolderId || null,
       color: params.color || 'blue',
       createdByName: params.createdByName || 'Servidor Público',
     }),
@@ -182,6 +167,7 @@ export async function createDriveFolder(params: {
 
 export async function updateDriveFolder(params: {
   id: string;
+  institutionName?: string;
   name?: string;
   color?: string;
   parentId?: string | null;
@@ -193,6 +179,7 @@ export async function updateDriveFolder(params: {
     body: JSON.stringify({
       resource: 'folder',
       id: params.id,
+      institutionName: params.institutionName || 'Prefeitura Municipal',
       ...(params.name !== undefined ? { name: params.name } : {}),
       ...(params.color !== undefined ? { color: params.color } : {}),
       ...(params.parentId !== undefined ? { parentId: params.parentId } : {}),
@@ -221,13 +208,11 @@ export async function deleteDriveFolder(id: string): Promise<void> {
 
 export async function updateDriveFile(params: {
   id: string;
-  driveFileId?: string;
+  institutionName?: string;
   fileName?: string;
   description?: string | null;
-  folderCategory?: string;
+  /** Mover para a pasta (null = raiz). O servidor resolve a pasta no Drive. */
   folderId?: string | null;
-  targetDriveFolderId?: string | null;
-  previousDriveFolderId?: string | null;
   isStarred?: boolean;
   tags?: string[];
 }): Promise<DriveFileRecord> {
