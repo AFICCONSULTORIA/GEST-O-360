@@ -268,8 +268,10 @@ const TicketChatView = ({
       const { error: uploadError } = await supabase.storage.from('support_attachments').upload(fileName, attachment);
       
       if (!uploadError) {
-        const { data } = supabase.storage.from('support_attachments').getPublicUrl(fileName);
-        attachment_url = data.publicUrl;
+        const { data } = await supabase.storage
+          .from('support_attachments')
+          .createSignedUrl(fileName, 60 * 60 * 24 * 7);
+        attachment_url = data?.signedUrl || null;
       } else {
         showToast('Erro ao fazer upload do anexo.', 'error');
         setIsSending(false);

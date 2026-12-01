@@ -160,7 +160,13 @@ export async function createUserWithAuth(
   actor?: AdminUser | null
 ): Promise<{ success: boolean; data?: AdminUser; error?: string }> {
   try {
-    const password = userData.tempPassword || 'gestao123@';
+    const generateTempPassword = (): string => {
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*';
+      const bytes = new Uint8Array(14);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, b => alphabet[b % alphabet.length]).join('');
+    };
+    const password = userData.tempPassword?.trim() || generateTempPassword();
 
     // 1. Cria credencial no Supabase Auth
     try {

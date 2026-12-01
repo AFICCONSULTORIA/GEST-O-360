@@ -456,7 +456,7 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
                     setEnrollmentCode(e.target.value);
                     if (studentLoginError) setStudentLoginError(null);
                   }}
-                  placeholder="Ex: ART001 ou aficconsultoria@gmail.com"
+                  placeholder="Ex: ART001 ou código de matrícula"
                   className="w-full pl-11 pr-4 py-3 sm:py-3.5 bg-neutral-50 dark:bg-neutral-800/70 border border-neutral-200 dark:border-neutral-700 rounded-2xl focus:border-amber-400 focus:bg-white dark:focus:bg-neutral-900 focus:ring-4 focus:ring-amber-400/10 outline-none transition-all font-semibold text-neutral-900 dark:text-white text-sm sm:text-base placeholder:text-neutral-400 shadow-sm"
                 />
               </div>
@@ -500,19 +500,6 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
                 Testar com 1 clique
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEnrollmentCode('aficconsultoria@gmail.com');
-                    setStudentPassword('gestao123@');
-                    if (studentLoginError) setStudentLoginError(null);
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 text-xs font-bold border border-amber-200 dark:border-amber-800 transition-all cursor-pointer flex items-center gap-1"
-                >
-                  <Zap size={11} className="fill-current text-amber-500" />
-                  <span>Carlos (AFIC)</span>
-                </button>
-
                 <button
                   type="button"
                   onClick={() => {
@@ -639,26 +626,8 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
               </div>
             </div>
 
-            {/* Atalhos Rápidos Educador */}
+            {/* Atalho Demonstrativo Educador */}
             <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setTeacherEmail('aficconsultoria@gmail.com');
-                  setTeacherPassword('gestao123@');
-                  if (teacherLoginError) setTeacherLoginError(null);
-                }}
-                className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-500/15 via-purple-500/15 to-emerald-500/15 hover:from-indigo-500/25 hover:to-emerald-500/25 border-2 border-indigo-400/60 rounded-2xl text-neutral-900 dark:text-white text-xs font-bold transition-all flex items-center justify-between cursor-pointer shadow-sm"
-              >
-                <div className="text-left">
-                  <span className="font-black flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300">
-                    👑 Prof. Carlos (AFIC Consultoria)
-                  </span>
-                  <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-medium">aficconsultoria@gmail.com · Senha: gestao123@</span>
-                </div>
-                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-indigo-600 text-white">Entrar 🎓</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => {

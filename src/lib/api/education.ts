@@ -228,48 +228,20 @@ export async function loginStudent(
   if (!enrollmentCode) return { success: false, error: 'NOT_FOUND' };
 
   const rawInput = enrollmentCode.trim();
-  const isEmail = rawInput.includes('@');
   const cleanCode = rawInput.toUpperCase();
-  const cleanEmail = rawInput.toLowerCase();
   const cleanPass = password?.trim() || '';
 
-  // 1. Suporte prioritário à conta AFIC Consultoria (Aluno)
-  if (
-    cleanEmail === 'aficconsultoria@gmail.com' ||
-    cleanCode === 'AFIC001' ||
-    cleanCode === 'AFIC'
-  ) {
-    if (cleanPass !== 'gestao123@' && cleanPass !== '123') {
-      return { success: false, error: 'INVALID_PASSWORD' };
-    }
-    return {
-      success: true,
-      student: {
-        id: '00000000-0000-0000-0000-000000000009',
-        enrollment_code: 'AFIC001',
-        name: 'Carlos Eduardo (AFIC)',
-        level: 8,
-        title: 'Mestre da Gestão 360 ⚡',
-        xp: 2150,
-        coins: 600,
-        streak: 15,
-        password: 'gestao123@'
-      }
-    };
-  }
-
   try {
-    // 2. Tenta buscar no Supabase na tabela education_students por código ou e-mail
-    const searchCode = isEmail ? 'AFIC001' : cleanCode;
+    // 1. Tenta buscar no Supabase na tabela education_students por código de matrícula
     const { data: stNew } = await supabase
       .from('education_students')
       .select('*')
-      .ilike('enrollment_code', searchCode)
+      .ilike('enrollment_code', cleanCode)
       .maybeSingle();
 
     if (stNew) {
-      const expectedPassword = stNew.enrollment_code === 'AFIC001' ? 'gestao123@' : (stNew.password || '123');
-      if (cleanPass && cleanPass !== expectedPassword && cleanPass !== 'gestao123@') {
+      const expectedPassword = stNew.password || '123';
+      if (cleanPass && cleanPass !== expectedPassword) {
         return { success: false, error: 'INVALID_PASSWORD' };
       }
       return {
@@ -1457,10 +1429,7 @@ export async function fetchRealTeacherRanking(): Promise<RealTeacherRanking[]> {
     console.warn('Erro ao carregar educadores do Supabase:', err);
   }
 
-  return [
-    { id: 'f4672598-a9c0-43d2-ba97-6522c669b617', name: 'Carlos Eduardo Freitas Barbosa', email: 'aficconsultoria@gmail.com', role: 'teacher', school: 'Escola Municipal São José', subject: 'Tecnologia & Gestão 360', avatar: '', status: 'active', classesCount: 3 },
-    { id: 'bd31ae5f-0cba-4624-9d4d-95ff3012318e', name: 'Carlos Eduardo Freitas Barbosa', email: 'carloseduardo.f.barbosa@gmail.com', role: 'teacher', school: 'E.M. SÃO JOSÉ', subject: 'MATEMATICA', avatar: '', status: 'active', classesCount: 2 },
-  ];
+  return [];
 }
 
 /**
