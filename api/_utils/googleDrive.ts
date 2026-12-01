@@ -29,6 +29,15 @@ export function sanitizeDriveName(name: string, maxLength: number, fallback: str
   return name.replace(/[\\/:*?"<>|]/g, '-').trim().slice(0, maxLength) || fallback;
 }
 
+// Cache do access token em memória (instância quente da função). Nunca é registrado em log.
+let cachedToken: { value: string; expiresAt: number } | null = null;
+const TOKEN_SAFETY_MARGIN_MS = 60_000;
+
+/** Somente para testes: descarta o token em cache. */
+export function resetDriveTokenCacheForTests(): void {
+  cachedToken = null;
+}
+
 export async function getGoogleDriveAccessToken(): Promise<DriveTokenResult> {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
@@ -40,6 +49,10 @@ export async function getGoogleDriveAccessToken(): Promise<DriveTokenResult> {
       error:
         'Credenciais OAuth do Google Drive não configuradas no servidor (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_DRIVE_REFRESH_TOKEN).',
     };
+  }
+
+  if (cachedToken && cachedToken.expiresAt > Date.now()) {
+    return { token: cachedToken.value };
   }
 
   const resp = await fetch('https://oauth2.googleapis.com/token', {
@@ -55,11 +68,14 @@ export async function getGoogleDriveAccessToken(): Promise<DriveTokenResult> {
 
   const json = (await resp.json().catch(() => ({}))) as GoogleTokenResponse;
   if (!resp.ok || !json.access_token) {
+    cachedToken = null;
     return {
       error: json.error_description || json.error || `Falha ao autenticar no Google OAuth (${resp.status}).`,
     };
   }
 
+  const ttlMs = Math.max(0, Number(json.expires_in || 0) * 1000 - TOKEN_SAFETY_MARGIN_MS);
+  cachedToken = ttlMs > 0 ? { value: json.access_token, expiresAt: Date.now() + ttlMs } : null;
   return { token: json.access_token };
 }
 

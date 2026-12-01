@@ -1,11 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { showToast } from '../../../components/ui/Toast';
-import {
-  DriveFileRecord,
-  MAX_DIRECT_UPLOAD_BYTES,
-  MAX_DIRECT_UPLOAD_MB,
-  uploadDriveFile
-} from '../../../lib/api/driveFiles';
+import { DriveFileRecord, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, uploadDriveFile } from '../../../lib/api/driveFiles';
 import { formatBytes } from '../lib/fileTypes';
 
 export interface UploadQueueItem {
@@ -13,6 +8,8 @@ export interface UploadQueueItem {
   file: File;
   folderId: string | null;
   status: 'queued' | 'uploading' | 'done' | 'error';
+  /** 0–100 durante o envio. */
+  progress: number;
   error?: string;
 }
 
@@ -45,13 +42,14 @@ export function useDriveUpload({ institutionId, institutionName, userName, isCon
       const activeDescription = description.trim();
       const stamp = Date.now();
       const newItems: UploadQueueItem[] = fileArray.map((file, idx) => {
-        const tooLarge = file.size > MAX_DIRECT_UPLOAD_BYTES;
+        const tooLarge = file.size > MAX_UPLOAD_BYTES;
         return {
           id: `${stamp}_${idx}_${file.name}`,
           file,
           folderId,
           status: tooLarge ? 'error' : 'queued',
-          error: tooLarge ? `Excede o limite de ${MAX_DIRECT_UPLOAD_MB} MB (${formatBytes(file.size)})` : undefined
+          progress: 0,
+          error: tooLarge ? `Excede o limite de ${MAX_UPLOAD_MB} MB (${formatBytes(file.size)})` : undefined
         };
       });
 
@@ -69,11 +67,13 @@ export function useDriveUpload({ institutionId, institutionName, userName, isCon
             institutionName,
             folderId: item.folderId,
             description: activeDescription,
-            uploadedByName: userName
+            uploadedByName: userName,
+            onProgress: (loaded, total) =>
+              updateItem(item.id, { progress: total > 0 ? Math.round((loaded / total) * 100) : 0 })
           });
           successCount += 1;
           setFiles((prev) => [uploaded, ...prev]);
-          updateItem(item.id, { status: 'done' });
+          updateItem(item.id, { status: 'done', progress: 100 });
         } catch (err: unknown) {
           updateItem(item.id, { status: 'error', error: err instanceof Error ? err.message : 'Falha ao enviar arquivo.' });
         }

@@ -1,4 +1,4 @@
-import { checkRateLimitAsync, isPayloadTooLarge, resolveAllowedOrigin, verifySupabaseAuthHeader } from '../_utils/security.js';
+import { checkRateLimitAsync, resolveAllowedOrigin, verifySupabaseAuthHeader } from '../_utils/security.js';
 import {
   getGoogleDriveAccessToken,
   isValidDriveId,
@@ -8,9 +8,7 @@ import {
   trashDriveItem,
 } from '../_utils/googleDrive.js';
 import {
-  FALLBACK_CATEGORY,
   FolderRow,
-  SupabaseRestContext,
   ensureChainDriveIds,
   fetchFolder,
   fetchFolderChain,
@@ -20,83 +18,21 @@ import {
   seedDefaultRootFolders,
   syncSubtreeCategory,
 } from '../_utils/driveFolders.js';
-
-interface NodeRequest {
-  method?: string;
-  headers?: Record<string, string | undefined>;
-  query?: Record<string, string | undefined>;
-  body?: Record<string, unknown>;
-}
-
-interface NodeResponse {
-  setHeader: (name: string, value: string) => NodeResponse;
-  status: (code: number) => NodeResponse;
-  json: (payload: unknown) => NodeResponse;
-  send: (payload: Buffer) => NodeResponse;
-  end: () => NodeResponse;
-}
+import { parseRequestedRange, readBodyLimited, totalFromContentRange } from '../_utils/driveTransfer.js';
+import {
+  HandlerContext,
+  NodeRequest,
+  NodeResponse,
+  bodyString,
+  cleanTagList,
+  resolveDestination,
+  restHeaders,
+} from '../_utils/driveHandlerContext.js';
+import { handleUpload, handleUploadChunk, handleUploadInit } from '../_utils/driveUploadHandlers.js';
 
 export const config = {
   maxDuration: 60,
 };
-
-interface DriveFileItem {
-  id: string;
-  name: string;
-  mimeType?: string;
-  size?: string;
-  webViewLink?: string;
-  webContentLink?: string;
-  createdTime?: string;
-}
-
-interface HandlerContext {
-  req: NodeRequest;
-  res: NodeResponse;
-  userId: string;
-  accessToken: string;
-  rest: SupabaseRestContext;
-}
-
-function restHeaders(ctx: HandlerContext, extra: Record<string, string> = {}): Record<string, string> {
-  return { apikey: ctx.rest.anonKey, Authorization: ctx.rest.userAuthHeader, ...extra };
-}
-
-function bodyString(req: NodeRequest, key: string, fallback: string, maxLength: number): string {
-  const raw = req.body?.[key];
-  return (typeof raw === 'string' ? raw.trim() : '').slice(0, maxLength) || fallback;
-}
-
-function cleanTagList(raw: unknown): string[] {
-  return Array.isArray(raw)
-    ? raw
-        .map((t) => String(t || '').trim().slice(0, 32))
-        .filter(Boolean)
-        .slice(0, 10)
-    : [];
-}
-
-/**
- * Resolve o destino de um arquivo/pasta na árvore única: pasta do Drive e
- * nome da pasta raiz (usado como folder_category por compatibilidade).
- * `folderId` nulo = raiz do Banco de Arquivos ("Meu Drive").
- */
-async function resolveDestination(
-  ctx: HandlerContext,
-  folderId: string | null,
-  institutionName: string
-): Promise<{ driveFolderId: string; category: string } | null> {
-  if (!folderId) {
-    return {
-      driveFolderId: await resolveTenantRootFolder(ctx.accessToken, institutionName),
-      category: FALLBACK_CATEGORY,
-    };
-  }
-  const chain = await fetchFolderChain(ctx.rest, folderId);
-  if (!chain || chain.length === 0) return null;
-  const driveFolderId = await ensureChainDriveIds(ctx.rest, ctx.accessToken, institutionName, chain);
-  return { driveFolderId, category: chain[0].name };
-}
 
 // ---------------------------------------------------------------------------
 // GET: lista (com cota) ou download/preview via proxy autenticado
@@ -105,37 +41,8 @@ async function handleGet(ctx: HandlerContext) {
   const { req, res, accessToken } = ctx;
   const { supabaseUrl } = ctx.rest;
 
-  // Download ou Preview inline via proxy autenticado (?downloadId=...)
   const downloadId = String(req.query?.downloadId || '').trim();
-  if (downloadId) {
-    if (!isValidDriveId(downloadId)) {
-      return res.status(400).json({ error: 'ID de arquivo inválido.' });
-    }
-    // Verifica no Supabase (com o JWT do usuário, respeitando RLS!) se o arquivo pertence ao tenant
-    const checkResp = await fetch(
-      `${supabaseUrl}/rest/v1/institutional_drive_files?drive_file_id=eq.${encodeURIComponent(downloadId)}&select=id,file_name,mime_type&limit=1`,
-      { headers: restHeaders(ctx) }
-    );
-    const rows = (await checkResp.json().catch(() => [])) as Array<{ file_name?: string; mime_type?: string }>;
-    if (!checkResp.ok || !Array.isArray(rows) || rows.length === 0) {
-      return res.status(403).json({ error: 'Arquivo não encontrado ou sem permissão para esta instituição.' });
-    }
-
-    const fileResp = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(downloadId)}?alt=media`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    if (!fileResp.ok) {
-      return res.status(fileResp.status).json({ error: 'Não foi possível baixar o arquivo do Google Drive.' });
-    }
-
-    const arrayBuf = await fileResp.arrayBuffer();
-    const safeName = (rows[0].file_name || 'arquivo').replace(/[^\w.\-() ]+/g, '_');
-    const isInline = String(req.query?.inline || '') === '1';
-    res.setHeader('Content-Type', rows[0].mime_type || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${safeName}"`);
-    return res.status(200).send(Buffer.from(arrayBuf));
-  }
+  if (downloadId) return handleDownloadChunk(ctx, downloadId);
 
   const institutionId = String(req.query?.institutionId || 'inst_1').trim() || 'inst_1';
 
@@ -240,6 +147,66 @@ async function handleGet(ctx: HandlerContext) {
 }
 
 // ---------------------------------------------------------------------------
+// GET ?downloadId=...&range=bytes=a-b : download/preview por partes (206, <= 4 MB)
+// ---------------------------------------------------------------------------
+async function handleDownloadChunk(ctx: HandlerContext, downloadId: string) {
+  const { req, res } = ctx;
+  if (!isValidDriveId(downloadId)) {
+    return res.status(400).json({ error: 'ID de arquivo inválido.' });
+  }
+  const range = parseRequestedRange(String(req.query?.range || req.headers?.range || ''));
+  if (!range) {
+    return res.status(416).json({ error: 'Faixa de bytes inválida.' });
+  }
+
+  // Permissão via RLS (JWT do usuário) antes de CADA parte
+  const checkResp = await fetch(
+    `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?drive_file_id=eq.${encodeURIComponent(downloadId)}&select=id,file_name,mime_type,size_bytes&limit=1`,
+    { headers: restHeaders(ctx) }
+  );
+  const rows = (await checkResp.json().catch(() => [])) as Array<{ file_name?: string; mime_type?: string; size_bytes?: number }>;
+  if (!checkResp.ok || !Array.isArray(rows) || rows.length === 0) {
+    return res.status(403).json({ error: 'Arquivo não encontrado ou sem permissão para esta instituição.' });
+  }
+  const row = rows[0];
+
+  const fileResp = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(downloadId)}?alt=media`, {
+    headers: { Authorization: `Bearer ${ctx.accessToken}`, Range: `bytes=${range.start}-${range.end}` },
+  });
+  if (fileResp.status === 416) {
+    res.setHeader('Content-Range', `bytes */${Number(row.size_bytes) || 0}`);
+    return res.status(416).json({ error: 'Faixa fora do tamanho do arquivo.' });
+  }
+  if (!fileResp.ok) {
+    console.error('[drive/files] Falha ao baixar parte do Drive:', fileResp.status);
+    return res.status(502).json({ error: 'Não foi possível baixar o arquivo do Google Drive.' });
+  }
+  if (fileResp.status === 200 && range.start > 0) {
+    // O Drive ignorou o Range: não é possível servir a parte pedida com segurança
+    await fileResp.body?.cancel();
+    return res.status(502).json({ error: 'Não foi possível baixar o arquivo do Google Drive.' });
+  }
+
+  const body = await readBodyLimited(fileResp, range.end - range.start + 1);
+  const total =
+    totalFromContentRange(fileResp.headers.get('content-range')) ??
+    (Number(fileResp.headers.get('content-length')) || Number(row.size_bytes) || body.length);
+
+  const safeName = (row.file_name || 'arquivo').replace(/[^\w.\-() ]+/g, '_');
+  const isInline = String(req.query?.inline || '') === '1';
+  res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${safeName}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges');
+  if (total === 0 || body.length === 0) {
+    return res.status(200).send(Buffer.alloc(0));
+  }
+  res.setHeader('Content-Range', `bytes ${range.start}-${range.start + body.length - 1}/${total}`);
+  return res.status(206).send(body);
+}
+
+// ---------------------------------------------------------------------------
 // POST: criar pasta OU enviar arquivo em Base64
 // ---------------------------------------------------------------------------
 async function handleCreateFolder(ctx: HandlerContext) {
@@ -305,114 +272,6 @@ async function handleCreateFolder(ctx: HandlerContext) {
   }
 
   return res.status(200).json({ configured: true, folder });
-}
-
-async function handleUpload(ctx: HandlerContext) {
-  const { req, res } = ctx;
-  const institutionId = bodyString(req, 'institutionId', 'inst_1', 120);
-  const institutionName = bodyString(req, 'institutionName', 'Prefeitura Municipal', 120);
-  const targetFolderUuid = isUuid(req.body?.folderId) ? req.body.folderId : null;
-  const tags = cleanTagList(req.body?.tags);
-  const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : '';
-  const mimeType = bodyString(req, 'mimeType', 'application/octet-stream', 160);
-  const base64Data = req.body?.base64Data;
-  const description = typeof req.body?.description === 'string' ? req.body.description.slice(0, 500) : '';
-  const uploadedByName = bodyString(req, 'uploadedByName', 'Servidor Público', 120);
-
-  if (!fileName || typeof base64Data !== 'string' || !base64Data) {
-    return res.status(400).json({ error: 'Nome do arquivo e conteúdo em Base64 são obrigatórios.' });
-  }
-
-  if (isPayloadTooLarge(base64Data, 4_400_000)) {
-    return res.status(413).json({ error: 'Arquivo excede o limite máximo de envio direto (3 MB por arquivo).' });
-  }
-
-  const destination = await resolveDestination(ctx, targetFolderUuid, institutionName);
-  if (!destination) {
-    return res.status(404).json({ error: 'Pasta de destino não encontrada.' });
-  }
-
-  const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
-  const fileBuffer = Buffer.from(cleanBase64, 'base64');
-
-  // Multipart upload para Google Drive v3
-  const boundary = `-------gestao360_${Date.now()}`;
-  const metadataPart = JSON.stringify({
-    name: fileName,
-    parents: [destination.driveFolderId],
-    description,
-  });
-
-  const preamble = Buffer.from(
-    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataPart}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
-    'utf-8'
-  );
-  const epilogue = Buffer.from(`\r\n--${boundary}--`, 'utf-8');
-  const multipartBody = Buffer.concat([preamble, fileBuffer, epilogue]);
-
-  const uploadResp = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink,webContentLink,createdTime',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${ctx.accessToken}`,
-        'Content-Type': `multipart/related; boundary=${boundary}`,
-      },
-      body: multipartBody,
-    }
-  );
-
-  if (!uploadResp.ok) {
-    console.error('[drive/files] Falha no upload Google Drive:', uploadResp.status);
-    return res.status(502).json({ error: 'Falha ao enviar arquivo ao Google Drive.' });
-  }
-
-  const driveFile = (await uploadResp.json()) as DriveFileItem;
-  const inserted = await insertFileRecord(ctx, {
-    institution_id: institutionId,
-    drive_file_id: driveFile.id,
-    drive_folder_id: destination.driveFolderId,
-    folder_id: targetFolderUuid,
-    file_name: driveFile.name || fileName,
-    mime_type: driveFile.mimeType || mimeType,
-    size_bytes: Number(driveFile.size || fileBuffer.length),
-    folder_category: destination.category,
-    description: description || null,
-    web_view_link: driveFile.webViewLink || null,
-    web_content_link: driveFile.webContentLink || null,
-    uploaded_by_id: ctx.userId,
-    uploaded_by_name: uploadedByName,
-    ...(tags.length > 0 ? { tags } : {}),
-  });
-
-  if (!inserted) {
-    return res.status(502).json({
-      error: 'Arquivo enviado ao Drive, mas falhou ao registrar índice no banco (verifique a migração SQL).',
-    });
-  }
-  return res.status(200).json({ configured: true, file: inserted });
-}
-
-/** Grava o índice do arquivo no Supabase respeitando a RLS do usuário autenticado. */
-async function insertFileRecord(ctx: HandlerContext, record: Record<string, unknown>): Promise<unknown | null> {
-  const doInsert = (body: Record<string, unknown>) =>
-    fetch(`${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files`, {
-      method: 'POST',
-      headers: restHeaders(ctx, { 'Content-Type': 'application/json', Prefer: 'return=representation' }),
-      body: JSON.stringify(body),
-    });
-
-  let insertResp = await doInsert(record);
-  // Fallback caso a migração 20261127010000 (colunas folder_id/tags) ainda não tenha sido aplicada
-  if (!insertResp.ok && (record.folder_id || record.tags)) {
-    const legacy = { ...record };
-    delete legacy.folder_id;
-    delete legacy.tags;
-    insertResp = await doInsert(legacy);
-  }
-  const rows = await insertResp.json().catch(() => []);
-  if (!insertResp.ok) return null;
-  return Array.isArray(rows) ? rows[0] : rows;
 }
 
 // ---------------------------------------------------------------------------
@@ -655,7 +514,12 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
     return res.status(auth.status || 401).json({ error: auth.error });
   }
 
-  if (!(await checkRateLimitAsync(`drive:${auth.userId}`, 40, 60_000))) {
+  // Partes de download/upload têm limite próprio (um arquivo de 50 MB = ~13-20 partes)
+  const action = String(req.body?.action || 'upload').trim();
+  const isDownloadChunk = req.method === 'GET' && Boolean(req.query?.downloadId);
+  const isUploadChunk = req.method === 'POST' && action === 'upload_chunk';
+  const [bucket, limit] = isDownloadChunk ? ['drive-dl', 300] : isUploadChunk ? ['drive-up', 120] : ['drive', 40];
+  if (!(await checkRateLimitAsync(`${bucket}:${auth.userId}`, limit, 60_000))) {
     return res.status(429).json({ error: 'Limite de requisições ao Drive excedido. Aguarde um minuto.' });
   }
 
@@ -682,8 +546,10 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
   try {
     if (req.method === 'GET') return await handleGet(ctx);
     if (req.method === 'POST') {
-      const action = String(req.body?.action || 'upload').trim();
-      return action === 'create_folder' ? await handleCreateFolder(ctx) : await handleUpload(ctx);
+      if (action === 'create_folder') return await handleCreateFolder(ctx);
+      if (action === 'upload_init') return await handleUploadInit(ctx);
+      if (action === 'upload_chunk') return await handleUploadChunk(ctx);
+      return await handleUpload(ctx);
     }
     if (req.method === 'PATCH') {
       const resource = String(req.body?.resource || 'file').trim();

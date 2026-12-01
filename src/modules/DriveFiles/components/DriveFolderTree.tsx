@@ -68,11 +68,11 @@ export const DriveFolderTree: React.FC<DriveFolderTreeProps> = ({
     return map;
   }, [folders]);
 
-  // Expande automaticamente o caminho da pasta aberta
+  // Expande automaticamente o caminho da pasta aberta (inclusive ela, para mostrar subpastas)
   useEffect(() => {
     if (activePathIds.length === 0) return;
     setExpanded((prev) => {
-      const ancestors = activePathIds.slice(0, -1).filter((id) => !prev.has(id));
+      const ancestors = activePathIds.filter((id) => !prev.has(id));
       if (ancestors.length === 0) return prev;
       const next = new Set<string>(prev);
       ancestors.forEach((id) => next.add(id));

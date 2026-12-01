@@ -1,50 +1,125 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { showToast } from '../../../components/ui/Toast';
-import { DriveFileRecord, fetchDriveFilePreviewUrl } from '../../../lib/api/driveFiles';
-import { getFileTypeCategory } from '../lib/fileTypes';
+import { DriveFileRecord, fetchDriveFileContent } from '../../../lib/api/driveFiles';
+import { getPreviewKind, PREVIEW_MAX_BYTES } from '../lib/previewKinds';
 
-/** Pré-visualização de arquivo (Object URL revogado ao trocar/fechar). */
+export interface PreviewProgress {
+  loaded: number;
+  total: number;
+}
+
+/**
+ * Pré-visualização com navegação anterior/próximo dentro da lista atual.
+ * O conteúdo é baixado em partes; o Object URL é revogado ao trocar/fechar.
+ */
 export function useDrivePreview() {
-  const [item, setItem] = useState<DriveFileRecord | null>(null);
+  const [itemId, setItemId] = useState<string | null>(null);
+  const [list, setList] = useState<DriveFileRecord[]>([]);
+  const [blob, setBlob] = useState<Blob | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<PreviewProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
-  const requestRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const replaceUrl = (next: string | null) => {
+  const resetContent = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-    urlRef.current = next;
-    setUrl(next);
-  };
-
-  const open = useCallback(async (file: DriveFileRecord) => {
-    const requestId = ++requestRef.current;
-    replaceUrl(null);
-    setItem(file);
-    const kind = getFileTypeCategory(file.mime_type, file.file_name);
-    if (kind !== 'pdf' && kind !== 'image') return;
-    setLoading(true);
-    try {
-      const objectUrl = await fetchDriveFilePreviewUrl(file.drive_file_id);
-      if (requestId === requestRef.current) replaceUrl(objectUrl);
-      else URL.revokeObjectURL(objectUrl);
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Não foi possível abrir a pré-visualização.', 'error');
-    } finally {
-      if (requestId === requestRef.current) setLoading(false);
-    }
-  }, []);
-
-  const close = useCallback(() => {
-    requestRef.current += 1;
-    replaceUrl(null);
-    setItem(null);
+    urlRef.current = null;
+    setUrl(null);
+    setBlob(null);
+    setProgress(null);
+    setError(null);
     setLoading(false);
   }, []);
 
-  useEffect(() => () => {
-    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-  }, []);
+  const load = useCallback(
+    async (file: DriveFileRecord) => {
+      resetContent();
+      setItemId(file.id);
+      const kind = getPreviewKind(file.mime_type, file.file_name);
+      if (kind === 'none' || Number(file.size_bytes) > PREVIEW_MAX_BYTES) return;
 
-  return { item, url, loading, open, close, setItem };
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoading(true);
+      setProgress({ loaded: 0, total: Number(file.size_bytes) || 0 });
+      try {
+        const content = await fetchDriveFileContent(file, {
+          signal: controller.signal,
+          onProgress: (loaded, total) => {
+            if (!controller.signal.aborted) setProgress({ loaded, total });
+          }
+        });
+        if (controller.signal.aborted) return;
+        const objectUrl = URL.createObjectURL(content);
+        urlRef.current = objectUrl;
+        setBlob(content);
+        setUrl(objectUrl);
+      } catch (err: unknown) {
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : 'Não foi possível abrir a pré-visualização.');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    },
+    [resetContent]
+  );
+
+  /** Abre `file`; `siblings` define a ordem para anterior/próximo. */
+  const open = useCallback(
+    (file: DriveFileRecord, siblings: DriveFileRecord[]) => {
+      setList(siblings.some((f) => f.id === file.id) ? siblings : [file]);
+      void load(file);
+    },
+    [load]
+  );
+
+  const position = list.findIndex((f) => f.id === itemId);
+
+  const step = useCallback(
+    (delta: number) => {
+      const target = list[position + delta];
+      if (target) void load(target);
+    },
+    [list, load, position]
+  );
+
+  const close = useCallback(() => {
+    resetContent();
+    setItemId(null);
+    setList([]);
+  }, [resetContent]);
+
+  const retry = useCallback(() => {
+    const current = list[position];
+    if (current) void load(current);
+  }, [list, load, position]);
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    },
+    []
+  );
+
+  return {
+    itemId,
+    position,
+    count: list.length,
+    hasPrev: position > 0,
+    hasNext: position >= 0 && position < list.length - 1,
+    blob,
+    url,
+    loading,
+    progress,
+    error,
+    open,
+    next: () => step(1),
+    prev: () => step(-1),
+    close,
+    retry
+  };
 }

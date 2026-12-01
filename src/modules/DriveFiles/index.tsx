@@ -2,11 +2,12 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { CloudUpload, RefreshCw } from 'lucide-react';
 import { AdminUser, Institution } from '../../types';
 import { showToast } from '../../components/ui/Toast';
-import { DriveFileRecord, DriveFolderRecord, MAX_DIRECT_UPLOAD_MB } from '../../lib/api/driveFiles';
+import { DriveFileRecord, DriveFolderRecord, MAX_UPLOAD_MB } from '../../lib/api/driveFiles';
 import { EditFileModal, DeleteFolderModal, FolderFormModal } from './components/DriveModals';
 import { DriveSidebar } from './components/DriveSidebar';
 import { DriveFilesList } from './components/DriveFilesList';
-import { DrivePreviewModals } from './components/DrivePreviewModals';
+import { DrivePreviewModal } from './components/preview/DrivePreviewModal';
+import { DriveDownloadProgress } from './components/DriveDownloadProgress';
 import { DriveSubfoldersGrid } from './components/DriveSubfoldersGrid';
 import { DriveFolderTree } from './components/DriveFolderTree';
 import { DriveBreadcrumb } from './components/DriveBreadcrumb';
@@ -117,6 +118,9 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
     [filesById, folderIndex]
   );
 
+  // Versão atual do arquivo pré-visualizado (reflete renomear/favoritar/mover)
+  const previewFile = preview.itemId ? filesById.get(preview.itemId) || null : null;
+
   const selectedSplit = useMemo(() => splitKeys(selection.selectedKeys), [selection.selectedKeys, splitKeys]);
 
   const openItem = useCallback(
@@ -127,10 +131,10 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
         nav.openFolder(id);
       } else {
         const file = filesById.get(id);
-        if (file) void preview.open(file);
+        if (file) preview.open(file, view.files);
       }
     },
-    [filesById, filters.searchTerm, nav, preview]
+    [filesById, filters.searchTerm, nav, preview, view.files]
   );
 
   const runAction = useCallback(
@@ -239,7 +243,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
             </div>
             <h3 className="text-lg font-black text-neutral-900 dark:text-white">Solte os arquivos para enviar</h3>
             <p className="text-xs font-semibold text-neutral-500">
-              Destino: <strong className="text-blue-600 dark:text-blue-400">{destinationLabel}</strong> • Até {MAX_DIRECT_UPLOAD_MB} MB por arquivo
+              Destino: <strong className="text-blue-600 dark:text-blue-400">{destinationLabel}</strong> • Até {MAX_UPLOAD_MB} MB por arquivo
             </p>
           </div>
         </div>
@@ -476,19 +480,38 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
           if (await actions.deleteFiles(targets)) {
             setDeleteFilesTarget([]);
             selection.clear();
-            if (preview.item && targets.some((t) => t.id === preview.item?.id)) preview.close();
+            if (preview.itemId && targets.some((t) => t.id === preview.itemId)) preview.close();
           }
         }}
       />
 
-      <DrivePreviewModals
-        previewItem={preview.item}
-        previewUrl={preview.url}
-        previewLoading={preview.loading}
-        pathLabel={preview.item ? formatShortPath(preview.item.folder_id, folderIndex) : ''}
-        onClosePreview={preview.close}
-        onDownload={(item) => void actions.download(item)}
-      />
+      {previewFile && (
+        <DrivePreviewModal
+          file={previewFile}
+          folderPath={formatShortPath(previewFile.folder_id, folderIndex)}
+          position={preview.position}
+          count={preview.count}
+          hasPrev={preview.hasPrev}
+          hasNext={preview.hasNext}
+          blob={preview.blob}
+          url={preview.url}
+          loading={preview.loading}
+          progress={preview.progress}
+          error={preview.error}
+          keyboardSuspended={Boolean(folderModal || moveKeys.length || editingFile || deleteFilesTarget.length || deletingFolder)}
+          onPrev={preview.prev}
+          onNext={preview.next}
+          onClose={preview.close}
+          onRetry={preview.retry}
+          onDownload={() => void actions.download(previewFile)}
+          onRename={() => setEditingFile(previewFile)}
+          onMove={() => setMoveKeys([fileKey(previewFile.id)])}
+          onToggleStar={() => void actions.setStarred([previewFile], !previewFile.is_starred)}
+          onDelete={() => setDeleteFilesTarget([previewFile])}
+        />
+      )}
+
+      <DriveDownloadProgress progress={actions.downloadProgress} />
     </div>
   );
 };

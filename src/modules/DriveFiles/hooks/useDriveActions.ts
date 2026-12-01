@@ -39,6 +39,7 @@ export function useDriveActions({
 }: UseDriveActionsParams) {
   const [busy, setBusy] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<{ name: string; loaded: number; total: number } | null>(null);
   const folderIndex = useMemo(() => buildFolderIndex(folders), [folders]);
   const filesById = useMemo(() => new Map(files.map((f) => [f.id, f])), [files]);
 
@@ -239,18 +240,21 @@ export function useDriveActions({
 
   const download = useCallback(async (item: DriveFileRecord) => {
     setDownloadingId(item.id);
+    setDownloadProgress({ name: item.file_name, loaded: 0, total: Number(item.size_bytes) || 0 });
     try {
-      await downloadDriveFile(item.drive_file_id, item.file_name);
+      await downloadDriveFile(item, (loaded, total) => setDownloadProgress({ name: item.file_name, loaded, total }));
     } catch (err: unknown) {
       showToast(errorMessage(err, 'Falha ao baixar arquivo.'), 'error');
     } finally {
       setDownloadingId(null);
+      setDownloadProgress(null);
     }
   }, []);
 
   return {
     busy,
     downloadingId,
+    downloadProgress,
     folderIndex,
     filesById,
     moveItems,

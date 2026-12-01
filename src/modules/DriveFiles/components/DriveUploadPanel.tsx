@@ -84,9 +84,23 @@ export const DriveUploadPanel: React.FC<DriveUploadPanelProps> = ({
                   <div className="min-w-0">
                     <p className="font-bold text-neutral-800 dark:text-neutral-100 truncate">{item.file.name}</p>
                     {item.error && <p className="text-[10px] font-semibold text-rose-500 truncate">{item.error}</p>}
+                    {item.status === 'uploading' && (
+                      <div
+                        className="mt-1 h-1 w-40 max-w-full rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden"
+                        role="progressbar"
+                        aria-valuenow={item.progress}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div className="h-full bg-blue-500 transition-all" style={{ width: `${item.progress}%` }} />
+                      </div>
+                    )}
                   </div>
                 </div>
-                <span className="text-[10px] font-bold text-neutral-400 shrink-0">{formatBytes(item.file.size)}</span>
+                <span className="text-[10px] font-bold text-neutral-400 shrink-0">
+                  {item.status === 'uploading' ? `${item.progress}% • ` : ''}
+                  {formatBytes(item.file.size)}
+                </span>
               </li>
             ))}
           </ul>

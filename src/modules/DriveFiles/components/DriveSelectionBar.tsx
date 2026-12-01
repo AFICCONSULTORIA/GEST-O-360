@@ -21,7 +21,12 @@ export const DriveSelectionBar: React.FC<DriveSelectionBarProps> = ({ fileCount,
   const btn = 'px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 
   return (
-    <div className="bg-blue-600 text-white rounded-2xl px-4 py-3 shadow-lg shadow-blue-600/20 flex flex-wrap items-center justify-between gap-3">
+    // Flutuante: não desloca o layout (um clique seleciona sem mover o item sob o cursor)
+    <div
+      role="toolbar"
+      aria-label="Ações da seleção"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-2xl bg-blue-600 text-white rounded-2xl px-4 py-3 shadow-2xl shadow-blue-600/30 flex flex-wrap items-center justify-between gap-3"
+    >
       <div className="flex items-center gap-2.5 text-xs font-black" aria-live="polite">
         <CheckSquare size={16} />
         <span>{parts.join(' e ')} selecionado(s)</span>

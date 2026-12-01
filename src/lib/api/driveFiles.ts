@@ -1,4 +1,7 @@
 import { getApiAuthHeaders } from '../supabase';
+import { fetchDriveFileBlob, MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, ProgressCallback, uploadDriveFileInChunks } from './driveTransfer';
+
+export { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from './driveTransfer';
 
 export interface DriveFolderRecord {
   id: string;
@@ -57,6 +60,7 @@ export interface DriveListResponse {
   message?: string;
 }
 
+/** Até este tamanho o envio é feito em uma única requisição (multipart). */
 export const MAX_DIRECT_UPLOAD_MB = 3;
 export const MAX_DIRECT_UPLOAD_BYTES = MAX_DIRECT_UPLOAD_MB * 1024 * 1024;
 
@@ -101,11 +105,26 @@ export async function uploadDriveFile(params: {
   tags?: string[];
   description?: string;
   uploadedByName?: string;
+  onProgress?: ProgressCallback;
 }): Promise<DriveFileRecord> {
+  if (params.file.size > MAX_UPLOAD_BYTES) {
+    throw new Error(`O arquivo "${params.file.name}" excede o limite de ${MAX_UPLOAD_MB} MB por envio.`);
+  }
+
+  // Arquivos maiores: envio em partes (sessão resumable do Google Drive)
   if (params.file.size > MAX_DIRECT_UPLOAD_BYTES) {
-    throw new Error(
-      `O arquivo "${params.file.name}" excede o limite de ${MAX_DIRECT_UPLOAD_MB} MB por envio direto (limite do servidor Vercel).`
-    );
+    return uploadDriveFileInChunks<DriveFileRecord>({
+      file: params.file,
+      onProgress: params.onProgress,
+      metadata: {
+        institutionId: params.institutionId || 'inst_1',
+        institutionName: params.institutionName || 'Prefeitura Municipal',
+        folderId: params.folderId || null,
+        tags: params.tags || [],
+        description: params.description || '',
+        uploadedByName: params.uploadedByName || 'Servidor Público'
+      }
+    });
   }
 
   const base64Data = await fileToBase64(params.file);
@@ -132,6 +151,7 @@ export async function uploadDriveFile(params: {
   if (!resp.ok || !json?.file) {
     throw new Error(json?.error || `Falha ao enviar arquivo ao Google Drive (${resp.status}).`);
   }
+  params.onProgress?.(params.file.size, params.file.size);
   return json.file as DriveFileRecord;
 }
 
@@ -233,34 +253,23 @@ export async function updateDriveFile(params: {
   return json.file as DriveFileRecord;
 }
 
-export async function fetchDriveFilePreviewUrl(driveFileId: string): Promise<string> {
-  const url = new URL('/api/drive/files', window.location.origin);
-  url.searchParams.set('downloadId', driveFileId);
-  url.searchParams.set('inline', '1');
-  const headers = await getApiAuthHeaders();
-
-  const resp = await fetch(url.toString(), { method: 'GET', headers });
-  if (!resp.ok) {
-    const json = await resp.json().catch(() => ({}));
-    throw new Error(json?.error || 'Não foi possível carregar a pré-visualização do arquivo.');
-  }
-
-  const blob = await resp.blob();
-  return URL.createObjectURL(blob);
+/** Baixa o conteúdo em partes (Blob) — usado pela pré-visualização e pelo download. */
+export function fetchDriveFileContent(
+  file: Pick<DriveFileRecord, 'drive_file_id' | 'mime_type'>,
+  options: { onProgress?: ProgressCallback; signal?: AbortSignal } = {}
+): Promise<Blob> {
+  return fetchDriveFileBlob(file.drive_file_id, { mimeType: file.mime_type || undefined, ...options });
 }
 
-export async function downloadDriveFile(driveFileId: string, fileName: string): Promise<void> {
-  const url = new URL('/api/drive/files', window.location.origin);
-  url.searchParams.set('downloadId', driveFileId);
-  const headers = await getApiAuthHeaders();
+export async function downloadDriveFile(
+  file: Pick<DriveFileRecord, 'drive_file_id' | 'mime_type' | 'file_name'>,
+  onProgress?: ProgressCallback
+): Promise<void> {
+  const blob = await fetchDriveFileContent(file, { onProgress });
+  saveBlobAs(blob, file.file_name);
+}
 
-  const resp = await fetch(url.toString(), { method: 'GET', headers });
-  if (!resp.ok) {
-    const json = await resp.json().catch(() => ({}));
-    throw new Error(json?.error || 'Não foi possível baixar o arquivo do Google Drive.');
-  }
-
-  const blob = await resp.blob();
+export function saveBlobAs(blob: Blob, fileName: string): void {
   const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objectUrl;
@@ -268,7 +277,7 @@ export async function downloadDriveFile(driveFileId: string, fileName: string): 
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(objectUrl);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 export async function deleteDriveFile(id: string, driveFileId: string): Promise<void> {
