@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   LifeBuoy,
   Paperclip,
@@ -15,6 +16,11 @@ import {
   SupportCasePriority,
   createSupportCase
 } from '../../lib/api/supportCases';
+import {
+  SupportArticle,
+  fetchSupportArticles,
+  suggestSupportArticles
+} from '../../lib/api/supportKnowledge';
 import { collectSupportTechnicalContext } from './supportContextTracker';
 import { showToast } from '../ui/Toast';
 
@@ -64,6 +70,20 @@ export const HelpRequestModal: React.FC<HelpRequestModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdCase, setCreatedCase] = useState<SupportCase | null>(null);
+  const [articles, setArticles] = useState<SupportArticle[]>([]);
+  const [expandedArticleId, setExpandedArticleId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void fetchSupportArticles().then((res) => {
+      if (res.data) setArticles(res.data);
+    });
+  }, [isOpen]);
+
+  const suggestedArticles = useMemo(
+    () => suggestSupportArticles(articles, `${subject} ${description}`, activeModule),
+    [articles, subject, description, activeModule]
+  );
 
   const techContext = useMemo(
     () => collectSupportTechnicalContext(activeModule),
@@ -276,6 +296,32 @@ export const HelpRequestModal: React.FC<HelpRequestModalProps> = ({
                 className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-sm font-semibold text-neutral-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500/30"
               />
             </div>
+
+            {suggestedArticles.length > 0 && (
+              <div className="p-3 rounded-2xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 space-y-1.5">
+                <p className="text-[10px] font-black uppercase tracking-wider text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+                  <BookOpen size={12} /> Possíveis soluções rápidas antes de abrir o chamado
+                </p>
+                {suggestedArticles.map((art) => (
+                  <div key={art.id} className="text-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedArticleId((prev) => (prev === art.id ? null : art.id))
+                      }
+                      className="font-bold text-sky-900 dark:text-sky-200 hover:underline text-left cursor-pointer"
+                    >
+                      • {art.title}
+                    </button>
+                    {expandedArticleId === art.id && (
+                      <p className="text-[11px] text-sky-800 dark:text-sky-200/90 mt-1 pl-3 leading-relaxed">
+                        {art.content}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-1">

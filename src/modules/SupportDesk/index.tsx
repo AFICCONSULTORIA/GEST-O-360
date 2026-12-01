@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Headset, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { AlertCircle, BarChart3, Headset, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import { AdminUser } from '../../types';
 import {
   SupportCaseMessage,
@@ -29,6 +29,13 @@ import { SupportDeskContextColumn } from './components/SupportDeskContextColumn'
 import { SupportAgentsManagerModal } from './components/SupportAgentsManagerModal';
 import { RequestAssistedSessionModal } from './components/RequestAssistedSessionModal';
 import { SupportAuditedActionsModal } from './components/SupportAuditedActionsModal';
+import { SupportManagementModal } from './components/SupportManagementModal';
+import {
+  SupportArticle,
+  SupportMacro,
+  fetchSupportArticles,
+  fetchSupportMacros
+} from '../../lib/api/supportKnowledge';
 import {
   SupportSession,
   SupportSessionLevel,
@@ -59,6 +66,9 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
   const [isAgentsModalOpen, setIsAgentsModalOpen] = useState(false);
   const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
   const [isAuditedActionsOpen, setIsAuditedActionsOpen] = useState(false);
+  const [isManagementOpen, setIsManagementOpen] = useState(false);
+  const [articles, setArticles] = useState<SupportArticle[]>([]);
+  const [macros, setMacros] = useState<SupportMacro[]>([]);
   const [caseSessions, setCaseSessions] = useState<SupportSession[]>([]);
 
   const isSupervisorOrSuperAdmin =
@@ -68,10 +78,12 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
     setIsLoadingQueue(true);
     setQueueError(null);
 
-    const [queueRes, agentsRes, meRes] = await Promise.all([
+    const [queueRes, agentsRes, meRes, artRes, macRes] = await Promise.all([
       fetchSupportDeskQueue(),
       fetchSupportAgents(),
-      fetchCurrentSupportAgent()
+      fetchCurrentSupportAgent(),
+      fetchSupportArticles(),
+      fetchSupportMacros()
     ]);
 
     if (queueRes.error) {
@@ -87,6 +99,8 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
 
     if (!agentsRes.error && agentsRes.data) setAgents(agentsRes.data);
     if (!meRes.error) setCurrentAgent(meRes.data);
+    if (!artRes.error && artRes.data) setArticles(artRes.data);
+    if (!macRes.error && macRes.data) setMacros(macRes.data);
     setIsLoadingQueue(false);
   }, []);
 
@@ -281,6 +295,13 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
           >
             <RefreshCw size={15} className={isLoadingQueue ? 'animate-spin' : ''} />
           </button>
+          <button
+            type="button"
+            onClick={() => setIsManagementOpen(true)}
+            className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+          >
+            <BarChart3 size={14} /> Gestão & Base
+          </button>
           {isSupervisorOrSuperAdmin && (
             <button
               type="button"
@@ -317,6 +338,7 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
           selectedCase={selectedCase}
           messages={messages}
           internalNotes={internalNotes}
+          macros={macros}
           isLoadingMessages={isLoadingMessages}
           onSendPublicMessage={handleSendPublicMessage}
           onAddInternalNote={handleAddInternalNote}
@@ -355,6 +377,16 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
         selectedCase={selectedCase}
         activeSession={activeOrPendingSession}
         onCaseResolved={patchLocalCase}
+      />
+
+      <SupportManagementModal
+        isOpen={isManagementOpen}
+        onClose={() => setIsManagementOpen(false)}
+        cases={cases}
+        articles={articles}
+        macros={macros}
+        canManage={isSupervisorOrSuperAdmin}
+        onRefreshKnowledge={() => void loadDeskData()}
       />
     </div>
   );

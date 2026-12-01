@@ -8,12 +8,14 @@ import {
   SupportCaseWithAssignment,
   SupportInternalNote
 } from '../../../lib/api/supportDesk';
+import { SupportMacro } from '../../../lib/api/supportKnowledge';
 import { showToast } from '../../../components/ui/Toast';
 
 interface SupportDeskConversationColumnProps {
   selectedCase: SupportCaseWithAssignment | null;
   messages: SupportCaseMessage[];
   internalNotes: SupportInternalNote[];
+  macros?: SupportMacro[];
   isLoadingMessages: boolean;
   onSendPublicMessage: (content: string, attachment: File | null) => Promise<string | null>;
   onAddInternalNote: (content: string) => Promise<string | null>;
@@ -23,6 +25,7 @@ export const SupportDeskConversationColumn: React.FC<SupportDeskConversationColu
   selectedCase,
   messages,
   internalNotes,
+  macros = [],
   isLoadingMessages,
   onSendPublicMessage,
   onAddInternalNote
@@ -205,6 +208,22 @@ export const SupportDeskConversationColumn: React.FC<SupportDeskConversationColu
           <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-xs font-semibold flex items-center gap-2">
             <AlertCircle size={14} className="shrink-0" />
             <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {composerMode === 'public' && macros.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {macros.slice(0, 5).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setText((prev) => (prev ? `${prev}\n${m.content}` : m.content))}
+                title={m.title}
+                className="px-2 py-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-[10px] font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer"
+              >
+                {m.shortcut}
+              </button>
+            ))}
           </div>
         )}
 
