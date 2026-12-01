@@ -99,35 +99,27 @@ export const RequestAssistedSessionModal: React.FC<RequestAssistedSessionModalPr
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => setLevel(1)}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                level === 1
-                  ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-500/10'
-                  : 'border-neutral-200 dark:border-neutral-700'
-              }`}
-            >
-              <p className="text-xs font-black text-neutral-900 dark:text-white">Nível 1 · Orientar</p>
-              <p className="text-[11px] text-neutral-500 mt-0.5">
-                Link guiado sem visualizar dados da prefeitura
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLevel(2)}
-              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                level === 2
-                  ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-500/10'
-                  : 'border-neutral-200 dark:border-neutral-700'
-              }`}
-            >
-              <p className="text-xs font-black text-neutral-900 dark:text-white">Nível 2 · Visualizar</p>
-              <p className="text-[11px] text-neutral-500 mt-0.5">
-                Somente leitura nos módulos autorizados (30 min)
-              </p>
-            </button>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { id: 1 as SupportSessionLevel, title: 'Nível 1 · Orientar', desc: 'Sem ver dados' },
+              { id: 2 as SupportSessionLevel, title: 'Nível 2 · Visualizar', desc: 'Somente leitura (30 min)' },
+              { id: 3 as SupportSessionLevel, title: 'Nível 3 · Corrigir', desc: 'Edição auditada (N2+)' },
+              { id: 4 as SupportSessionLevel, title: 'Nível 4 · Ação especial', desc: 'Exige Admin da prefeitura' }
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setLevel(opt.id)}
+                className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                  level === opt.id
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-500/10'
+                    : 'border-neutral-200 dark:border-neutral-700'
+                }`}
+              >
+                <p className="text-xs font-black text-neutral-900 dark:text-white">{opt.title}</p>
+                <p className="text-[10px] text-neutral-500 mt-0.5">{opt.desc}</p>
+              </button>
+            ))}
           </div>
 
           {level >= 2 && (

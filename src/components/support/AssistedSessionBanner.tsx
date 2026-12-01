@@ -109,7 +109,15 @@ export const AssistedSessionBanner: React.FC = () => {
             <Eye size={18} className="shrink-0 mt-0.5 sm:mt-0 text-emerald-200" />
             <div className="min-w-0 text-xs">
               <p className="font-black truncate">
-                Suporte conectado: {activeSession.agent_name} · Nível {activeSession.level} (Somente leitura)
+                Suporte conectado: {activeSession.agent_name} · Nível {activeSession.level} (
+                {activeSession.level === 4
+                  ? 'Ação especial'
+                  : activeSession.level === 3
+                  ? 'Edição auditada'
+                  : activeSession.level === 2
+                  ? 'Somente leitura'
+                  : 'Orientação'}
+                )
               </p>
               <p className="text-[11px] text-emerald-100 truncate">
                 Módulos: {activeSession.allowed_modules.map(getSupportModuleLabel).join(', ') || 'Orientação'}

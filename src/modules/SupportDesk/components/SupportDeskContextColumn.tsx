@@ -32,6 +32,7 @@ interface SupportDeskContextColumnProps {
   onClaimCase: () => void;
   onRequestSession: () => void;
   onEndSession: (sessionId: string) => void;
+  onOpenAuditedActions: () => void;
   onStatusChange: (status: SupportCaseStatus) => void;
   onPriorityChange: (priority: SupportCasePriority) => void;
 }
@@ -43,6 +44,7 @@ export const SupportDeskContextColumn: React.FC<SupportDeskContextColumnProps> =
   onClaimCase,
   onRequestSession,
   onEndSession,
+  onOpenAuditedActions,
   onStatusChange,
   onPriorityChange
 }) => {
@@ -124,6 +126,14 @@ export const SupportDeskContextColumn: React.FC<SupportDeskContextColumnProps> =
             <Eye size={14} /> Solicitar acesso assistido
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={onOpenAuditedActions}
+          className="w-full px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-100 text-xs font-black cursor-pointer transition-colors"
+        >
+          Ações Auditadas & Resolução
+        </button>
 
         <div className="grid grid-cols-1 gap-2 pt-1">
           <div>

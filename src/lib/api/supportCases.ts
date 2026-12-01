@@ -37,6 +37,7 @@ export interface SupportCase {
   sla_resolution_due_at: string | null;
   first_response_at: string | null;
   resolved_at: string | null;
+  resolution_summary?: string | null;
   rating: number | null;
   rating_comment: string | null;
   created_at: string;

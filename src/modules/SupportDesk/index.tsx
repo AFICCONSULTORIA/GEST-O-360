@@ -28,6 +28,7 @@ import { SupportDeskConversationColumn } from './components/SupportDeskConversat
 import { SupportDeskContextColumn } from './components/SupportDeskContextColumn';
 import { SupportAgentsManagerModal } from './components/SupportAgentsManagerModal';
 import { RequestAssistedSessionModal } from './components/RequestAssistedSessionModal';
+import { SupportAuditedActionsModal } from './components/SupportAuditedActionsModal';
 import {
   SupportSession,
   SupportSessionLevel,
@@ -57,6 +58,7 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
   const [isUpdating, setIsUpdating] = useState(false);
   const [isAgentsModalOpen, setIsAgentsModalOpen] = useState(false);
   const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
+  const [isAuditedActionsOpen, setIsAuditedActionsOpen] = useState(false);
   const [caseSessions, setCaseSessions] = useState<SupportSession[]>([]);
 
   const isSupervisorOrSuperAdmin =
@@ -327,6 +329,7 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
           onClaimCase={() => void handleClaimCase()}
           onRequestSession={() => setIsSessionModalOpen(true)}
           onEndSession={(id) => void handleEndSession(id)}
+          onOpenAuditedActions={() => setIsAuditedActionsOpen(true)}
           onStatusChange={(st) => void handleStatusChange(st)}
           onPriorityChange={(pr) => void handlePriorityChange(pr)}
         />
@@ -344,6 +347,14 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
         onClose={() => setIsSessionModalOpen(false)}
         defaultModule={selectedCase?.module}
         onSubmit={handleRequestSession}
+      />
+
+      <SupportAuditedActionsModal
+        isOpen={isAuditedActionsOpen}
+        onClose={() => setIsAuditedActionsOpen(false)}
+        selectedCase={selectedCase}
+        activeSession={activeOrPendingSession}
+        onCaseResolved={patchLocalCase}
       />
     </div>
   );

@@ -26,6 +26,7 @@ import {
   subscribeToCaseMessages
 } from '../../lib/api/supportCases';
 import { HelpRequestModal } from './HelpRequestModal';
+import { TenantSupportAuditModal } from './TenantSupportAuditModal';
 import { showToast } from '../ui/Toast';
 
 interface MySupportCasesViewProps {
@@ -73,6 +74,7 @@ export const MySupportCasesView: React.FC<MySupportCasesViewProps> = ({
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
+  const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
   const [ratingValue, setRatingValue] = useState<number>(5);
   const [isRating, setIsRating] = useState(false);
 
@@ -206,6 +208,16 @@ export const MySupportCasesView: React.FC<MySupportCasesViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
+          {currentInstitution?.id &&
+            (currentUser?.role === 'Super Admin' || currentUser?.role === 'Administrador') && (
+              <button
+                type="button"
+                onClick={() => setIsAuditModalOpen(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-bold cursor-pointer"
+              >
+                Histórico de acessos
+              </button>
+            )}
           <button
             type="button"
             onClick={() => void loadCases()}
@@ -338,6 +350,14 @@ export const MySupportCasesView: React.FC<MySupportCasesViewProps> = ({
                 <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed whitespace-pre-wrap">
                   {selectedCase.description}
                 </p>
+                {selectedCase.resolution_summary && (
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200">
+                    <span className="font-black block text-[10px] uppercase tracking-wider mb-0.5">
+                      Resumo do que foi alterado / resolvido
+                    </span>
+                    <p className="whitespace-pre-wrap">{selectedCase.resolution_summary}</p>
+                  </div>
+                )}
                 {selectedCase.attachment_path && (
                   <button
                     type="button"
@@ -499,6 +519,14 @@ export const MySupportCasesView: React.FC<MySupportCasesViewProps> = ({
           setSelectedCase(created);
         }}
       />
+
+      {currentInstitution?.id && (
+        <TenantSupportAuditModal
+          isOpen={isAuditModalOpen}
+          onClose={() => setIsAuditModalOpen(false)}
+          institutionId={currentInstitution.id}
+        />
+      )}
     </div>
   );
 };
