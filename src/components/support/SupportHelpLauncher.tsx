@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { LifeBuoy } from 'lucide-react';
 import { AdminUser, Institution } from '../../types';
 import { HelpRequestModal } from './HelpRequestModal';
+import { AssistedSessionBanner } from './AssistedSessionBanner';
 import { initSupportErrorTracker } from './supportContextTracker';
 
 interface SupportHelpLauncherProps {
@@ -27,6 +28,7 @@ export const SupportHelpLauncher: React.FC<SupportHelpLauncherProps> = ({
 
   return (
     <>
+      <AssistedSessionBanner />
       <button
         type="button"
         onClick={() => setIsOpen(true)}

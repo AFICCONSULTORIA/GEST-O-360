@@ -27,6 +27,15 @@ import { SupportDeskQueueColumn } from './components/SupportDeskQueueColumn';
 import { SupportDeskConversationColumn } from './components/SupportDeskConversationColumn';
 import { SupportDeskContextColumn } from './components/SupportDeskContextColumn';
 import { SupportAgentsManagerModal } from './components/SupportAgentsManagerModal';
+import { RequestAssistedSessionModal } from './components/RequestAssistedSessionModal';
+import {
+  SupportSession,
+  SupportSessionLevel,
+  endAssistedSession,
+  fetchCaseSessions,
+  requestAssistedSession,
+  subscribeToSupportSessions
+} from '../../lib/api/supportSessions';
 import { showToast } from '../../components/ui/Toast';
 
 interface SupportDeskModuleProps {
@@ -47,6 +56,8 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isAgentsModalOpen, setIsAgentsModalOpen] = useState(false);
+  const [isSessionModalOpen, setIsSessionModalOpen] = useState(false);
+  const [caseSessions, setCaseSessions] = useState<SupportSession[]>([]);
 
   const isSupervisorOrSuperAdmin =
     currentUser?.role === 'Super Admin' || currentAgent?.role === 'supervisor';
@@ -85,6 +96,7 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
     if (!selectedCase) {
       setMessages([]);
       setInternalNotes([]);
+      setCaseSessions([]);
       return;
     }
 
@@ -92,21 +104,27 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
     setIsLoadingMessages(true);
     void Promise.all([
       fetchCaseMessages(selectedCase.id),
-      fetchInternalNotes(selectedCase.id)
-    ]).then(([msgRes, notesRes]) => {
+      fetchInternalNotes(selectedCase.id),
+      fetchCaseSessions(selectedCase.id)
+    ]).then(([msgRes, notesRes, sessRes]) => {
       if (!active) return;
       setMessages(msgRes.data || []);
       setInternalNotes(notesRes.data || []);
+      setCaseSessions(sessRes.data || []);
       setIsLoadingMessages(false);
     });
 
     const unsubscribe = subscribeToCaseMessages(selectedCase.id, (incoming) => {
       setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
     });
+    const unsubSessions = subscribeToSupportSessions('case_id', selectedCase.id, (updated) => {
+      setCaseSessions((prev) => [updated, ...prev.filter((s) => s.id !== updated.id)]);
+    });
 
     return () => {
       active = false;
       unsubscribe();
+      unsubSessions();
     };
   }, [selectedCase?.id]);
 
@@ -193,6 +211,40 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
     return null;
   };
 
+  const activeOrPendingSession =
+    caseSessions.find((s) => s.status === 'active' || s.status === 'pending') || null;
+
+  const handleRequestSession = async (params: {
+    level: SupportSessionLevel;
+    modules: string[];
+    reason: string;
+    durationMinutes: number;
+  }): Promise<string | null> => {
+    if (!selectedCase) return 'Nenhum chamado selecionado.';
+    const res = await requestAssistedSession({
+      caseId: selectedCase.id,
+      institutionId: selectedCase.institution_id,
+      agentId: currentAgent?.id || null,
+      agentName: currentAgent?.name || currentUser?.name || 'Atendente',
+      requestedForUserId: selectedCase.requester_user_id,
+      ...params
+    });
+    if (res.error || !res.data) return res.error || 'Falha ao solicitar sessão.';
+    setCaseSessions((prev) => [res.data!, ...prev.filter((s) => s.id !== res.data!.id)]);
+    showToast('Pedido de acesso assistido enviado ao usuário.', 'success');
+    return null;
+  };
+
+  const handleEndSession = async (sessionId: string) => {
+    const res = await endAssistedSession(sessionId, 'Encerrado pelo atendente');
+    if (res.error) {
+      showToast(res.error, 'error');
+      return;
+    }
+    setCaseSessions((prev) => prev.map((s) => (s.id === sessionId ? res.data! : s)));
+    showToast('Sessão assistida encerrada.', 'info');
+  };
+
   return (
     <div className="space-y-5 pb-12">
       {/* Cabeçalho da Central */}
@@ -270,8 +322,11 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
 
         <SupportDeskContextColumn
           selectedCase={selectedCase}
+          activeOrPendingSession={activeOrPendingSession}
           isUpdating={isUpdating}
           onClaimCase={() => void handleClaimCase()}
+          onRequestSession={() => setIsSessionModalOpen(true)}
+          onEndSession={(id) => void handleEndSession(id)}
           onStatusChange={(st) => void handleStatusChange(st)}
           onPriorityChange={(pr) => void handlePriorityChange(pr)}
         />
@@ -282,6 +337,13 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
         onClose={() => setIsAgentsModalOpen(false)}
         agents={agents}
         onAgentsUpdated={() => void loadDeskData()}
+      />
+
+      <RequestAssistedSessionModal
+        isOpen={isSessionModalOpen}
+        onClose={() => setIsSessionModalOpen(false)}
+        defaultModule={selectedCase?.module}
+        onSubmit={handleRequestSession}
       />
     </div>
   );

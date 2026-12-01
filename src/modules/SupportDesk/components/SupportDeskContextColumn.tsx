@@ -2,12 +2,15 @@ import React from 'react';
 import {
   AlertTriangle,
   Building2,
+  Clock,
   ExternalLink,
+  Eye,
   Globe,
   Layers,
   Monitor,
   User,
-  UserPlus
+  UserPlus,
+  XCircle
 } from 'lucide-react';
 import {
   SupportCasePriority,
@@ -15,20 +18,31 @@ import {
   getSignedSupportAttachmentUrl
 } from '../../../lib/api/supportCases';
 import { SupportCaseWithAssignment } from '../../../lib/api/supportDesk';
+import {
+  SupportSession,
+  getSessionRemainingSeconds,
+  isSupportSessionCurrentlyActive
+} from '../../../lib/api/supportSessions';
 import { showToast } from '../../../components/ui/Toast';
 
 interface SupportDeskContextColumnProps {
   selectedCase: SupportCaseWithAssignment | null;
+  activeOrPendingSession: SupportSession | null;
   isUpdating: boolean;
   onClaimCase: () => void;
+  onRequestSession: () => void;
+  onEndSession: (sessionId: string) => void;
   onStatusChange: (status: SupportCaseStatus) => void;
   onPriorityChange: (priority: SupportCasePriority) => void;
 }
 
 export const SupportDeskContextColumn: React.FC<SupportDeskContextColumnProps> = ({
   selectedCase,
+  activeOrPendingSession,
   isUpdating,
   onClaimCase,
+  onRequestSession,
+  onEndSession,
   onStatusChange,
   onPriorityChange
 }) => {
@@ -66,6 +80,50 @@ export const SupportDeskContextColumn: React.FC<SupportDeskContextColumnProps> =
             ? `Assumido: ${selectedCase.assigned_agent_name}`
             : 'Assumir chamado'}
         </button>
+
+        {/* Sessão Assistida (Níveis 1 e 2) */}
+        {activeOrPendingSession && isSupportSessionCurrentlyActive(activeOrPendingSession) ? (
+          <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2 text-[11px]">
+            <div className="flex items-center justify-between font-black text-emerald-800 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-1">
+                <Eye size={12} /> Sessão Nível {activeOrPendingSession.level} ativa
+              </span>
+              <span className="font-mono inline-flex items-center gap-1">
+                <Clock size={11} />
+                {Math.ceil(getSessionRemainingSeconds(activeOrPendingSession) / 60)}m
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onEndSession(activeOrPendingSession.id)}
+              className="w-full py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black text-[10px] uppercase flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <XCircle size={12} /> Encerrar sessão
+            </button>
+          </div>
+        ) : activeOrPendingSession?.status === 'pending' ? (
+          <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-1.5 text-[11px]">
+            <p className="font-black text-amber-800 dark:text-amber-300">
+              Aguardando autorização do usuário...
+            </p>
+            <button
+              type="button"
+              onClick={() => onEndSession(activeOrPendingSession.id)}
+              className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer"
+            >
+              Cancelar pedido
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={isUpdating}
+            onClick={onRequestSession}
+            className="w-full px-3.5 py-2 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
+          >
+            <Eye size={14} /> Solicitar acesso assistido
+          </button>
+        )}
 
         <div className="grid grid-cols-1 gap-2 pt-1">
           <div>
