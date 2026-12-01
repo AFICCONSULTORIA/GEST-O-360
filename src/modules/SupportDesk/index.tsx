@@ -1,0 +1,288 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Headset, RefreshCw, ShieldCheck, Users } from 'lucide-react';
+import { AdminUser } from '../../types';
+import {
+  SupportCaseMessage,
+  SupportCasePriority,
+  SupportCaseStatus,
+  fetchCaseMessages,
+  sendCaseMessage,
+  subscribeToCaseMessages
+} from '../../lib/api/supportCases';
+import {
+  SupportAgent,
+  SupportCaseWithAssignment,
+  SupportInternalNote,
+  SupportQueueFilter,
+  addInternalNote,
+  assignSupportCase,
+  fetchCurrentSupportAgent,
+  fetchInternalNotes,
+  fetchSupportAgents,
+  fetchSupportDeskQueue,
+  filterSupportQueue,
+  updateSupportCaseMeta
+} from '../../lib/api/supportDesk';
+import { SupportDeskQueueColumn } from './components/SupportDeskQueueColumn';
+import { SupportDeskConversationColumn } from './components/SupportDeskConversationColumn';
+import { SupportDeskContextColumn } from './components/SupportDeskContextColumn';
+import { SupportAgentsManagerModal } from './components/SupportAgentsManagerModal';
+import { showToast } from '../../components/ui/Toast';
+
+interface SupportDeskModuleProps {
+  currentUser: AdminUser | null;
+}
+
+export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUser }) => {
+  const [cases, setCases] = useState<SupportCaseWithAssignment[]>([]);
+  const [agents, setAgents] = useState<SupportAgent[]>([]);
+  const [currentAgent, setCurrentAgent] = useState<SupportAgent | null>(null);
+  const [selectedCase, setSelectedCase] = useState<SupportCaseWithAssignment | null>(null);
+  const [messages, setMessages] = useState<SupportCaseMessage[]>([]);
+  const [internalNotes, setInternalNotes] = useState<SupportInternalNote[]>([]);
+  const [filter, setFilter] = useState<SupportQueueFilter>('todos');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isLoadingQueue, setIsLoadingQueue] = useState(true);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [isAgentsModalOpen, setIsAgentsModalOpen] = useState(false);
+
+  const isSupervisorOrSuperAdmin =
+    currentUser?.role === 'Super Admin' || currentAgent?.role === 'supervisor';
+
+  const loadDeskData = useCallback(async () => {
+    setIsLoadingQueue(true);
+    setQueueError(null);
+
+    const [queueRes, agentsRes, meRes] = await Promise.all([
+      fetchSupportDeskQueue(),
+      fetchSupportAgents(),
+      fetchCurrentSupportAgent()
+    ]);
+
+    if (queueRes.error) {
+      setQueueError(queueRes.error);
+      setCases([]);
+    } else {
+      const list = queueRes.data || [];
+      setCases(list);
+      setSelectedCase((prev) =>
+        prev ? list.find((c) => c.id === prev.id) || list[0] || null : list[0] || null
+      );
+    }
+
+    if (!agentsRes.error && agentsRes.data) setAgents(agentsRes.data);
+    if (!meRes.error) setCurrentAgent(meRes.data);
+    setIsLoadingQueue(false);
+  }, []);
+
+  useEffect(() => {
+    void loadDeskData();
+  }, [loadDeskData]);
+
+  useEffect(() => {
+    if (!selectedCase) {
+      setMessages([]);
+      setInternalNotes([]);
+      return;
+    }
+
+    let active = true;
+    setIsLoadingMessages(true);
+    void Promise.all([
+      fetchCaseMessages(selectedCase.id),
+      fetchInternalNotes(selectedCase.id)
+    ]).then(([msgRes, notesRes]) => {
+      if (!active) return;
+      setMessages(msgRes.data || []);
+      setInternalNotes(notesRes.data || []);
+      setIsLoadingMessages(false);
+    });
+
+    const unsubscribe = subscribeToCaseMessages(selectedCase.id, (incoming) => {
+      setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [selectedCase?.id]);
+
+  const filteredQueue = useMemo(
+    () => filterSupportQueue(cases, filter, currentAgent?.id || null, searchQuery),
+    [cases, filter, currentAgent?.id, searchQuery]
+  );
+
+  const patchLocalCase = (updated: SupportCaseWithAssignment) => {
+    setSelectedCase(updated);
+    setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  };
+
+  const handleClaimCase = async () => {
+    if (!selectedCase) return;
+    setIsUpdating(true);
+    const res = await assignSupportCase({
+      caseId: selectedCase.id,
+      agentId: currentAgent?.id || null,
+      agentName: currentAgent?.name || currentUser?.name || 'Atendente',
+      status: selectedCase.status === 'aberto' ? 'em_atendimento' : selectedCase.status
+    });
+    setIsUpdating(false);
+    if (res.error || !res.data) {
+      showToast(res.error || 'Falha ao assumir chamado.', 'error');
+      return;
+    }
+    patchLocalCase(res.data);
+    showToast(`Chamado ${res.data.protocol} assumido.`, 'success');
+  };
+
+  const handleStatusChange = async (status: SupportCaseStatus) => {
+    if (!selectedCase) return;
+    setIsUpdating(true);
+    const res = await updateSupportCaseMeta({ caseId: selectedCase.id, status });
+    setIsUpdating(false);
+    if (res.error || !res.data) {
+      showToast(res.error || 'Falha ao atualizar status.', 'error');
+      return;
+    }
+    patchLocalCase(res.data);
+  };
+
+  const handlePriorityChange = async (priority: SupportCasePriority) => {
+    if (!selectedCase) return;
+    setIsUpdating(true);
+    const res = await updateSupportCaseMeta({ caseId: selectedCase.id, priority });
+    setIsUpdating(false);
+    if (res.error || !res.data) {
+      showToast(res.error || 'Falha ao atualizar prioridade.', 'error');
+      return;
+    }
+    patchLocalCase(res.data);
+  };
+
+  const handleSendPublicMessage = async (
+    content: string,
+    attachment: File | null
+  ): Promise<string | null> => {
+    if (!selectedCase) return 'Nenhum chamado selecionado.';
+    const res = await sendCaseMessage({
+      caseId: selectedCase.id,
+      institutionId: selectedCase.institution_id,
+      senderName: currentAgent?.name || currentUser?.name || 'Suporte Gestão 360',
+      senderType: 'agent',
+      content,
+      attachment
+    });
+    if (res.error || !res.data) return res.error || 'Falha ao enviar resposta.';
+    setMessages((prev) => (prev.some((m) => m.id === res.data!.id) ? prev : [...prev, res.data!]));
+    return null;
+  };
+
+  const handleAddInternalNote = async (content: string): Promise<string | null> => {
+    if (!selectedCase) return 'Nenhum chamado selecionado.';
+    const res = await addInternalNote({
+      caseId: selectedCase.id,
+      institutionId: selectedCase.institution_id,
+      authorName: currentAgent?.name || currentUser?.name || 'Atendente',
+      content
+    });
+    if (res.error || !res.data) return res.error || 'Falha ao gravar nota interna.';
+    setInternalNotes((prev) => [...prev, res.data!]);
+    return null;
+  };
+
+  return (
+    <div className="space-y-5 pb-12">
+      {/* Cabeçalho da Central */}
+      <div className="bg-white dark:bg-neutral-900 rounded-3xl p-5 border border-neutral-100 dark:border-neutral-800 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center shadow-md shrink-0">
+            <Headset size={24} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg font-black text-neutral-900 dark:text-white">
+                Central de Atendimento — Suporte Gestão 360
+              </h2>
+              {currentAgent && (
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 text-[10px] font-black uppercase inline-flex items-center gap-1">
+                  <ShieldCheck size={11} /> Perfil {currentAgent.role}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              Fila unificada de chamados, conversa em tempo real e notas internas isoladas da equipe.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadDeskData()}
+            className="p-2.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 cursor-pointer"
+            title="Atualizar fila"
+          >
+            <RefreshCw size={15} className={isLoadingQueue ? 'animate-spin' : ''} />
+          </button>
+          {isSupervisorOrSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setIsAgentsModalOpen(true)}
+              className="px-4 py-2.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+            >
+              <Users size={14} /> Equipe ({agents.length})
+            </button>
+          )}
+        </div>
+      </div>
+
+      {queueError && (
+        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-semibold flex items-center gap-2">
+          <AlertCircle size={16} className="shrink-0" />
+          <span>{queueError}</span>
+        </div>
+      )}
+
+      {/* Grade 3 colunas: Fila | Conversa + Notas Internas | Contexto */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <SupportDeskQueueColumn
+          cases={filteredQueue}
+          selectedCaseId={selectedCase?.id || null}
+          onSelectCase={setSelectedCase}
+          filter={filter}
+          onFilterChange={setFilter}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          isLoading={isLoadingQueue}
+        />
+
+        <SupportDeskConversationColumn
+          selectedCase={selectedCase}
+          messages={messages}
+          internalNotes={internalNotes}
+          isLoadingMessages={isLoadingMessages}
+          onSendPublicMessage={handleSendPublicMessage}
+          onAddInternalNote={handleAddInternalNote}
+        />
+
+        <SupportDeskContextColumn
+          selectedCase={selectedCase}
+          isUpdating={isUpdating}
+          onClaimCase={() => void handleClaimCase()}
+          onStatusChange={(st) => void handleStatusChange(st)}
+          onPriorityChange={(pr) => void handlePriorityChange(pr)}
+        />
+      </div>
+
+      <SupportAgentsManagerModal
+        isOpen={isAgentsModalOpen}
+        onClose={() => setIsAgentsModalOpen(false)}
+        agents={agents}
+        onAgentsUpdated={() => void loadDeskData()}
+      />
+    </div>
+  );
+};

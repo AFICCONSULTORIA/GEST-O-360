@@ -51,6 +51,7 @@ const CalendarModule = lazy(() => import('./modules/Calendar').then(m => ({ defa
 const NormsModule = lazy(() => import('./modules/Norms').then(m => ({ default: m.NormsModule })));
 const SupportModule = lazy(() => import('./modules/Support').then(m => ({ default: m.SupportModule })));
 const SupportHelpLauncher = lazy(() => import('./components/support/SupportHelpLauncher').then(m => ({ default: m.SupportHelpLauncher })));
+const SupportDeskModule = lazy(() => import('./modules/SupportDesk').then(m => ({ default: m.SupportDeskModule })));
 const AssistenciaSocialModule = lazy(() => import('./modules/AssistenciaSocial').then(m => ({ default: m.AssistenciaSocialModule })));
 const FinanceModules = lazy(() => import('./modules/AdminFinancas').then(m => ({ default: m.FinanceModules })));
 const AdministracaoModule = lazy(() => import('./modules/Administracao').then(m => ({ default: m.AdministracaoModule })));
@@ -889,6 +890,10 @@ export default function App() {
       );
     }
 
+    if (currentSubdomain === 'suporte' || currentPath === '/suporte-central') {
+      return <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950 p-4 sm:p-6"><React.Suspense fallback={null}><SupportDeskModule currentUser={currentUser} /></React.Suspense><ToastContainer /></div>;
+    }
+
     return (
       <>
         <SaaSControlCenter
@@ -905,10 +910,7 @@ export default function App() {
           patrimonioItems={patrimonioItems}
           orders={orders}
         />
-        <OfficialAnnouncementBanner
-          currentUser={currentUser}
-          currentInstitution={null}
-        />
+        <OfficialAnnouncementBanner currentUser={currentUser} currentInstitution={null} />
       </>
     );
   }

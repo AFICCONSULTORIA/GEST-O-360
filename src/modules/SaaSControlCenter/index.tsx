@@ -52,7 +52,7 @@ import { SaaSControlCenterEducation } from './SaaSControlCenterEducation';
 import { SaaSControlCenterImport } from './SaaSControlCenterImport';
 import { SaaSControlCenterPdfExtractor } from './SaaSControlCenterPdfExtractor';
 import { SaaSControlCenterProposal } from './SaaSControlCenterProposal';
-import { SaaSControlCenterSupport } from './SaaSControlCenterSupport';
+import { SupportDeskModule } from '../SupportDesk';
 import { SaaSControlCenterAnnouncements } from './SaaSControlCenterAnnouncements';
 import { SaaSControlCenterAuditLogs } from './SaaSControlCenterAuditLogs';
 import { SaaSAdminLayout } from './SaaSAdminLayout';
@@ -964,7 +964,7 @@ export const SaaSControlCenter: React.FC<SaaSControlCenterProps> = ({
       {/* CONTEÚDO 3: CENTRAL DE SUPORTE UNIFICADA & CHAT AO VIVO */}
       {activeTab === 'support' && (
         <div className="mt-8">
-          <SaaSControlCenterSupport institutions={institutions} currentUser={currentUser} />
+          <SupportDeskModule currentUser={currentUser} />
         </div>
       )}
 
