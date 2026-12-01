@@ -7,6 +7,8 @@ interface DriveEmptyStateProps {
   isSearch: boolean;
   hasActiveFilters: boolean;
   isConfigured: boolean;
+  /** Arquivos do computador sendo arrastados sobre a página. */
+  isDropActive?: boolean;
   onClearFilters: () => void;
   onUpload: () => void;
 }
@@ -17,6 +19,7 @@ export const DriveEmptyState: React.FC<DriveEmptyStateProps> = ({
   isSearch,
   hasActiveFilters,
   isConfigured,
+  isDropActive = false,
   onClearFilters,
   onUpload
 }) => {
@@ -49,12 +52,20 @@ export const DriveEmptyState: React.FC<DriveEmptyStateProps> = ({
   }
 
   return (
-    <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-dashed border-neutral-300 dark:border-neutral-700 p-14 text-center space-y-3">
+    <div
+      className={`rounded-3xl border-2 border-dashed p-14 text-center space-y-3 transition-colors ${
+        isDropActive && canUpload
+          ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30'
+          : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900'
+      }`}
+    >
       <div className="w-16 h-16 mx-auto rounded-3xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-400">
         {icon}
       </div>
       <div>
-        <p className="text-sm font-black text-neutral-700 dark:text-neutral-200">{title}</p>
+        <p className="text-sm font-black text-neutral-700 dark:text-neutral-200">
+          {isDropActive && canUpload ? 'Solte para enviar a esta pasta' : title}
+        </p>
         <p className="text-xs text-neutral-400 mt-1">{hint}</p>
       </div>
       <div className="flex items-center justify-center gap-2 pt-1">

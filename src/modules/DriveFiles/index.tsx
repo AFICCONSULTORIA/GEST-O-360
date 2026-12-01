@@ -77,7 +77,20 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
   const orderedKeys = useMemo(() => [...view.folders.map((f) => folderKey(f.id)), ...view.files.map((f) => fileKey(f.id))], [view]);
   const locationToken = `${nav.location.kind}:${nav.currentFolderId || ''}:${view.isSearch ? 'search' : ''}`;
   const selection = useDriveSelection(orderedKeys, locationToken);
-  const dnd = useDriveDragDrop({ folderIndex, filesById, onMove: actions.moveItems });
+  const uploadTo = useCallback(
+    (list: FileList | File[], folderId: string | null) => {
+      setIsExternalDragging(false);
+      void upload.enqueue(list, folderId, folderId ? folderIndex.get(folderId)?.name || 'pasta' : 'Meu Drive');
+    },
+    [folderIndex, upload]
+  );
+  const dnd = useDriveDragDrop({
+    folderIndex,
+    filesById,
+    onMove: actions.moveItems,
+    onUploadFiles: uploadTo,
+    canUpload: status.isConfigured
+  });
 
   const currentPath = useMemo(() => getFolderPath(nav.currentFolderId, folderIndex), [nav.currentFolderId, folderIndex]);
   const destinationLabel = currentPath.length > 0 ? currentPath[currentPath.length - 1].name : 'Meu Drive';
@@ -213,7 +226,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
     }
   };
 
-  const enqueueHere = (list: FileList | File[]) => void upload.enqueue(list, nav.currentFolderId, destinationLabel);
+  const enqueueHere = (list: FileList | File[]) => uploadTo(list, nav.currentFolderId);
   const hasFilters = countActiveFilters({ ...filters, searchTerm: '' }) > 0;
 
   return (
@@ -222,28 +235,34 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
       onDragOver={(e) => {
         if (isExternalFileDrag(e) && status.isConfigured) {
           e.preventDefault();
-          setIsExternalDragging(true);
+          if (!isExternalDragging) setIsExternalDragging(true);
         }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsExternalDragging(false);
+          dnd.clearOver();
+        }
+      }}
+      onDrop={(e) => {
+        // Soltou fora de uma pasta: envia para o local aberto
+        if (isExternalFileDrag(e) && e.dataTransfer.files?.length && status.isConfigured) {
+          e.preventDefault();
+          enqueueHere(e.dataTransfer.files);
+        }
+        setIsExternalDragging(false);
       }}
     >
       {isExternalDragging && (
         <div
-          onDragOver={(e) => e.preventDefault()}
-          onDragLeave={() => setIsExternalDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsExternalDragging(false);
-            if (e.dataTransfer.files?.length) enqueueHere(e.dataTransfer.files);
-          }}
-          className="fixed inset-0 z-40 bg-blue-600/15 dark:bg-blue-950/50 backdrop-blur-xs flex items-center justify-center p-6"
+          role="status"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-5 py-3 rounded-2xl bg-blue-600 text-white shadow-2xl flex items-center gap-3"
         >
-          <div className="bg-white dark:bg-neutral-900 border-2 border-dashed border-blue-500 rounded-3xl p-10 max-w-md w-full text-center shadow-2xl space-y-3 pointer-events-none">
-            <div className="w-16 h-16 mx-auto rounded-2xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-              <CloudUpload size={32} />
-            </div>
-            <h3 className="text-lg font-black text-neutral-900 dark:text-white">Solte os arquivos para enviar</h3>
-            <p className="text-xs font-semibold text-neutral-500">
-              Destino: <strong className="text-blue-600 dark:text-blue-400">{destinationLabel}</strong> • Até {MAX_UPLOAD_MB} MB por arquivo
+          <CloudUpload size={22} className="shrink-0" />
+          <div className="text-xs">
+            <p className="font-black">Solte sobre uma pasta para enviar para ela</p>
+            <p className="font-semibold opacity-90">
+              Ou em qualquer lugar para enviar para <strong>{destinationLabel}</strong> • até {MAX_UPLOAD_MB} MB por arquivo
             </p>
           </div>
         </div>
@@ -297,7 +316,13 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
           }
         />
 
-        <section className="lg:col-span-9 space-y-4 min-w-0 focus:outline-none" onKeyDown={onExplorerKeyDown} aria-label="Explorador de arquivos">
+        <section
+          className={`lg:col-span-9 space-y-4 min-w-0 focus:outline-none rounded-3xl transition-shadow ${
+            isExternalDragging ? 'outline-2 outline-dashed outline-blue-400/70 outline-offset-4' : ''
+          }`}
+          onKeyDown={onExplorerKeyDown}
+          aria-label="Explorador de arquivos"
+        >
           <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200/80 dark:border-neutral-800 shadow-sm p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <DriveBreadcrumb
@@ -383,6 +408,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser,
               isSearch={view.isSearch}
               hasActiveFilters={hasFilters}
               isConfigured={status.isConfigured}
+              isDropActive={isExternalDragging}
               onClearFilters={() => setFilters((prev) => ({ ...DEFAULT_FILTERS, sortBy: prev.sortBy }))}
               onUpload={() => fileInputRef.current?.click()}
             />

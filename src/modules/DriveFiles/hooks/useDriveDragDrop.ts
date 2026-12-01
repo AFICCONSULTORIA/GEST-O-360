@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import type { DriveFileRecord } from '../../../lib/api/driveFiles';
-import { canDropItems, readDragItems, writeDragItems } from '../lib/dragData';
+import { canDropItems, isExternalFileDrag, readDragItems, writeDragItems } from '../lib/dragData';
 import type { FolderIndex } from '../lib/driveTree';
 import type { ItemKey } from '../lib/selection';
 
@@ -19,10 +19,16 @@ interface UseDriveDragDropParams {
   folderIndex: FolderIndex;
   filesById: Map<string, DriveFileRecord>;
   onMove: (keys: ItemKey[], targetFolderId: string | null) => Promise<boolean>;
+  /** Arquivos do computador soltos sobre uma pasta (null = raiz). */
+  onUploadFiles: (files: FileList, targetFolderId: string | null) => void;
+  canUpload: boolean;
 }
 
-/** Arrastar arquivos/pastas para pastas (grade, árvore) ou itens do breadcrumb. */
-export function useDriveDragDrop({ folderIndex, filesById, onMove }: UseDriveDragDropParams) {
+/**
+ * Arrastar arquivos/pastas para pastas (grade, árvore) ou itens do breadcrumb.
+ * Também recebe arquivos do computador soltos sobre uma pasta (upload direto nela).
+ */
+export function useDriveDragDrop({ folderIndex, filesById, onMove, onUploadFiles, canUpload }: UseDriveDragDropParams) {
   const [draggingKeys, setDraggingKeys] = useState<ItemKey[]>([]);
   const [overTarget, setOverTarget] = useState<string | null>(null);
 
@@ -43,7 +49,7 @@ export function useDriveDragDrop({ folderIndex, filesById, onMove }: UseDriveDra
 
   const dropState = useCallback(
     (folderId: string | null): DropState => {
-      if (draggingKeys.length === 0) return 'idle';
+      if (draggingKeys.length === 0) return overTarget === targetKey(folderId) ? 'over' : 'idle';
       if (!isValidTarget(folderId)) return 'invalid';
       return overTarget === targetKey(folderId) ? 'over' : 'valid';
     },
@@ -53,10 +59,11 @@ export function useDriveDragDrop({ folderIndex, filesById, onMove }: UseDriveDra
   const targetProps = useCallback(
     (folderId: string | null): DropTargetProps => ({
       onDragOver: (e) => {
-        if (draggingKeys.length === 0 || !isValidTarget(folderId)) return;
+        const external = draggingKeys.length === 0 && isExternalFileDrag(e);
+        if (external ? !canUpload : draggingKeys.length === 0 || !isValidTarget(folderId)) return;
         e.preventDefault();
         e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
+        e.dataTransfer.dropEffect = external ? 'copy' : 'move';
         if (overTarget !== targetKey(folderId)) setOverTarget(targetKey(folderId));
       },
       onDragLeave: (e) => {
@@ -64,6 +71,14 @@ export function useDriveDragDrop({ folderIndex, filesById, onMove }: UseDriveDra
         setOverTarget((prev) => (prev === targetKey(folderId) ? null : prev));
       },
       onDrop: (e) => {
+        if (draggingKeys.length === 0 && isExternalFileDrag(e)) {
+          if (!canUpload || !e.dataTransfer.files?.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setOverTarget(null);
+          onUploadFiles(e.dataTransfer.files, folderId);
+          return;
+        }
         const keys = readDragItems(e);
         if (keys.length === 0) return;
         e.preventDefault();
@@ -72,10 +87,12 @@ export function useDriveDragDrop({ folderIndex, filesById, onMove }: UseDriveDra
         if (canDropItems(keys, folderId, folderIndex, filesById)) void onMove(keys, folderId);
       }
     }),
-    [draggingKeys.length, endDrag, filesById, folderIndex, isValidTarget, onMove, overTarget]
+    [canUpload, draggingKeys.length, endDrag, filesById, folderIndex, isValidTarget, onMove, onUploadFiles, overTarget]
   );
 
-  return { draggingKeys, isDragging: draggingKeys.length > 0, startDrag, endDrag, dropState, targetProps };
+  const clearOver = useCallback(() => setOverTarget(null), []);
+
+  return { draggingKeys, isDragging: draggingKeys.length > 0, startDrag, endDrag, dropState, targetProps, clearOver };
 }
 
 /** Classes visuais para um destino de soltar. */

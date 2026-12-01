@@ -102,7 +102,9 @@ async function handleGet(ctx: HandlerContext) {
       dbTableMissing = true;
       dbError = 'A tabela institutional_drive_files ainda não foi criada no Supabase. Execute a migração SQL correspondente.';
     } else {
-      dbError = errMsg || `Erro ao consultar índice de arquivos (${listResp.status}).`;
+      // Detalhes do banco ficam só no log do servidor
+      console.error('[drive/files] falha ao listar índice de arquivos:', errCode || listResp.status);
+      dbError = 'Não foi possível consultar o índice de arquivos. Tente novamente em instantes.';
     }
   }
 
@@ -528,7 +530,7 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
     return res.status(200).json({ configured: false, files: [], folders: [], message: tokenRes.error });
   }
   if (!tokenRes.token) {
-    return res.status(502).json({ error: tokenRes.error || 'Falha na conexão OAuth com o Google Drive.' });
+    return res.status(502).json({ error: 'Falha na conexão OAuth com o Google Drive.' });
   }
 
   const ctx: HandlerContext = {

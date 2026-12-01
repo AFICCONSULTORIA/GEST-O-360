@@ -69,9 +69,9 @@ export async function getGoogleDriveAccessToken(): Promise<DriveTokenResult> {
   const json = (await resp.json().catch(() => ({}))) as GoogleTokenResponse;
   if (!resp.ok || !json.access_token) {
     cachedToken = null;
-    return {
-      error: json.error_description || json.error || `Falha ao autenticar no Google OAuth (${resp.status}).`,
-    };
+    // Registra apenas o código de erro do Google (ex.: invalid_grant) — nunca o token nem a descrição.
+    console.error('[drive] falha ao renovar token OAuth do Google:', typeof json.error === 'string' ? json.error : resp.status);
+    return { error: 'Falha na autenticação com o Google Drive. Verifique as credenciais OAuth no servidor.' };
   }
 
   const ttlMs = Math.max(0, Number(json.expires_in || 0) * 1000 - TOKEN_SAFETY_MARGIN_MS);
