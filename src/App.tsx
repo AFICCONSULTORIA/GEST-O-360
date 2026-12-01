@@ -50,6 +50,7 @@ const EducationCertificatesManager = lazy(() => import('./modules/Education/comp
 const CalendarModule = lazy(() => import('./modules/Calendar').then(m => ({ default: m.CalendarModule })));
 const NormsModule = lazy(() => import('./modules/Norms').then(m => ({ default: m.NormsModule })));
 const SupportModule = lazy(() => import('./modules/Support').then(m => ({ default: m.SupportModule })));
+const SupportHelpLauncher = lazy(() => import('./components/support/SupportHelpLauncher').then(m => ({ default: m.SupportHelpLauncher })));
 const AssistenciaSocialModule = lazy(() => import('./modules/AssistenciaSocial').then(m => ({ default: m.AssistenciaSocialModule })));
 const FinanceModules = lazy(() => import('./modules/AdminFinancas').then(m => ({ default: m.FinanceModules })));
 const AdministracaoModule = lazy(() => import('./modules/Administracao').then(m => ({ default: m.AdministracaoModule })));
@@ -1813,16 +1814,9 @@ export default function App() {
             </main>
           </div>
 
-          {/* Toasts */}
           <ToastContainer />
-
-          {/* Banner de Comunicados Oficiais AFIC & Gestão 360 no Login */}
-          <OfficialAnnouncementBanner
-            currentUser={currentUser}
-            currentInstitution={currentInstitution}
-          />
-
-          {/* Copiloto Nativo com IA - Agente de Suporte e Tarefas do Gestão 360 */}
+          <OfficialAnnouncementBanner currentUser={currentUser} currentInstitution={currentInstitution} />
+          <React.Suspense fallback={null}><SupportHelpLauncher activeView={activeView} currentUser={currentUser} currentInstitution={currentInstitution} onOpenMyCases={() => setActiveView('support')} /></React.Suspense>
           <React.Suspense fallback={null}>
           <Gestao360Copilot
             activeView={activeView}

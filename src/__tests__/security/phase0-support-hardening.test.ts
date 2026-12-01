@@ -57,7 +57,7 @@ describe('Fase 0 — Credenciais hardcoded e bypass de autenticação', () => {
 describe('Fase 0 — Bucket privado support_attachments no frontend', () => {
   it('módulos de suporte não expõem anexos via getPublicUrl', () => {
     const targets = [
-      'src/modules/Support/index.tsx',
+      'src/lib/api/supportCases.ts',
       'src/modules/SaaSControlCenter/SaaSControlCenterSupport.tsx'
     ];
     for (const rel of targets) {
