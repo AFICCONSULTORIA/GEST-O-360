@@ -119,9 +119,7 @@ export default async function handler(
     // Busca no servidor (service_role) por data de nascimento e valida CPF normalizado (com ou sem máscara)
     let studentQuery = adminClient
       .from('education_students')
-      .select(
-        'id, user_id, institution_id, name, enrollment_code, class_name, school_name, shift, level, title, xp, coins, streak_count, cpf'
-      )
+      .select('*')
       .eq('birth_date', birthDateIso);
 
     if (body.institutionId) {
@@ -131,7 +129,7 @@ export default async function handler(
     const { data: candidates, error: queryErr } = await studentQuery;
     if (queryErr) {
       console.error('[education/student-auth] query education_students:', queryErr.code || 'error');
-      sendJson(res, 500, { error: 'Erro ao consultar dados do aluno.', stage: 'query' });
+      sendJson(res, 500, { error: 'Erro ao consultar dados do aluno [query].', stage: 'query' });
       return;
     }
 
@@ -157,7 +155,7 @@ export default async function handler(
       title: String(matched.title || 'Explorador Aprendiz'),
       xp: Number(matched.xp || 0),
       coins: Number(matched.coins || 0),
-      streak: Number(matched.streak_count || 0)
+      streak: Number(matched.streak_count || matched.streak || 0)
     };
 
     const syntheticEmail = buildSyntheticStudentEmail(student.id, student.institution_id);
@@ -204,7 +202,7 @@ export default async function handler(
     }
 
     if (!authUserId) {
-      sendJson(res, 500, { error: 'Não foi possível preparar a sessão do aluno.', stage: 'create_user' });
+      sendJson(res, 500, { error: 'Não foi possível preparar a sessão do aluno [create_user].', stage: 'create_user' });
       return;
     }
 
@@ -224,7 +222,7 @@ export default async function handler(
 
     if (signInErr || !signInData?.session) {
       console.error('[education/student-auth] signInWithPassword falhou:', signInErr?.status || signInErr?.code || 'error');
-      sendJson(res, 500, { error: 'Não foi possível iniciar a sessão do aluno.', stage: 'sign_in' });
+      sendJson(res, 500, { error: 'Não foi possível iniciar a sessão do aluno [sign_in].', stage: 'sign_in' });
       return;
     }
 

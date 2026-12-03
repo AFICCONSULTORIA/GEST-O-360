@@ -93,12 +93,12 @@ export const TeacherStudentManager = () => {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('gestao360_classes', JSON.stringify(classes));
+    try { localStorage.setItem('gestao360_classes', JSON.stringify(classes)); } catch (caughtErr) { bestEffort('localStorage quota excedida ao salvar turmas', caughtErr); }
     window.dispatchEvent(new CustomEvent('classes-updated'));
   }, [classes]);
 
   useEffect(() => {
-    localStorage.setItem('gestao360_students', JSON.stringify(students));
+    try { localStorage.setItem('gestao360_students', JSON.stringify(students)); } catch (caughtErr) { bestEffort('localStorage quota excedida ao salvar alunos', caughtErr); }
   }, [students]);
 
   useEffect(() => {
@@ -141,7 +141,7 @@ export const TeacherStudentManager = () => {
   });
 
   useEffect(() => {
-    localStorage.setItem('gestao360_subjects', JSON.stringify(subjectsList));
+    try { localStorage.setItem('gestao360_subjects', JSON.stringify(subjectsList)); } catch (caughtErr) { bestEffort('localStorage quota excedida ao salvar disciplinas', caughtErr); }
     window.dispatchEvent(new CustomEvent('subjects-updated'));
   }, [subjectsList]);
 
