@@ -93,7 +93,27 @@ export interface Course {
   modules: Module[];
 }
 
-export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void, previewCourseId?: string }) => {
+export interface InitialAuthenticatedStudent {
+  id: string;
+  name: string;
+  enrollment_code?: string;
+  class_name?: string;
+  level?: number;
+  title?: string;
+  xp?: number;
+  coins?: number;
+  streak?: number;
+}
+
+export const StudentPortal = ({
+  onBack,
+  previewCourseId,
+  initialStudent
+}: {
+  onBack: () => void;
+  previewCourseId?: string;
+  initialStudent?: InitialAuthenticatedStudent;
+}) => {
   const [activeView, setActiveView] = useState<'dashboard' | 'courses' | 'assessments' | 'achievements' | 'settings' | 'support' | 'trail-map' | 'lesson-player' | 'quiz-player' | 'store' | 'family'>('dashboard');
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -102,7 +122,7 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [newMessageText, setNewMessageText] = useState('');
   const [studentId, setStudentId] = useState<string>(() => {
-    return localStorage.getItem('edu_student_id') || '';
+    return initialStudent?.id || localStorage.getItem('edu_student_id') || '';
   });
   const [selectedChatTeacher, setSelectedChatTeacher] = useState<any>(null);
 
@@ -299,25 +319,25 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
     setActiveLesson(null);
   };
 
-  // Student Global State
-  const [studentData, setStudentData] = useState({
-    id: '',
-    name: 'Arthur da Silva',
-    level: 7,
-    title: 'Explorador Nível 7 ⚡',
-    xp: 1850,
-    nextLevelXp: 2500,
-    streak: 12,
-    coins: 450,
-    highestStreak: 12,
+  // Student Global State (Etapa 4: sem perfil demo hardcoded; usa dados reais do aluno autenticado)
+  const [studentData, setStudentData] = useState(() => ({
+    id: initialStudent?.id || localStorage.getItem('edu_student_id') || '',
+    name: initialStudent?.name || localStorage.getItem('edu_student_name') || 'Estudante',
+    level: initialStudent?.level || 1,
+    title: initialStudent?.title || 'Explorador Aprendiz',
+    xp: initialStudent?.xp || 0,
+    nextLevelXp: 500,
+    streak: initialStudent?.streak || 0,
+    coins: initialStudent?.coins || 0,
+    highestStreak: initialStudent?.streak || 0,
     streakFreezes: 0,
     weeklyActivity: [false, false, false, false, false, false, false],
     hasPracticedToday: false,
     avatar: '',
     inventory: [] as string[],
-    className: 'Turma 4A',
+    className: initialStudent?.class_name || localStorage.getItem('edu_student_class') || '',
     classId: 1
-  });
+  }));
 
   // Animação de Sequência (Streak)
   const [showStreakModal, setShowStreakModal] = useState(false);
@@ -326,8 +346,12 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
   useEffect(() => {
     async function loadData() {
       setIsLoading(true);
-      const currentStudentId = localStorage.getItem('edu_student_id') || '';
-      if (!currentStudentId) return;
+      const currentStudentId = initialStudent?.id || localStorage.getItem('edu_student_id') || '';
+      if (!currentStudentId) {
+        setIsLoading(false);
+        return;
+      }
+      setStudentId(currentStudentId);
       
       // Carrega perfil, lições concluídas e cursos em paralelo
       const [profileData, completedLessonsList, coursesData] = await Promise.all([

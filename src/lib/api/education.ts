@@ -331,7 +331,7 @@ export async function getStudentProfile(studentId: string): Promise<StudentProfi
 
       return {
         id: eduNew.id,
-        name: eduNew.name || 'Arthur da Silva',
+        name: eduNew.name || 'Estudante',
         enrollment_code: eduNew.enrollment_code || '',
         level: eduNew.level || Math.max(1, Math.floor((eduNew.xp || 0) / 300) + 1),
         title: eduNew.title || 'Explorador Aprendiz',

@@ -93,6 +93,17 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
   const [teacherLoginError, setTeacherLoginError] = useState<string | null>(null);
 
   // Student Dashboard State
+  const [authenticatedStudent, setAuthenticatedStudent] = useState<{
+    id: string;
+    name: string;
+    enrollment_code: string;
+    class_name?: string;
+    level?: number;
+    title?: string;
+    xp?: number;
+    coins?: number;
+    streak?: number;
+  } | null>(null);
   const [studentGrade, setStudentGrade] = useState<number | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [quizScore, setQuizScore] = useState(0);
@@ -137,6 +148,17 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
     }
 
     const student = result.student;
+    setAuthenticatedStudent({
+      id: student.id,
+      name: student.name,
+      enrollment_code: student.enrollment_code,
+      class_name: student.class_name,
+      level: student.level,
+      title: student.title,
+      xp: student.xp,
+      coins: student.coins,
+      streak: student.streak
+    });
     try {
       localStorage.setItem('edu_student_id', student.id);
       localStorage.setItem('edu_student_name', student.name);
@@ -639,7 +661,10 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
         {activeTab === 'teacher-login' && renderTeacherLogin()}
         {activeTab === 'student' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <StudentPortal onBack={() => setActiveTab('home')} />
+            <StudentPortal
+              initialStudent={authenticatedStudent || undefined}
+              onBack={() => setActiveTab('home')}
+            />
           </motion.div>
         )}
         {activeTab === 'teacher' && (
