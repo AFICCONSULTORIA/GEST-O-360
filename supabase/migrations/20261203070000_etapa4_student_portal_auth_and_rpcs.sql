@@ -107,7 +107,8 @@ DECLARE
   v_pin TEXT := trim(COALESCE(p_pin, ''));
   v_student RECORD;
 BEGIN
-  IF auth.role() <> 'service_role' AND current_user NOT IN ('postgres', 'supabase_admin') THEN
+  IF COALESCE(auth.role(), '') <> 'service_role'
+     AND current_user NOT IN ('postgres', 'supabase_admin', 'service_role') THEN
     RAISE EXCEPTION 'Acesso restrito ao servidor de autenticação.' USING ERRCODE = '42501';
   END IF;
 

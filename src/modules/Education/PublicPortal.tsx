@@ -10,8 +10,8 @@ import {
 import { StudentPortal } from './StudentPortal';
 import { TeacherDashboard } from './TeacherDashboard';
 import { TeddyLoginCharacter } from './components/TeddyLoginCharacter';
-import { StudentFirstAccessPinModal } from './components/StudentFirstAccessPinModal';
 import { loginStudentViaServer } from '../../lib/api/studentPortalAuth';
+import { formatCPF, validateCPF } from '../../lib/masks';
 import { staffService } from './services/staffService';
 
 interface PublicEducacaoPortalProps {
@@ -74,9 +74,8 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
   const [activeTab, setActiveTab] = useState<'home' | 'student' | 'teacher' | 'student-login' | 'teacher-login'>('home');
   
   // Student Login State & Teddy Interactivity
-  const [enrollmentCode, setEnrollmentCode] = useState('');
-  const [studentPassword, setStudentPassword] = useState('');
-  const [showStudentPassword, setShowStudentPassword] = useState(false);
+  const [studentCpf, setStudentCpf] = useState('');
+  const [studentBirthDate, setStudentBirthDate] = useState('');
   const [studentLoginError, setStudentLoginError] = useState<string | null>(null);
   const [isStudentLoggingIn, setIsStudentLoggingIn] = useState(false);
 
@@ -93,17 +92,27 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
   const [teacherLoginError, setTeacherLoginError] = useState<string | null>(null);
 
   // Student Dashboard State
-  const [pendingPinChangeStudent, setPendingPinChangeStudent] = useState<string | null>(null);
   const [studentGrade, setStudentGrade] = useState<number | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [quizScore, setQuizScore] = useState(0);
   const [quizFinished, setQuizFinished] = useState(false);
 
+  const formatBirthDateInput = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '').slice(0, 8);
+    if (digits.length <= 2) return digits;
+    if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+  };
+
   const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!enrollmentCode || isStudentLoggingIn) return;
-    if (studentPassword.trim().length < 4) {
-      setStudentLoginError('Informe o PIN ou senha do aluno (mínimo 4 caracteres).');
+    if (isStudentLoggingIn) return;
+    if (!validateCPF(studentCpf)) {
+      setStudentLoginError('Informe um CPF válido do aluno (11 dígitos).');
+      return;
+    }
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(studentBirthDate.trim())) {
+      setStudentLoginError('Informe a data de nascimento completa (DD/MM/AAAA).');
       return;
     }
 
@@ -112,8 +121,8 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
     setIsStudentLoggingIn(true);
 
     const result = await loginStudentViaServer(
-      enrollmentCode,
-      studentPassword,
+      studentCpf,
+      studentBirthDate,
       currentInstitution?.id
     );
     if (!result.success || !result.student) {
@@ -121,7 +130,7 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
       setIsLoginFail(true);
       setTimeout(() => setIsLoginFail(false), 2200);
       setStudentLoginError(
-        result.error || 'Matrícula ou PIN incorreto. Verifique os dados entregues pela escola.'
+        result.error || 'Aluno não encontrado. Confira o CPF e a data de nascimento.'
       );
       return;
     }
@@ -139,11 +148,7 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
     setTimeout(() => {
       setIsStudentLoggingIn(false);
       setIsLoginSuccess(false);
-      if (result.mustChangePin) {
-        setPendingPinChangeStudent(student.name);
-      } else {
-        setActiveTab('student');
-      }
+      setActiveTab('student');
     }, 1100);
   };
 
@@ -380,9 +385,9 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
           <div className="text-center mb-4 sm:mb-5">
             <TeddyLoginCharacter
               isUsernameFocused={isUsernameFocused}
-              usernameLength={enrollmentCode.length}
+              usernameLength={studentCpf.length}
               isPasswordFocused={isPasswordFocused}
-              isPasswordVisible={showStudentPassword}
+              isPasswordVisible={true}
               isSuccess={isLoginSuccess}
               isFail={isLoginFail}
               className="mb-1"
@@ -391,7 +396,7 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
               Portal do Aluno
             </h2>
             <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 font-medium mt-1">
-              Digite seus dados para acessar suas trilhas e atividades
+              Informe o CPF e a data de nascimento do aluno para acessar suas trilhas
             </p>
           </div>
 
@@ -405,24 +410,26 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
 
             <div className="space-y-1">
               <label className="text-xs font-bold text-neutral-600 dark:text-neutral-300 ml-1">
-                Matrícula ou E-mail
+                CPF do Aluno
               </label>
               <div className="relative group">
                 <User size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 group-focus-within:text-amber-500 transition-colors" />
-                <input 
-                  type="text" 
+                <input
+                  type="text"
+                  inputMode="numeric"
                   required
-                  value={enrollmentCode}
+                  maxLength={14}
+                  value={studentCpf}
                   onFocus={() => {
                     setIsUsernameFocused(true);
                     setIsPasswordFocused(false);
                   }}
                   onBlur={() => setIsUsernameFocused(false)}
                   onChange={(e) => {
-                    setEnrollmentCode(e.target.value);
+                    setStudentCpf(formatCPF(e.target.value));
                     if (studentLoginError) setStudentLoginError(null);
                   }}
-                  placeholder="Ex: ART001 ou código de matrícula"
+                  placeholder="000.000.000-00"
                   className="w-full pl-11 pr-4 py-3 sm:py-3.5 bg-neutral-50 dark:bg-neutral-800/70 border border-neutral-200 dark:border-neutral-700 rounded-2xl focus:border-amber-400 focus:bg-white dark:focus:bg-neutral-900 focus:ring-4 focus:ring-amber-400/10 outline-none transition-all font-semibold text-neutral-900 dark:text-white text-sm sm:text-base placeholder:text-neutral-400 shadow-sm"
                 />
               </div>
@@ -430,33 +437,28 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
 
             <div className="space-y-1">
               <label className="text-xs font-bold text-neutral-600 dark:text-neutral-300 ml-1">
-                Senha de Acesso
+                Data de Nascimento
               </label>
               <div className="relative group">
                 <Key size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 group-focus-within:text-amber-500 transition-colors" />
-                <input 
-                  type={showStudentPassword ? "text" : "password"} 
+                <input
+                  type="text"
+                  inputMode="numeric"
                   required
-                  value={studentPassword}
+                  maxLength={10}
+                  value={studentBirthDate}
                   onFocus={() => {
                     setIsPasswordFocused(true);
                     setIsUsernameFocused(false);
                   }}
                   onBlur={() => setIsPasswordFocused(false)}
                   onChange={(e) => {
-                    setStudentPassword(e.target.value);
+                    setStudentBirthDate(formatBirthDateInput(e.target.value));
                     if (studentLoginError) setStudentLoginError(null);
                   }}
-                  placeholder="••••••"
-                  className="w-full pl-11 pr-12 py-3 sm:py-3.5 bg-neutral-50 dark:bg-neutral-800/70 border border-neutral-200 dark:border-neutral-700 rounded-2xl focus:border-amber-400 focus:bg-white dark:focus:bg-neutral-900 focus:ring-4 focus:ring-amber-400/10 outline-none transition-all font-semibold text-neutral-900 dark:text-white text-sm sm:text-base placeholder:text-neutral-400 shadow-sm"
+                  placeholder="DD/MM/AAAA"
+                  className="w-full pl-11 pr-4 py-3 sm:py-3.5 bg-neutral-50 dark:bg-neutral-800/70 border border-neutral-200 dark:border-neutral-700 rounded-2xl focus:border-amber-400 focus:bg-white dark:focus:bg-neutral-900 focus:ring-4 focus:ring-amber-400/10 outline-none transition-all font-semibold text-neutral-900 dark:text-white text-sm sm:text-base placeholder:text-neutral-400 shadow-sm"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowStudentPassword(!showStudentPassword)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 p-1 cursor-pointer transition-colors"
-                >
-                  {showStudentPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
               </div>
             </div>
 
@@ -637,15 +639,6 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
           </motion.div>
         )}
       </AnimatePresence>
-      {pendingPinChangeStudent && (
-        <StudentFirstAccessPinModal
-          studentName={pendingPinChangeStudent}
-          onCompleted={() => {
-            setPendingPinChangeStudent(null);
-            setActiveTab('student');
-          }}
-        />
-      )}
     </div>
   );
 };

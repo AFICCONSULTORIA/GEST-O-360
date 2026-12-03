@@ -5,13 +5,12 @@ import { StudentData } from './education';
 export interface ServerStudentLoginResult {
   success: boolean;
   student?: StudentData & { class_name?: string };
-  mustChangePin?: boolean;
   error?: string;
 }
 
 export async function loginStudentViaServer(
-  enrollmentCode: string,
-  pin: string,
+  cpf: string,
+  birthDate: string,
   institutionId?: string
 ): Promise<ServerStudentLoginResult> {
   try {
@@ -20,8 +19,8 @@ export async function loginStudentViaServer(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'login',
-        enrollmentCode: enrollmentCode.trim().toUpperCase(),
-        pin: pin.trim(),
+        cpf: cpf.replace(/\D/g, ''),
+        birthDate: birthDate.trim(),
         institutionId
       })
     });
@@ -29,7 +28,6 @@ export async function loginStudentViaServer(
     const payload = (await res.json().catch(() => ({}))) as {
       access_token?: string;
       refresh_token?: string;
-      mustChangePin?: boolean;
       student?: StudentData & { class_name?: string };
       error?: string;
     };
@@ -37,7 +35,7 @@ export async function loginStudentViaServer(
     if (!res.ok || !payload.access_token || !payload.refresh_token || !payload.student) {
       return {
         success: false,
-        error: payload.error || 'Matrícula ou PIN incorreto.'
+        error: payload.error || 'CPF ou data de nascimento não encontrado.'
       };
     }
 
@@ -53,78 +51,11 @@ export async function loginStudentViaServer(
 
     return {
       success: true,
-      student: payload.student,
-      mustChangePin: Boolean(payload.mustChangePin)
+      student: payload.student
     };
   } catch (err) {
     reportError('studentPortalAuth:loginStudentViaServer', err);
     return { success: false, error: 'Erro de conexão com o servidor. Tente novamente.' };
-  }
-}
-
-export async function changeStudentPinViaServer(
-  newPin: string
-): Promise<{ ok: boolean; error?: string }> {
-  const { data: sessionData } = await supabase.auth.getSession();
-  const token = sessionData?.session?.access_token;
-  if (!token) {
-    return { ok: false, error: 'Sessão expirada. Entre novamente.' };
-  }
-
-  try {
-    const res = await fetch('/api/education/student-auth', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ action: 'change_pin', newPin: newPin.trim() })
-    });
-    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok || !payload.ok) {
-      return { ok: false, error: payload.error || 'Não foi possível salvar o novo PIN.' };
-    }
-    return { ok: true };
-  } catch (err) {
-    reportError('studentPortalAuth:changeStudentPinViaServer', err);
-    return { ok: false, error: 'Erro de conexão ao atualizar o PIN.' };
-  }
-}
-
-export async function provisionStudentPinViaServer(
-  studentId: string,
-  initialPin?: string
-): Promise<{ ok: boolean; initialPin?: string; enrollmentCode?: string; error?: string }> {
-  const { data: sessionData } = await supabase.auth.getSession();
-  const token = sessionData?.session?.access_token;
-  if (!token) return { ok: false, error: 'Sessão expirada.' };
-
-  try {
-    const res = await fetch('/api/education/student-auth', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ action: 'provision', studentId, pin: initialPin })
-    });
-    const payload = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      initialPin?: string;
-      enrollmentCode?: string;
-      error?: string;
-    };
-    if (!res.ok || !payload.ok) {
-      return { ok: false, error: payload.error || 'Não foi possível gerar o PIN inicial.' };
-    }
-    return {
-      ok: true,
-      initialPin: payload.initialPin,
-      enrollmentCode: payload.enrollmentCode
-    };
-  } catch (err) {
-    reportError('studentPortalAuth:provisionStudentPinViaServer', err);
-    return { ok: false, error: 'Erro de conexão ao gerar PIN.' };
   }
 }
 

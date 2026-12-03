@@ -2,14 +2,10 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
 
-type StudentAuthAction = 'login' | 'change_pin' | 'provision';
-
 interface StudentAuthBody {
-  action?: StudentAuthAction;
-  enrollmentCode?: string;
-  pin?: string;
-  newPin?: string;
-  studentId?: string;
+  action?: 'login';
+  cpf?: string;
+  birthDate?: string;
   institutionId?: string;
 }
 
@@ -34,27 +30,28 @@ function getClientIp(req: IncomingMessage): string {
   return String(raw).split(',')[0].trim().slice(0, 64) || 'unknown';
 }
 
-function buildSyntheticStudentEmail(enrollmentCode: string, institutionId: string): string {
-  const safeCode = enrollmentCode.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  const safeInst = institutionId.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  return `${safeCode}.${safeInst || 'inst1'}@alunos.gestao360.app`;
+function normalizeBirthDateIso(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const br = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+  return null;
 }
 
-function deriveInternalAuthPassword(studentId: string, pin: string, secret: string): string {
+function buildSyntheticStudentEmail(studentId: string, institutionId: string): string {
+  const safeId = studentId.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
+  const safeInst = institutionId.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return `${safeId}.${safeInst || 'inst1'}@alunos.gestao360.app`;
+}
+
+function deriveInternalAuthPassword(studentId: string, secret: string): string {
   return crypto
     .createHmac('sha256', secret)
-    .update(`gestao360-student-v1:${studentId}:${pin.trim()}`)
+    .update(`gestao360-student-cpf-v2:${studentId}`)
     .digest('hex')
     .slice(0, 48);
-}
-
-function generateNumericPin(digits = 6): string {
-  let out = '';
-  const bytes = crypto.randomBytes(digits);
-  for (let i = 0; i < digits; i += 1) {
-    out += String(bytes[i] % 10);
-  }
-  return out;
 }
 
 async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<StudentAuthBody> {
@@ -93,9 +90,11 @@ export default async function handler(
 
   try {
     const body = await readJsonBody(req);
-    const action = body.action;
-    if (!action || !['login', 'change_pin', 'provision'].includes(action)) {
-      sendJson(res, 400, { error: 'Ação inválida.' });
+    const cleanCpf = (body.cpf || '').replace(/\D/g, '');
+    const birthDateIso = normalizeBirthDateIso(body.birthDate);
+
+    if (cleanCpf.length !== 11 || !birthDateIso) {
+      sendJson(res, 400, { error: 'Informe o CPF completo (11 dígitos) e a data de nascimento do aluno.' });
       return;
     }
 
@@ -103,252 +102,128 @@ export default async function handler(
       auth: { autoRefreshToken: false, persistSession: false }
     });
 
-    if (action === 'login') {
-      const ip = getClientIp(req);
-      const { data: allowedRate } = await adminClient.rpc('check_public_rpc_rate_limit', {
-        p_action: 'student_portal_login',
-        p_identifier: ip,
-        p_max_attempts: 12,
-        p_window_seconds: 300
+    const ip = getClientIp(req);
+    const { data: allowedRate } = await adminClient.rpc('check_public_rpc_rate_limit', {
+      p_action: 'student_portal_login',
+      p_identifier: ip,
+      p_max_attempts: 15,
+      p_window_seconds: 300
+    });
+    if (allowedRate === false) {
+      sendJson(res, 429, {
+        error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.'
       });
-      if (allowedRate === false) {
-        sendJson(res, 429, {
-          error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.'
-        });
-        return;
+      return;
+    }
+
+    const { data: studentData, error: verifyErr } = await adminClient.rpc(
+      'verify_student_cpf_birth_login',
+      {
+        p_cpf: cleanCpf,
+        p_birth_date: birthDateIso,
+        p_institution_id: body.institutionId || null
       }
+    );
 
-      const code = (body.enrollmentCode || '').trim().toUpperCase();
-      const pin = (body.pin || '').trim();
-      if (!code || pin.length < 4) {
-        sendJson(res, 400, { error: 'Informe a matrícula e o PIN/senha do aluno.' });
-        return;
+    if (verifyErr || !studentData) {
+      if (verifyErr) {
+        console.error('[education/student-auth] verify_student_cpf_birth_login:', verifyErr.code || 'not_found');
       }
+      sendJson(res, 401, {
+        error: 'Aluno não encontrado. Confira o CPF e a data de nascimento informados.'
+      });
+      return;
+    }
 
-      const { data: studentData, error: verifyErr } = await adminClient.rpc(
-        'verify_student_pin_login',
-        {
-          p_enrollment_code: code,
-          p_pin: pin,
-          p_institution_id: body.institutionId || null
-        }
-      );
+    const student = studentData as {
+      id: string;
+      user_id?: string | null;
+      institution_id: string;
+      name: string;
+      enrollment_code: string;
+      class_name: string;
+      level: number;
+      title: string;
+      xp: number;
+      coins: number;
+      streak: number;
+    };
 
-      if (verifyErr || !studentData) {
-        sendJson(res, 401, {
-          error: 'Matrícula ou PIN incorreto. Procure a secretaria da escola se precisar de um novo PIN.'
-        });
-        return;
-      }
+    const syntheticEmail = buildSyntheticStudentEmail(student.id, student.institution_id);
+    const derivedPassword = deriveInternalAuthPassword(student.id, serviceRoleKey);
+    let authUserId = student.user_id || null;
 
-      const student = studentData as {
-        id: string;
-        user_id?: string | null;
-        institution_id: string;
-        name: string;
-        enrollment_code: string;
-        class_name: string;
-        level: number;
-        title: string;
-        xp: number;
-        coins: number;
-        streak: number;
-        must_change_pin: boolean;
-      };
-
-      const syntheticEmail = buildSyntheticStudentEmail(
-        student.enrollment_code,
-        student.institution_id
-      );
-      const derivedPassword = deriveInternalAuthPassword(student.id, pin, serviceRoleKey);
-      let authUserId = student.user_id || null;
-
-      if (!authUserId) {
-        const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
-          email: syntheticEmail,
-          password: derivedPassword,
-          email_confirm: true,
-          user_metadata: {
-            role: 'student',
-            student_id: student.id,
-            institution_id: student.institution_id,
-            name: student.name
-          }
-        });
-        if (!createErr && created?.user) {
-          authUserId = created.user.id;
-        } else {
-          if (createErr) {
-            console.error('[education/student-auth] createUser fallback:', createErr.status || createErr.code || 'error');
-          }
-          // Caso o e-mail sintético já exista no Auth, localiza e sincroniza
-          for (let page = 1; page <= 10; page += 1) {
-            const { data: listData } = await adminClient.auth.admin.listUsers({
-              page,
-              perPage: 200
-            });
-            const batch = (listData?.users || []) as Array<{ id: string; email?: string }>;
-            const found = batch.find((u) => (u.email || '').toLowerCase() === syntheticEmail);
-            if (found) {
-              authUserId = found.id;
-              break;
-            }
-            if (batch.length < 200) break;
-          }
-        }
-        if (authUserId) {
-          await adminClient
-            .from('education_students')
-            .update({ user_id: authUserId })
-            .eq('id', student.id);
-        }
-      }
-
-      if (!authUserId) {
-        sendJson(res, 500, { error: 'Não foi possível preparar a sessão do aluno.', stage: 'create_user' });
-        return;
-      }
-
-      const { error: updAuthErr } = await adminClient.auth.admin.updateUserById(authUserId, {
+    if (!authUserId) {
+      const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
         email: syntheticEmail,
         password: derivedPassword,
-        email_confirm: true
+        email_confirm: true,
+        user_metadata: {
+          role: 'student',
+          student_id: student.id,
+          institution_id: student.institution_id,
+          name: student.name
+        }
       });
-      if (updAuthErr) {
-        console.error('[education/student-auth] updateUserById falhou:', updAuthErr.status || updAuthErr.code || 'error');
+
+      if (!createErr && created?.user) {
+        authUserId = created.user.id;
+      } else {
+        for (let page = 1; page <= 10; page += 1) {
+          const { data: listData } = await adminClient.auth.admin.listUsers({
+            page,
+            perPage: 200
+          });
+          const batch = (listData?.users || []) as Array<{ id: string; email?: string }>;
+          const found = batch.find((u) => (u.email || '').toLowerCase() === syntheticEmail);
+          if (found) {
+            authUserId = found.id;
+            break;
+          }
+          if (batch.length < 200) break;
+        }
       }
 
-      const sessionClient = createClient(supabaseUrl, anonKey || serviceRoleKey, {
-        auth: { autoRefreshToken: false, persistSession: false }
-      });
-      const { data: signInData, error: signInErr } = await sessionClient.auth.signInWithPassword({
-        email: syntheticEmail,
-        password: derivedPassword
-      });
-
-      if (signInErr || !signInData?.session) {
-        console.error('[education/student-auth] signInWithPassword falhou:', signInErr?.status || signInErr?.code || 'error');
-        sendJson(res, 500, { error: 'Não foi possível iniciar a sessão do aluno.', stage: 'sign_in' });
-        return;
+      if (authUserId) {
+        await adminClient
+          .from('education_students')
+          .update({ user_id: authUserId })
+          .eq('id', student.id);
       }
+    }
 
-      sendJson(res, 200, {
-        access_token: signInData.session.access_token,
-        refresh_token: signInData.session.refresh_token,
-        mustChangePin: Boolean(student.must_change_pin),
-        student
-      });
+    if (!authUserId) {
+      sendJson(res, 500, { error: 'Não foi possível preparar a sessão do aluno.', stage: 'create_user' });
       return;
     }
 
-    const authHeader = String(req.headers.authorization || '');
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    if (!token) {
-      sendJson(res, 401, { error: 'Autenticação obrigatória.' });
+    await adminClient.auth.admin.updateUserById(authUserId, {
+      email: syntheticEmail,
+      password: derivedPassword,
+      email_confirm: true
+    });
+
+    const sessionClient = createClient(supabaseUrl, anonKey || serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false }
+    });
+    const { data: signInData, error: signInErr } = await sessionClient.auth.signInWithPassword({
+      email: syntheticEmail,
+      password: derivedPassword
+    });
+
+    if (signInErr || !signInData?.session) {
+      console.error('[education/student-auth] signInWithPassword falhou:', signInErr?.status || signInErr?.code || 'error');
+      sendJson(res, 500, { error: 'Não foi possível iniciar a sessão do aluno.', stage: 'sign_in' });
       return;
     }
 
-    const { data: actorData, error: actorErr } = await adminClient.auth.getUser(token);
-    const actor = actorData?.user;
-    if (actorErr || !actor) {
-      sendJson(res, 401, { error: 'Sessão inválida ou expirada.' });
-      return;
-    }
-
-    if (action === 'change_pin') {
-      const newPin = (body.newPin || '').trim();
-      if (newPin.length < 4 || newPin.length > 32) {
-        sendJson(res, 400, { error: 'O novo PIN deve ter entre 4 e 32 caracteres.' });
-        return;
-      }
-
-      const { data: studentRow } = await adminClient
-        .from('education_students')
-        .select('id, user_id')
-        .eq('user_id', actor.id)
-        .maybeSingle();
-
-      if (!studentRow) {
-        sendJson(res, 403, { error: 'Perfil de aluno não vinculado à sessão atual.' });
-        return;
-      }
-
-      const { error: hashErr } = await adminClient.rpc('set_student_pin_hash', {
-        p_student_id: studentRow.id,
-        p_pin: newPin,
-        p_must_change: false
-      });
-
-      if (hashErr) {
-        sendJson(res, 500, { error: 'Não foi possível atualizar o PIN do aluno.' });
-        return;
-      }
-
-      const derivedPassword = deriveInternalAuthPassword(studentRow.id, newPin, serviceRoleKey);
-      await adminClient.auth.admin.updateUserById(actor.id, { password: derivedPassword });
-
-      sendJson(res, 200, { ok: true });
-      return;
-    }
-
-    if (action === 'provision') {
-      const actorEmail = (actor.email || '').trim().toLowerCase();
-      const { data: adminProfile } = await adminClient
-        .from('admin_users')
-        .select('institution_id, status')
-        .ilike('email', actorEmail)
-        .eq('status', 'Ativo')
-        .maybeSingle();
-
-      const { data: staffProfile } = !adminProfile
-        ? await adminClient
-            .from('edu_staff')
-            .select('institution_id, status')
-            .or(`user_id.eq.${actor.id},email.ilike.${actorEmail}`)
-            .eq('status', 'active')
-            .maybeSingle()
-        : { data: null };
-
-      const allowedInst = adminProfile?.institution_id || staffProfile?.institution_id;
-      if (!allowedInst || !body.studentId) {
-        sendJson(res, 403, { error: 'Apenas gestores ou educadores podem gerar o PIN inicial do aluno.' });
-        return;
-      }
-
-      const { data: student } = await adminClient
-        .from('education_students')
-        .select('id, institution_id, enrollment_code, name')
-        .eq('id', body.studentId)
-        .eq('institution_id', allowedInst)
-        .maybeSingle();
-
-      if (!student) {
-        sendJson(res, 404, { error: 'Aluno não encontrado nesta instituição.' });
-        return;
-      }
-
-      const initialPin =
-        body.pin && body.pin.trim().length >= 4 ? body.pin.trim() : generateNumericPin(6);
-      const { error: pinErr } = await adminClient.rpc('set_student_pin_hash', {
-        p_student_id: student.id,
-        p_pin: initialPin,
-        p_must_change: true
-      });
-
-      if (pinErr) {
-        sendJson(res, 500, { error: 'Não foi possível gerar o PIN inicial do aluno.' });
-        return;
-      }
-
-      sendJson(res, 200, {
-        ok: true,
-        studentId: student.id,
-        enrollmentCode: student.enrollment_code,
-        initialPin
-      });
-    }
+    sendJson(res, 200, {
+      access_token: signInData.session.access_token,
+      refresh_token: signInData.session.refresh_token,
+      student
+    });
   } catch (err) {
     console.error('[education/student-auth] Erro interno:', err instanceof Error ? err.name : 'unknown');
-    sendJson(res, 500, { error: 'Erro interno na autenticação do aluno.' });
+    sendJson(res, 500, { error: 'Erro interno na autenticação do aluno.', stage: 'unexpected' });
   }
 }
