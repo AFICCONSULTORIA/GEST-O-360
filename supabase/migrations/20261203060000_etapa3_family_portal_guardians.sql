@@ -154,7 +154,7 @@ CREATE OR REPLACE FUNCTION public.generate_guardian_activation_code(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_student RECORD;
@@ -234,7 +234,7 @@ CREATE OR REPLACE FUNCTION public.activate_guardian_access(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_code_clean TEXT := UPPER(trim(COALESCE(p_activation_code, '')));
@@ -373,7 +373,7 @@ CREATE OR REPLACE FUNCTION public.login_guardian_session(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_cpf_clean TEXT := regexp_replace(COALESCE(p_guardian_cpf, ''), '\D', '', 'g');
@@ -453,7 +453,7 @@ CREATE OR REPLACE FUNCTION public.revoke_guardian_session(p_session_token TEXT)
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_hash TEXT;
@@ -482,7 +482,7 @@ CREATE OR REPLACE FUNCTION public.get_guardian_student_portal(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_hash TEXT;
@@ -611,7 +611,7 @@ CREATE OR REPLACE FUNCTION public.acknowledge_guardian_announcement(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_hash TEXT;

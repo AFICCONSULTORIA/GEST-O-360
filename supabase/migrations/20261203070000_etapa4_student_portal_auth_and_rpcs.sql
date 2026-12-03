@@ -49,7 +49,7 @@ CREATE OR REPLACE FUNCTION public.set_student_pin_hash(
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_clean_pin TEXT := trim(COALESCE(p_pin, ''));
@@ -100,7 +100,7 @@ CREATE OR REPLACE FUNCTION public.verify_student_pin_login(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_code TEXT := UPPER(trim(COALESCE(p_enrollment_code, '')));
@@ -165,7 +165,7 @@ CREATE OR REPLACE FUNCTION public.spend_student_coins(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_uid UUID := auth.uid();
@@ -215,7 +215,7 @@ RETURNS SETOF public.edu_courses
 LANGUAGE plpgsql
 SECURITY DEFINER
 STABLE
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_uid UUID := auth.uid();
