@@ -113,8 +113,8 @@ export const StudentQuizPlayer: React.FC<StudentQuizPlayerProps> = ({
       synced: false,
     });
 
-    const effStudentId =
-      studentId || localStorage.getItem('edu_student_id') || '2';
+    const effStudentId = studentId || localStorage.getItem('edu_student_id') || '';
+    if (!effStudentId) return;
 
     try {
       const res = await submitQuizAttempt({

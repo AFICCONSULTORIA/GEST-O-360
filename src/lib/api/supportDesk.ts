@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { reportError } from '../logger';
 import {
   SupportApiResult,
   SupportCase,
@@ -91,7 +92,10 @@ export async function fetchSupportAgents(): Promise<SupportApiResult<SupportAgen
     .from('support_agents')
     .select('*')
     .order('name', { ascending: true });
-  if (error) return { data: null, error: `Falha ao carregar equipe de suporte: ${error.message}` };
+  if (error) {
+    reportError('supportDesk:fetchSupportAgents', error);
+    return { data: null, error: 'Não foi possível carregar a equipe de suporte. Tente novamente.' };
+  }
   return { data: (data || []) as SupportAgent[], error: null };
 }
 
@@ -108,7 +112,10 @@ export async function fetchCurrentSupportAgent(): Promise<SupportApiResult<Suppo
     .or(email ? `user_id.eq.${user.id},email.ilike.${email}` : `user_id.eq.${user.id}`)
     .maybeSingle();
 
-  if (error) return { data: null, error: error.message };
+  if (error) {
+    reportError('supportDesk:fetchCurrentSupportAgent', error);
+    return { data: null, error: 'Não foi possível verificar seu perfil de atendimento.' };
+  }
   return { data: (data as SupportAgent | null) || null, error: null };
 }
 
@@ -137,7 +144,8 @@ export async function upsertSupportAgent(params: {
 
   const { data, error } = await query;
   if (error || !data) {
-    return { data: null, error: `Não foi possível salvar o atendente: ${error?.message || 'erro desconhecido'}` };
+    if (error) reportError('supportDesk:upsertSupportAgent', error);
+    return { data: null, error: 'Não foi possível salvar o atendente. Verifique os dados e tente novamente.' };
   }
   return { data: data as SupportAgent, error: null };
 }
@@ -151,7 +159,8 @@ export async function fetchSupportDeskQueue(): Promise<
     .order('updated_at', { ascending: false });
 
   if (error) {
-    return { data: null, error: `Falha ao carregar fila de atendimento: ${error.message}` };
+    reportError('supportDesk:fetchSupportDeskQueue', error);
+    return { data: null, error: 'Não foi possível carregar a fila de atendimento. Verifique suas permissões ou autenticação MFA.' };
   }
   return { data: (data || []) as SupportCaseWithAssignment[], error: null };
 }
@@ -176,7 +185,8 @@ export async function assignSupportCase(params: {
     .single();
 
   if (error || !data) {
-    return { data: null, error: `Não foi possível atribuir o chamado: ${error?.message || 'erro desconhecido'}` };
+    if (error) reportError('supportDesk:assignSupportCase', error);
+    return { data: null, error: 'Não foi possível atribuir o chamado. Tente novamente.' };
   }
   return { data: data as SupportCaseWithAssignment, error: null };
 }
@@ -203,7 +213,8 @@ export async function updateSupportCaseMeta(params: {
     .single();
 
   if (error || !data) {
-    return { data: null, error: `Não foi possível atualizar o chamado: ${error?.message || 'erro desconhecido'}` };
+    if (error) reportError('supportDesk:updateSupportCaseMeta', error);
+    return { data: null, error: 'Não foi possível atualizar o chamado. Tente novamente.' };
   }
   return { data: data as SupportCaseWithAssignment, error: null };
 }
@@ -218,7 +229,8 @@ export async function fetchInternalNotes(
     .order('created_at', { ascending: true });
 
   if (error) {
-    return { data: null, error: `Falha ao carregar notas internas: ${error.message}` };
+    reportError('supportDesk:fetchInternalNotes', error);
+    return { data: null, error: 'Não foi possível carregar as notas internas.' };
   }
   return { data: (data || []) as SupportInternalNote[], error: null };
 }
@@ -241,7 +253,38 @@ export async function addInternalNote(params: {
     .single();
 
   if (error || !data) {
-    return { data: null, error: `Falha ao salvar nota interna: ${error?.message || 'erro desconhecido'}` };
+    if (error) reportError('supportDesk:addInternalNote', error);
+    return { data: null, error: 'Não foi possível salvar a nota interna. Tente novamente.' };
   }
   return { data: data as SupportInternalNote, error: null };
+}
+
+export function subscribeToSupportDeskQueue(
+  onCaseEvent: (eventType: 'INSERT' | 'UPDATE', item: SupportCaseWithAssignment) => void
+): () => void {
+  const channel = supabase
+    .channel('support-desk-queue-realtime')
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'support_cases' },
+      (payload) => {
+        if (payload.new && 'id' in payload.new) {
+          onCaseEvent('INSERT', payload.new as SupportCaseWithAssignment);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'support_cases' },
+      (payload) => {
+        if (payload.new && 'id' in payload.new) {
+          onCaseEvent('UPDATE', payload.new as SupportCaseWithAssignment);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void supabase.removeChannel(channel);
+  };
 }

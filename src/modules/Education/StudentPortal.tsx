@@ -8,8 +8,7 @@ import {
   spendCoins, 
   fetchCoursesWithProgress, 
   completeLesson, 
-  submitQuizAttempt,
-  DEFAULT_DEMO_STUDENTS 
+  submitQuizAttempt
 } from '../../lib/api/education';
 import { 
   ArrowLeft,
@@ -103,15 +102,11 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [newMessageText, setNewMessageText] = useState('');
   const [studentId, setStudentId] = useState<string>(() => {
-    return localStorage.getItem('edu_student_id') || '2';
+    return localStorage.getItem('edu_student_id') || '';
   });
   const [selectedChatTeacher, setSelectedChatTeacher] = useState<any>(null);
 
-  const teacherPhoto = localStorage.getItem('gestao360_teacher_photo') || '';
-  const mockTeachers = [
-    { id: 1, name: 'Prof. Carlos (Matemática)', avatar: teacherPhoto, status: 'Online agora' },
-    { id: 2, name: 'Profa. Sofia (Português)', avatar: '', status: 'Visto por último às 14:00' }
-  ];
+  const realTeachers: Array<{ id: string | number; name: string; avatar: string; status: string }> = [];
 
   const totalUnreadCount = chatMessages.filter((m: any) => m.sender === 'teacher' && !m.read).length;
 
@@ -331,7 +326,8 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
   useEffect(() => {
     async function loadData() {
       setIsLoading(true);
-      const currentStudentId = localStorage.getItem('edu_student_id') || '2';
+      const currentStudentId = localStorage.getItem('edu_student_id') || '';
+      if (!currentStudentId) return;
       
       // Carrega perfil, lições concluídas e cursos em paralelo
       const [profileData, completedLessonsList, coursesData] = await Promise.all([
@@ -427,25 +423,8 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
         }
       }
 
-      // Fallback final nos alunos de demonstração
-      if (!profile) {
-        const demo = DEFAULT_DEMO_STUDENTS.find(s => s.id === String(currentStudentId) || s.enrollment_code === currentStudentId);
-        if (demo) {
-          profile = {
-            id: demo.id,
-            name: demo.name,
-            enrollment_code: demo.enrollment_code,
-            level: demo.level,
-            title: demo.title,
-            xp: demo.xp,
-            coins: demo.coins,
-            streak: demo.streak
-          };
-        }
-      }
-
-      // Inicializa sequência caso necessário
-      const initialStreak = profile?.streak_count || profile?.streak || 12;
+      // Inicializa sequência caso necessário (sem fallback de alunos fictícios)
+      const initialStreak = profile?.streak_count || profile?.streak || 0;
       if ((!localActivity.dates || localActivity.dates.length === 0) && initialStreak > 0) {
         localActivity.dates = seedInitialStreakDates(initialStreak);
         localActivity.highestStreak = Math.max(localActivity.highestStreak || 0, initialStreak);
@@ -580,7 +559,6 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
     setStudentData(prev => ({...prev, xp: prev.xp + xp, coins: prev.coins + coins}));
     if (studentData.id) {
       registerStudentActivity(studentData.id);
-      await awardStudent(studentData.id, xp, coins);
     }
   };
 
@@ -854,7 +832,11 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
                 <p className="text-emerald-100 text-sm font-medium">Com quem você quer falar?</p>
               </div>
               <div className="flex-1 overflow-y-auto p-3 space-y-1 bg-white dark:bg-neutral-900">
-                {mockTeachers.map(teacher => {
+                {realTeachers.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-neutral-500">
+                    Ainda não há professores vinculados ao chat desta turma.
+                  </div>
+                ) : realTeachers.map(teacher => {
                   const teacherMessages = chatMessages.filter((m: any) => m.teacherId === teacher.id || m.teacherId === undefined);
                   const lastMsg = teacherMessages.length > 0 
                     ? teacherMessages[teacherMessages.length - 1] 
@@ -977,24 +959,7 @@ export const StudentPortal = ({ onBack, previewCourseId }: { onBack: () => void,
           )}
         </div>
         
-        {/* Floating Action Button */}
-        <div className="relative">
-          <button 
-            className="w-14 h-14 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-full shadow-xl shadow-emerald-500/30 flex items-center justify-center hover:scale-105 active:scale-95 transition-all pointer-events-auto" 
-            onClick={() => {
-              setIsChatOpen(!isChatOpen);
-              if (isChatOpen) setSelectedChatTeacher(null);
-            }}
-          >
-            {isChatOpen ? <X size={24} /> : <MessageSquare size={24} />}
-          </button>
-          
-          {totalUnreadCount > 0 && !isChatOpen && (
-            <div className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-black w-6 h-6 rounded-full flex items-center justify-center border-2 border-white dark:border-neutral-900 shadow-sm animate-bounce">
-              {totalUnreadCount}
-            </div>
-          )}
-        </div>
+        {/* Etapa 4: Chat direto com menor de idade desligado até implementação auditada com visibilidade do responsável */}
       </div>
 
       {/* Mobile Bottom Navigation Bar */}

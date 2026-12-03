@@ -54,8 +54,11 @@ export const StudentLessonPlayer: React.FC<StudentLessonPlayerProps> = ({
     if (isSubmitting) return;
     setIsSubmitting(true);
 
-    const effStudentId =
-      studentId || localStorage.getItem('edu_student_id') || '2';
+    const effStudentId = studentId || localStorage.getItem('edu_student_id') || '';
+    if (!effStudentId) {
+      setIsSubmitting(false);
+      return;
+    }
     const courseId =
       activeCourse?.id || '00000000-0000-0000-0000-000000000000';
 

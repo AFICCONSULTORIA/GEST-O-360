@@ -202,14 +202,8 @@ export function generateEnrollmentCode(name: string, sequenceNumber: number = 1)
   return `${prefix}${seqStr}`;
 }
 
-export const DEFAULT_DEMO_STUDENTS = [
-  { id: '2', enrollment_code: 'ART001', name: 'Arthur da Silva', level: 7, title: 'Explorador Nível 7 ⚡', xp: 1850, coins: 450, streak: 12, password: '123' },
-  { id: '1', enrollment_code: 'MAR002', name: 'Mariana Santos', level: 8, title: 'Mestre da Leitura 📚', xp: 2100, coins: 650, streak: 21, password: '123' },
-  { id: '3', enrollment_code: 'LUC003', name: 'Lucas Oliveira', level: 5, title: 'Desbravador Cósmico 🚀', xp: 1200, coins: 200, streak: 4, password: '123' },
-  { id: '4', enrollment_code: 'ENZ004', name: 'Enzo Costa', level: 3, title: 'Iniciante Curioso 🌱', xp: 500, coins: 50, streak: 1, password: '123' },
-  { id: '5', enrollment_code: 'BEA005', name: 'Beatriz Almeida', level: 6, title: 'Guardiã dos Desafios 🛡️', xp: 1600, coins: 300, streak: 8, password: '123' },
-  { id: '6', enrollment_code: 'JOA006', name: 'João Pedro', level: 4, title: 'Aventureiro Nato ⚔️', xp: 950, coins: 150, streak: 2, password: '123' }
-];
+// Etapa 2: Alunos fictícios removidos do caminho de produção (somente dados reais de `education_students`).
+export const DEFAULT_DEMO_STUDENTS: StudentData[] = [];
 
 export interface LoginResult {
   success: boolean;
@@ -218,30 +212,31 @@ export interface LoginResult {
 }
 
 /**
- * Busca o aluno pelo código de matrícula e valida a senha
+ * Busca o aluno real pelo código de matrícula em `education_students`.
  */
 export async function loginStudent(
-  enrollmentCode: string, 
-  password?: string, 
+  enrollmentCode: string,
+  password?: string,
   institutionId?: string
 ): Promise<LoginResult> {
   if (!enrollmentCode) return { success: false, error: 'NOT_FOUND' };
 
-  const rawInput = enrollmentCode.trim();
-  const cleanCode = rawInput.toUpperCase();
+  const cleanCode = enrollmentCode.trim().toUpperCase();
   const cleanPass = password?.trim() || '';
 
   try {
-    // 1. Tenta buscar no Supabase na tabela education_students por código de matrícula
-    const { data: stNew } = await supabase
+    let query = supabase
       .from('education_students')
       .select('*')
-      .ilike('enrollment_code', cleanCode)
-      .maybeSingle();
+      .ilike('enrollment_code', cleanCode);
+    if (institutionId) {
+      query = query.eq('institution_id', institutionId);
+    }
+    const { data: stNew } = await query.maybeSingle();
 
     if (stNew) {
-      const expectedPassword = stNew.password || '123';
-      if (cleanPass && cleanPass !== expectedPassword) {
+      const expectedPassword = stNew.password || '';
+      if (expectedPassword && cleanPass !== expectedPassword) {
         return { success: false, error: 'INVALID_PASSWORD' };
       }
       return {
@@ -254,86 +249,12 @@ export async function loginStudent(
           title: stNew.title || 'Explorador Aprendiz',
           xp: stNew.xp || 0,
           coins: stNew.coins || 0,
-          streak: stNew.streak_count || 0,
-          password: expectedPassword
+          streak: stNew.streak_count || 0
         }
       };
     }
-
-    // 2. Tenta buscar na tabela legada edu_students
-    let query = supabase.from('edu_students').select('*').eq('enrollment_code', cleanCode);
-    if (institutionId) {
-      query = query.eq('institution_id', institutionId);
-    }
-    
-    const { data: student, error } = await query.single();
-
-    if (!error && student) {
-      const expectedPassword = student.password || '123';
-      if (cleanPass && cleanPass !== expectedPassword) {
-        return { success: false, error: 'INVALID_PASSWORD' };
-      }
-      return { success: true, student: student as StudentData };
-    }
   } catch (err) {
-    console.warn('Supabase não disponível no momento, usando fallback local de alunos:', err);
-  }
-
-  // 2. Fallback no banco local (localStorage gestao360_students)
-  try {
-    const saved = localStorage.getItem('gestao360_students');
-    if (saved) {
-      const localList = JSON.parse(saved);
-      const found = localList.find((s: any) => 
-        (s.enrollmentId && s.enrollmentId.toUpperCase() === cleanCode) ||
-        (s.enrollment_code && s.enrollment_code.toUpperCase() === cleanCode)
-      );
-
-      if (found) {
-        const expectedPassword = found.password || '123';
-        if (cleanPass && cleanPass !== expectedPassword) {
-          return { success: false, error: 'INVALID_PASSWORD' };
-        }
-        return {
-          success: true,
-          student: {
-            id: String(found.id),
-            enrollment_code: cleanCode,
-            name: found.name,
-            level: found.level || 1,
-            title: found.title || 'Explorador Aprendiz',
-            xp: found.xp || 0,
-            coins: found.coins || 0,
-            streak: found.streak || 0,
-            password: expectedPassword
-          }
-        };
-      }
-    }
-  } catch (e) {
-    console.warn('Erro ao ler gestao360_students:', e);
-  }
-
-  // 3. Fallback final nos Alunos Modelo Demo
-  const demoMatch = DEFAULT_DEMO_STUDENTS.find(s => s.enrollment_code === cleanCode);
-  if (demoMatch) {
-    if (cleanPass && cleanPass !== demoMatch.password) {
-      return { success: false, error: 'INVALID_PASSWORD' };
-    }
-    return {
-      success: true,
-      student: {
-        id: demoMatch.id,
-        enrollment_code: demoMatch.enrollment_code,
-        name: demoMatch.name,
-        level: demoMatch.level,
-        title: demoMatch.title,
-        xp: demoMatch.xp,
-        coins: demoMatch.coins,
-        streak: demoMatch.streak,
-        password: demoMatch.password
-      }
-    };
+    reportError('education:loginStudent', err);
   }
 
   return { success: false, error: 'NOT_FOUND' };
@@ -424,68 +345,8 @@ export async function getStudentProfile(studentId: string): Promise<StudentProfi
       };
     }
 
-    // 2. Tenta buscar na tabela edu_students
-    const { data: eduOld, error: errOld } = await supabase
-      .from('edu_students')
-      .select('*')
-      .eq('id', studentId)
-      .maybeSingle();
-
-    if (!errOld && eduOld) {
-      return {
-        id: eduOld.id,
-        name: eduOld.name,
-        enrollment_code: eduOld.enrollment_code || '',
-        level: eduOld.level || 1,
-        title: eduOld.title || 'Explorador Aprendiz',
-        xp: eduOld.xp || 0,
-        coins: eduOld.coins || 0,
-        streak: eduOld.streak_count || eduOld.streak || 0,
-        streak_count: eduOld.streak_count || 0,
-        last_activity_date: eduOld.last_activity_date,
-        password: eduOld.password
-      };
-    }
   } catch (err) {
-    console.warn('Erro ao consultar perfil de aluno no Supabase:', err);
-  }
-
-  // 3. Fallback no banco local (localStorage gestao360_students)
-  try {
-    const saved = localStorage.getItem('gestao360_students');
-    if (saved) {
-      const list = JSON.parse(saved);
-      const found = list.find((s: any) => String(s.id) === String(studentId) || s.enrollmentId === studentId);
-      if (found) {
-        return {
-          id: String(found.id),
-          name: found.name,
-          enrollment_code: found.enrollmentId || found.enrollment_code || 'ART001',
-          level: found.level || 1,
-          title: found.title || 'Explorador Aprendiz',
-          xp: found.xp || 0,
-          coins: found.coins || 0,
-          streak: found.streak || 0,
-          password: found.password || '123'
-        };
-      }
-    }
-  } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-
-  // 4. Fallback final nos Alunos Modelo Demo
-  const demo = DEFAULT_DEMO_STUDENTS.find(s => s.id === String(studentId) || s.enrollment_code === studentId);
-  if (demo) {
-    return {
-      id: demo.id,
-      name: demo.name,
-      enrollment_code: demo.enrollment_code,
-      level: demo.level,
-      title: demo.title,
-      xp: demo.xp,
-      coins: demo.coins,
-      streak: demo.streak,
-      password: demo.password
-    };
+    reportError('education:getStudentProfile', err);
   }
 
   return null;
@@ -728,33 +589,13 @@ export async function completeLesson(
     });
 
     if (error) {
-      console.warn('RPC complete_education_lesson retornou erro, usando fallback direto:', error);
-      // Fallback para inserção direta na tabela education_lesson_progress
-      await supabase.from('education_lesson_progress').upsert({
-        student_id: sUuid,
-        course_id: cUuid,
-        lesson_id: lUuid,
-        completed: true,
-        completed_at: new Date().toISOString()
-      }, { onConflict: 'student_id,lesson_id' });
-
-      // Fallback para edu_student_progress também
-      try {
-        await supabase.from('edu_student_progress').upsert({
-          student_id: studentId,
-          lesson_id: actualLessonId,
-          completed: true,
-          completed_at: new Date().toISOString()
-        }, { onConflict: 'student_id,lesson_id' });
-      } catch (caughtErr) { reportError('education:rede', caughtErr); }
-
+      reportError('education:completeLesson', error);
       return {
-        success: true,
+        success: false,
         alreadyCompleted: false,
-        earnedXp: 15,
-        earnedCoins: 5,
-        streakCount: 1,
-        message: 'Progresso salvo localmente com sucesso'
+        earnedXp: 0,
+        earnedCoins: 0,
+        message: 'Não foi possível salvar seu progresso no servidor. Verifique sua sessão e tente novamente.'
       };
     }
 
@@ -767,14 +608,13 @@ export async function completeLesson(
       message: data?.message
     };
   } catch (err) {
-    console.error('Erro ao completar aula:', err);
+    reportError('education:completeLesson', err);
     return {
-      success: true,
+      success: false,
       alreadyCompleted: false,
-      earnedXp: 15,
-      earnedCoins: 5,
-      streakCount: 1,
-      message: 'Progresso salvo localmente'
+      earnedXp: 0,
+      earnedCoins: 0,
+      message: 'Erro de conexão ao salvar progresso no servidor.'
     };
   }
 }
@@ -819,29 +659,15 @@ export async function submitQuizAttempt(params: QuizAttemptParams): Promise<Quiz
     });
 
     if (error) {
-      console.warn('RPC submit_education_quiz falhou, tentando fallback direto:', error);
+      reportError('education:submitQuizAttempt', error);
       const passed = params.totalQuestions > 0 ? (params.correctAnswers / params.totalQuestions) >= 0.6 : false;
-
-      const { data: directData } = await supabase.from('education_quiz_attempts').insert([{
-        student_id: sUuid,
-        quiz_id: qUuid,
-        score: params.score,
-        total_questions: params.totalQuestions,
-        correct_answers: params.correctAnswers,
-        passed,
-        earned_xp: params.earnedXp,
-        earned_coins: params.earnedCoins
-      }]).select().single();
-
       return {
-        success: true,
-        attemptId: directData?.id,
+        success: false,
         passed,
         score: params.score,
-        earnedXp: params.earnedXp,
-        earnedCoins: params.earnedCoins,
-        streakCount: 1,
-        message: 'Tentativa gravada com sucesso'
+        earnedXp: 0,
+        earnedCoins: 0,
+        message: 'Não foi possível registrar o resultado do quiz no servidor. Verifique sua sessão.'
       };
     }
 
@@ -915,54 +741,24 @@ export async function getStudentQuizAttempts(studentId: string): Promise<Student
   }
 }
 
-export async function awardStudent(studentId: string, addedXp: number, addedCoins: number) {
-  try {
-    const { data: current, error: fetchError } = await supabase
-      .from('edu_students')
-      .select('xp, coins')
-      .eq('id', studentId)
-      .single();
-
-    if (fetchError) throw fetchError;
-
-    const newXp = current.xp + addedXp;
-    const newCoins = current.coins + addedCoins;
-
-    const { data, error } = await supabase
-      .from('edu_students')
-      .update({ xp: newXp, coins: newCoins })
-      .eq('id', studentId)
-      .select()
-      .single();
-
-    if (error) throw error;
-    return data;
-  } catch (err) {
-    console.error('Error awarding student:', err);
-    return null;
-  }
+// Etapa 4: Pontuação e moedas são operadas exclusivamente por RPC atômica no servidor.
+export async function awardStudent(_studentId: string, _addedXp: number, _addedCoins: number) {
+  return null;
 }
 
-export async function spendCoins(studentId: string, cost: number) {
+export async function spendCoins(_studentId: string, cost: number) {
   try {
-    const { data: current, error: fetchError } = await supabase
-      .from('edu_students')
-      .select('coins')
-      .eq('id', studentId)
-      .single();
-
-    if (fetchError) throw fetchError;
-    if (current.coins < cost) return false;
-
-    const { error } = await supabase
-      .from('edu_students')
-      .update({ coins: current.coins - cost })
-      .eq('id', studentId);
-
-    if (error) throw error;
-    return true;
+    const { data, error } = await supabase.rpc('spend_student_coins', {
+      p_cost: cost,
+      p_item_code: null
+    });
+    if (error) {
+      reportError('education:spendCoins', error);
+      return false;
+    }
+    return Boolean((data as { success?: boolean } | null)?.success);
   } catch (err) {
-    console.error('Error spending coins:', err);
+    reportError('education:spendCoins', err);
     return false;
   }
 }
@@ -1664,21 +1460,8 @@ export async function getTeacherStudents(teacherId?: string): Promise<TeacherStu
     }
   } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
 
-  // 3. Fallback nos alunos demo
-  return DEFAULT_DEMO_STUDENTS.map(s => ({
-    id: s.id,
-    name: s.name,
-    enrollmentId: s.enrollment_code,
-    level: s.level,
-    xp: s.xp,
-    coins: s.coins,
-    streak: s.streak,
-    status: s.xp < 800 ? 'Em Risco' : s.xp < 1500 ? 'Atenção' : 'Excelente',
-    grade: s.xp < 800 ? 5.0 : s.xp < 1500 ? 7.0 : 9.0,
-    completedLessonsCount: Math.floor(s.xp / 100),
-    completedTrails: Math.floor(s.xp / 400),
-    className: 'Turma 4A'
-  }));
+  // Etapa 2: sem fallback de alunos fictícios; retorna lista vazia quando não há alunos cadastrados
+  return [];
 }
 
 /**
@@ -2542,15 +2325,10 @@ export async function getStudentReportCardData(
     } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
   }
 
-  const demoMatch = DEFAULT_DEMO_STUDENTS.find(
-    (d) => d.id === cleanId || d.enrollment_code === cleanId
-  );
-
   if (!enrollment) {
     const resolvedName =
       studentHint?.name ||
       localTeacherStudent?.name ||
-      demoMatch?.name ||
       (typeof localStorage !== 'undefined' ? localStorage.getItem('edu_student_name') : null) ||
       'Estudante da Rede Municipal';
     const resolvedClass =
@@ -2637,45 +2415,7 @@ export async function getStudentReportCardData(
     }
   } catch (caughtErr) { reportError('education:rede', caughtErr); }
 
-  const standardSubjects = [
-    'Língua Portuguesa',
-    'Matemática',
-    'Ciências da Natureza',
-    'História',
-    'Geografia',
-    'Arte',
-    'Educação Física'
-  ];
-
-  // Progressão qualitativa realista por componente caso ainda não haja lançamentos no banco
-  const defaultQualitativeProgression: Record<string, [ProficiencyLevel, ProficiencyLevel, ProficiencyLevel, ProficiencyLevel | null]> = {
-    'Língua Portuguesa': ['adequado', 'adequado', 'avancado', 'avancado'],
-    'Matemática': ['basico', 'adequado', 'adequado', 'adequado'],
-    'Ciências da Natureza': ['adequado', 'avancado', 'avancado', 'avancado'],
-    'História': ['adequado', 'adequado', 'adequado', 'adequado'],
-    'Geografia': ['basico', 'adequado', 'adequado', 'adequado'],
-    'Arte': ['avancado', 'avancado', 'avancado', 'avancado'],
-    'Educação Física': ['adequado', 'avancado', 'avancado', 'avancado'],
-  };
-
-  const defaultDescriptiveBySubject: Record<string, { bimester: number; opinion: string; teacherName: string }> = {
-    'Língua Portuguesa': {
-      bimester: 3,
-      opinion: 'Demonstra excelente evolução na fluência leitora, compreendendo textos narrativos e informativos com autonomia crescente e participação ativa nas rodas de leitura.',
-      teacherName: 'Profa. Sofia Lima Mendes'
-    },
-    'Matemática': {
-      bimester: 3,
-      opinion: 'Avançou significativamente na resolução de situações-problema envolvendo operações fundamentais e frações do cotidiano, consolidando o raciocínio lógico.',
-      teacherName: 'Prof. Carlos Eduardo Silva'
-    },
-    'Ciências da Natureza': {
-      bimester: 3,
-      opinion: 'Apresenta grande curiosidade investigativa nas atividades práticas sobre ecossistemas, seres vivos e preservação ambiental, colaborando muito bem em grupo.',
-      teacherName: 'Prof. Carlos Eduardo Silva'
-    }
-  };
-
+  // Etapa 3: Sem fallbacks fictícios de conceitos, pareceres, notas ou professores.
   const mapTeacherConceptCode = (code?: string | null): ProficiencyLevel | null => {
     if (!code) return null;
     const upper = code.toUpperCase();
@@ -2688,7 +2428,14 @@ export async function getStudentReportCardData(
 
   const opinionsCollected: Array<{ bimester: number; subject: string; opinion: string; teacherName?: string }> = [];
 
-  const subjectsReport: ReportCardSubject[] = standardSubjects.map((sub, idx) => {
+  const subjectsWithRealData = Array.from(
+    new Set([
+      ...grades.map((g) => g.subject),
+      ...proficienciesList.map((p) => p.subject)
+    ])
+  );
+
+  const subjectsReport: ReportCardSubject[] = subjectsWithRealData.map((sub) => {
     const matchSubject = (name: string) =>
       name.toLowerCase() === sub.toLowerCase() ||
       (sub.startsWith('Ciências') && name.toLowerCase().startsWith('ciências')) ||
@@ -2699,8 +2446,6 @@ export async function getStudentReportCardData(
     const subjectProfs = proficienciesList.filter((p) => matchSubject(p.subject));
     const localEval = localTeacherStudent?.evaluations?.find((ev: any) => matchSubject(ev.subject || ''));
 
-    const defProg = defaultQualitativeProgression[sub] || ['adequado', 'adequado', 'adequado', 'adequado'];
-
     const b1GradeRaw = subjectGrades.find((g) => g.bimester === 1)?.grade ?? null;
     const b2GradeRaw = subjectGrades.find((g) => g.bimester === 2)?.grade ?? null;
     const b3GradeRaw = subjectGrades.find((g) => g.bimester === 3)?.grade ?? null;
@@ -2709,24 +2454,23 @@ export async function getStudentReportCardData(
     const b1Prof: ProficiencyLevel | null =
       subjectProfs.find((p) => p.bimester === 1)?.proficiency_level ??
       mapTeacherConceptCode(localEval?.bimonthly?.[0]) ??
-      (b1GradeRaw !== null ? gradeToProficiency(b1GradeRaw) : defProg[0]);
+      (b1GradeRaw !== null ? gradeToProficiency(b1GradeRaw) : null);
 
     const b2Prof: ProficiencyLevel | null =
       subjectProfs.find((p) => p.bimester === 2)?.proficiency_level ??
       mapTeacherConceptCode(localEval?.bimonthly?.[1]) ??
-      (b2GradeRaw !== null ? gradeToProficiency(b2GradeRaw) : defProg[1]);
+      (b2GradeRaw !== null ? gradeToProficiency(b2GradeRaw) : null);
 
     const b3Prof: ProficiencyLevel | null =
       subjectProfs.find((p) => p.bimester === 3)?.proficiency_level ??
       mapTeacherConceptCode(localEval?.bimonthly?.[2]) ??
-      (b3GradeRaw !== null ? gradeToProficiency(b3GradeRaw) : defProg[2]);
+      (b3GradeRaw !== null ? gradeToProficiency(b3GradeRaw) : null);
 
     const b4Prof: ProficiencyLevel | null =
       subjectProfs.find((p) => p.bimester === 4)?.proficiency_level ??
       mapTeacherConceptCode(localEval?.bimonthly?.[3]) ??
-      (b4GradeRaw !== null ? gradeToProficiency(b4GradeRaw) : defProg[3]);
+      (b4GradeRaw !== null ? gradeToProficiency(b4GradeRaw) : null);
 
-    // Mantém valores referenciais internos apenas para retrocompatibilidade de tipagem (não exibidos como nota ao aluno)
     const b1Grade = b1GradeRaw ?? (b1Prof ? proficiencyToGrade(b1Prof) : null);
     const b2Grade = b2GradeRaw ?? (b2Prof ? proficiencyToGrade(b2Prof) : null);
     const b3Grade = b3GradeRaw ?? (b3Prof ? proficiencyToGrade(b3Prof) : null);
@@ -2736,15 +2480,11 @@ export async function getStudentReportCardData(
     const validGrades = [b1Grade, b2Grade, b3Grade, b4Grade].filter((v): v is number => v !== null && v !== undefined);
     const avg = validGrades.length > 0
       ? Number((validGrades.reduce((a, b) => a + b, 0) / validGrades.length).toFixed(1))
-      : 8.5;
+      : 0;
 
-    const subAbsences =
-      typeof localEval?.absences === 'number'
-        ? localEval.absences
-        : Math.floor(totalAbsencesCount / standardSubjects.length) + (idx === 1 ? 1 : 0);
+    const subAbsences = typeof localEval?.absences === 'number' ? localEval.absences : 0;
 
-    // Coleta pareceres reais lançados pelo professor
-    let latestOpinion = subjectProfs.slice().reverse().find((p) => p.descriptive_opinion)?.descriptive_opinion || null;
+    const latestOpinion = subjectProfs.slice().reverse().find((p) => p.descriptive_opinion)?.descriptive_opinion || null;
     subjectProfs.forEach((p) => {
       if (p.descriptive_opinion) {
         opinionsCollected.push({
@@ -2756,19 +2496,7 @@ export async function getStudentReportCardData(
       }
     });
 
-    // Se ainda não houver parecer gravado no banco para esta matéria, aplica parecer formativo demonstrativo rico
-    if (!latestOpinion && defaultDescriptiveBySubject[sub]) {
-      const defOp = defaultDescriptiveBySubject[sub];
-      latestOpinion = defOp.opinion;
-      opinionsCollected.push({
-        bimester: defOp.bimester,
-        subject: sub,
-        opinion: defOp.opinion,
-        teacherName: defOp.teacherName
-      });
-    }
-
-    const finalProfLevel: ProficiencyLevel = b4Prof || b3Prof || b2Prof || b1Prof || 'adequado';
+    const finalProfLevel: ProficiencyLevel | undefined = b4Prof || b3Prof || b2Prof || b1Prof || undefined;
     const qualitativeStatus: ReportCardSubject['status'] =
       finalProfLevel === 'abaixo_do_basico' ? 'Recuperação' : 'Em Curso';
 
@@ -2817,21 +2545,24 @@ export async function getStudentReportCardData(
   else if (avgWeight >= 1.5) overallProf = 'basico';
   else overallProf = 'abaixo_do_basico';
 
-  const overallAvg = Number((subjectsReport.reduce((acc, s) => acc + s.finalAverage, 0) / subjectsReport.length).toFixed(1));
+  const hasRealSubjects = subjectsReport.length > 0;
+  const overallAvg = hasRealSubjects
+    ? Number((subjectsReport.reduce((acc, s) => acc + s.finalAverage, 0) / subjectsReport.length).toFixed(1))
+    : 0;
   const totalSchoolDays = 200; // Padrão letivo legal LDB (mínimo 200 dias letivos)
   const effectiveAbsences = totalAbsencesCount > 0 ? totalAbsencesCount : 0;
   const ldbSummary = calculateLdbAttendanceSummary(totalSchoolDays, effectiveAbsences, enrollment.class_name);
   const attendancePct = ldbSummary.attendanceRate;
   const minLegalAttendance = ldbSummary.minLegalAttendance;
 
-  let qualitativeFinalStatus = 'Percurso Consolidado';
+  let qualitativeFinalStatus = hasRealSubjects ? 'Percurso Consolidado' : 'Ainda não há lançamentos';
   if (attendancePct < minLegalAttendance) {
     qualitativeFinalStatus = 'Busca Ativa / Alerta de Frequência';
-  } else if (overallProf === 'abaixo_do_basico') {
+  } else if (hasRealSubjects && overallProf === 'abaixo_do_basico') {
     qualitativeFinalStatus = 'Acompanhamento Pedagógico Prioritário';
-  } else if (overallProf === 'basico') {
+  } else if (hasRealSubjects && overallProf === 'basico') {
     qualitativeFinalStatus = 'Em Desenvolvimento Contínuo';
-  } else if (overallProf === 'avancado') {
+  } else if (hasRealSubjects && overallProf === 'avancado') {
     qualitativeFinalStatus = 'Desenvolvimento Pleno & Autonomia';
   }
 
@@ -2843,7 +2574,7 @@ export async function getStudentReportCardData(
     totalClasses: totalSchoolDays,
     attendanceRate: attendancePct,
     finalStatus: qualitativeFinalStatus,
-    overallProficiency: overallProf,
+    overallProficiency: hasRealSubjects ? overallProf : undefined,
     opinions: opinionsCollected
   };
 }
@@ -3013,55 +2744,8 @@ export async function getFamilyAnnouncements(
     console.warn('Erro ao consultar comunicados no Supabase:', err);
   }
 
-  // Fallback padrão
-  const fallbackAnnouncements: AnnouncementRecord[] = [
-    {
-      id: 'c0000000-0000-0000-0000-000000000001',
-      title: 'Reunião Geral de Pais e Mestres do 4º Bimestre',
-      content: 'Prezados pais e responsáveis, convidamos a todos para a reunião de prestação de contas pedagógicas e entrega prévia das avaliações do 4º bimestre no dia 24/10 às 18h30.',
-      category: 'reuniao',
-      target_class: null,
-      target_student_id: null,
-      publish_date: '2026-10-08',
-      author_name: 'Coordenação Pedagógica',
-      views_count: 142
-    },
-    {
-      id: 'c0000000-0000-0000-0000-000000000002',
-      title: 'Alerta de Vacinação: Campanha Escolar no Posto de Saúde',
-      content: 'Atenção famílias: a Secretaria Municipal de Saúde realizará a atualização da caderneta de vacinação escolar nesta sexta-feira na unidade escolar.',
-      category: 'urgente',
-      target_class: null,
-      target_student_id: null,
-      publish_date: '2026-10-08',
-      author_name: 'Secretaria de Saúde e Educação',
-      views_count: 310
-    },
-    {
-      id: 'c0000000-0000-0000-0000-000000000003',
-      title: 'Feira Municipal de Ciências e Tecnologia - Turma 4º Ano A',
-      content: 'Lembramos aos estudantes do 4º Ano A que as maquetes do projeto de sustentabilidade hídrica devem ser entregues até a próxima terça-feira.',
-      category: 'geral',
-      target_class: '4º Ano A',
-      target_student_id: null,
-      publish_date: '2026-10-07',
-      author_name: 'Prof. Carlos Andrade',
-      views_count: 45
-    },
-    {
-      id: 'c0000000-0000-0000-0000-000000000004',
-      title: 'Aviso de Busca Ativa e Frequência Escolar',
-      content: 'Prezados responsáveis: identificamos ausências não justificadas nesta quinzena. Solicitamos comparecer à secretaria para justificar ou solicitar apoio socioassistencial.',
-      category: 'falta',
-      target_class: '5º Ano B',
-      target_student_id: studentId,
-      publish_date: '2026-10-06',
-      author_name: 'Serviço Social Escolar',
-      views_count: 12
-    }
-  ];
-
-  return fallbackAnnouncements;
+  // Etapa 3: Sem comunicados fictícios — retorna lista vazia quando não há comunicados reais.
+  return [];
 }
 
 /**

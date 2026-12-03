@@ -21,8 +21,10 @@ import {
   fetchSupportAgents,
   fetchSupportDeskQueue,
   filterSupportQueue,
+  subscribeToSupportDeskQueue,
   updateSupportCaseMeta
 } from '../../lib/api/supportDesk';
+import { supabase } from '../../lib/supabase';
 import { SupportDeskQueueColumn } from './components/SupportDeskQueueColumn';
 import { SupportDeskConversationColumn } from './components/SupportDeskConversationColumn';
 import { SupportDeskContextColumn } from './components/SupportDeskContextColumn';
@@ -30,6 +32,7 @@ import { SupportAgentsManagerModal } from './components/SupportAgentsManagerModa
 import { RequestAssistedSessionModal } from './components/RequestAssistedSessionModal';
 import { SupportAuditedActionsModal } from './components/SupportAuditedActionsModal';
 import { SupportManagementModal } from './components/SupportManagementModal';
+import { SupportMfaGate } from './components/SupportMfaGate';
 import {
   SupportArticle,
   SupportMacro,
@@ -70,6 +73,7 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
   const [articles, setArticles] = useState<SupportArticle[]>([]);
   const [macros, setMacros] = useState<SupportMacro[]>([]);
   const [caseSessions, setCaseSessions] = useState<SupportSession[]>([]);
+  const [mfaLevel, setMfaLevel] = useState<'aal1' | 'aal2' | null>(null);
 
   const isSupervisorOrSuperAdmin =
     currentUser?.role === 'Super Admin' || currentAgent?.role === 'supervisor';
@@ -78,13 +82,16 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
     setIsLoadingQueue(true);
     setQueueError(null);
 
-    const [queueRes, agentsRes, meRes, artRes, macRes] = await Promise.all([
+    const [aalRes, queueRes, agentsRes, meRes, artRes, macRes] = await Promise.all([
+      supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
       fetchSupportDeskQueue(),
       fetchSupportAgents(),
       fetchCurrentSupportAgent(),
       fetchSupportArticles(),
       fetchSupportMacros()
     ]);
+
+    setMfaLevel((aalRes.data?.currentLevel as 'aal1' | 'aal2' | null) || null);
 
     if (queueRes.error) {
       setQueueError(queueRes.error);
@@ -107,6 +114,26 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
   useEffect(() => {
     void loadDeskData();
   }, [loadDeskData]);
+
+  useEffect(() => {
+    const unsubscribeQueue = subscribeToSupportDeskQueue((eventType, incoming) => {
+      setCases((prev) => {
+        const exists = prev.some((c) => c.id === incoming.id);
+        if (eventType === 'INSERT' && !exists) {
+          showToast(`Novo chamado na fila: ${incoming.protocol} — ${incoming.subject}`, 'info');
+          return [incoming, ...prev];
+        }
+        if (exists) {
+          return prev.map((c) => (c.id === incoming.id ? { ...c, ...incoming } : c));
+        }
+        return [incoming, ...prev];
+      });
+      setSelectedCase((prev) => (prev && prev.id === incoming.id ? { ...prev, ...incoming } : prev));
+    });
+    return () => {
+      unsubscribeQueue();
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedCase) {
@@ -260,6 +287,19 @@ export const SupportDeskModule: React.FC<SupportDeskModuleProps> = ({ currentUse
     setCaseSessions((prev) => prev.map((s) => (s.id === sessionId ? res.data! : s)));
     showToast('Sessão assistida encerrada.', 'info');
   };
+
+  const requiresMfaGate = Boolean(currentAgent?.require_mfa && mfaLevel !== 'aal2');
+
+  if (requiresMfaGate) {
+    return (
+      <SupportMfaGate
+        onVerified={() => {
+          setMfaLevel('aal2');
+          void loadDeskData();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="space-y-5 pb-12">

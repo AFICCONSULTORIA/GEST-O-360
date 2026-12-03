@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { reportError } from '../logger';
 import { SupportApiResult } from './supportCases';
 import { sanitizeRequestedSupportModules } from './supportModuleMap';
 
@@ -88,9 +89,10 @@ export async function requestAssistedSession(params: {
     .single();
 
   if (error || !data) {
+    if (error) reportError('supportSessions:requestAssistedSession', error);
     return {
       data: null,
-      error: `Não foi possível solicitar sessão assistida: ${error?.message || 'erro desconhecido'}`
+      error: 'Não foi possível enviar o pedido de sessão assistida. Verifique suas permissões.'
     };
   }
   return { data: data as SupportSession, error: null };
@@ -103,7 +105,10 @@ export async function fetchCaseSessions(caseId: string): Promise<SupportApiResul
     .eq('case_id', caseId)
     .order('created_at', { ascending: false });
 
-  if (error) return { data: null, error: error.message };
+  if (error) {
+    reportError('supportSessions:fetchCaseSessions', error);
+    return { data: null, error: 'Não foi possível carregar as sessões assistidas.' };
+  }
   return { data: (data || []) as SupportSession[], error: null };
 }
 
@@ -120,7 +125,10 @@ export async function fetchMyPendingOrActiveSessions(): Promise<
     .in('status', ['pending', 'active'])
     .order('created_at', { ascending: false });
 
-  if (error) return { data: null, error: error.message };
+  if (error) {
+    reportError('supportSessions:fetchMyPendingOrActiveSessions', error);
+    return { data: null, error: 'Não foi possível verificar sessões assistidas ativas.' };
+  }
   return { data: (data || []) as SupportSession[], error: null };
 }
 
@@ -136,9 +144,10 @@ export async function authorizeAssistedSession(
     .single();
 
   if (error || !data) {
+    if (error) reportError('supportSessions:authorizeAssistedSession', error);
     return {
       data: null,
-      error: `Não foi possível autorizar o acesso: ${error?.message || 'sessão indisponível'}`
+      error: 'Não foi possível autorizar a sessão assistida. Verifique se o pedido ainda está pendente.'
     };
   }
   return { data: data as SupportSession, error: null };
@@ -157,7 +166,8 @@ export async function rejectAssistedSession(
     .single();
 
   if (error || !data) {
-    return { data: null, error: error?.message || 'Não foi possível recusar a solicitação.' };
+    if (error) reportError('supportSessions:rejectAssistedSession', error);
+    return { data: null, error: 'Não foi possível recusar a solicitação no momento.' };
   }
   return { data: data as SupportSession, error: null };
 }
@@ -175,7 +185,8 @@ export async function endAssistedSession(
     .single();
 
   if (error || !data) {
-    return { data: null, error: error?.message || 'Não foi possível encerrar a sessão.' };
+    if (error) reportError('supportSessions:endAssistedSession', error);
+    return { data: null, error: 'Não foi possível encerrar a sessão no momento.' };
   }
   return { data: data as SupportSession, error: null };
 }

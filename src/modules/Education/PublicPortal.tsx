@@ -10,47 +10,14 @@ import {
 import { StudentPortal } from './StudentPortal';
 import { TeacherDashboard } from './TeacherDashboard';
 import { TeddyLoginCharacter } from './components/TeddyLoginCharacter';
-import { loginStudent } from '../../lib/api/education';
+import { StudentFirstAccessPinModal } from './components/StudentFirstAccessPinModal';
+import { loginStudentViaServer } from '../../lib/api/studentPortalAuth';
 import { staffService } from './services/staffService';
 
 interface PublicEducacaoPortalProps {
   darkMode: boolean;
   currentInstitution: any;
 }
-
-const MOCK_COURSES = [
-  { id: 1, title: 'Práticas Lúdicas para Alfabetização', category: 'Alfabetização', duration: '20h', progress: 0, image: 'https://images.unsplash.com/photo-1503676260728-1c00da094a0b?auto=format&fit=crop&q=80&w=400' },
-  { id: 2, title: 'Matemática Inclusiva Básica', category: 'Matemática', duration: '30h', progress: 45, image: 'https://images.unsplash.com/photo-1596495578065-6e0763fa1178?auto=format&fit=crop&q=80&w=400' },
-  { id: 3, title: 'Gestão de Sala de Aula e Autismo', category: 'Inclusão', duration: '40h', progress: 100, image: 'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&q=80&w=400' },
-  { id: 4, title: 'Letramento Digital no Ensino Fundamental', category: 'Tecnologia', duration: '15h', progress: 10, image: 'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&q=80&w=400' },
-];
-
-const MOCK_QUESTIONS = [
-  {
-    id: 1,
-    subject: 'Matemática',
-    text: 'João tinha 5 maçãs e ganhou mais 3 da sua professora. Com quantas maçãs João ficou?',
-    options: ['5', '6', '7', '8'],
-    correctAnswer: 3, // index of '8'
-    image: '🍎'
-  },
-  {
-    id: 2,
-    subject: 'Português',
-    text: 'Qual destas palavras começa com a letra B?',
-    options: ['Cachorro', 'Bola', 'Gato', 'Sapo'],
-    correctAnswer: 1, // index of 'Bola'
-    image: '📚'
-  },
-  {
-    id: 3,
-    subject: 'Matemática',
-    text: 'Qual é o número que vem depois do 9?',
-    options: ['8', '11', '10', '12'],
-    correctAnswer: 2, // index of '10'
-    image: '🔢'
-  }
-];
 
 // Síntese procedural de som elétrico suave e trovão usando Web Audio API nativo
 function playPortalLightningSound(isDischarge = false) {
@@ -126,6 +93,7 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
   const [teacherLoginError, setTeacherLoginError] = useState<string | null>(null);
 
   // Student Dashboard State
+  const [pendingPinChangeStudent, setPendingPinChangeStudent] = useState<string | null>(null);
   const [studentGrade, setStudentGrade] = useState<number | null>(null);
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [quizScore, setQuizScore] = useState(0);
@@ -134,38 +102,48 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
   const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!enrollmentCode || isStudentLoggingIn) return;
-    
+    if (studentPassword.trim().length < 4) {
+      setStudentLoginError('Informe o PIN ou senha do aluno (mínimo 4 caracteres).');
+      return;
+    }
+
     setStudentLoginError(null);
     setIsLoginFail(false);
     setIsStudentLoggingIn(true);
-    
-    const result = await loginStudent(enrollmentCode, studentPassword, currentInstitution?.id);
+
+    const result = await loginStudentViaServer(
+      enrollmentCode,
+      studentPassword,
+      currentInstitution?.id
+    );
     if (!result.success || !result.student) {
       setIsStudentLoggingIn(false);
       setIsLoginFail(true);
       setTimeout(() => setIsLoginFail(false), 2200);
-      if (result.error === 'INVALID_PASSWORD') {
-        setStudentLoginError('Senha incorreta! Verifique os dígitos e tente novamente.');
-      } else {
-        setStudentLoginError('Matrícula não encontrada! Verifique o código (ex: ART001).');
-      }
+      setStudentLoginError(
+        result.error || 'Matrícula ou PIN incorreto. Verifique os dados entregues pela escola.'
+      );
       return;
     }
 
     const student = result.student;
-    // Armazena a sessão do aluno localmente
     localStorage.setItem('edu_student_id', student.id);
     localStorage.setItem('edu_student_name', student.name);
     localStorage.setItem('edu_student_code', student.enrollment_code);
-    
-    // Teddy comemora de imediato com os braços no ar!
+    if (student.class_name) {
+      localStorage.setItem('edu_student_class', student.class_name);
+    }
+
     setIsLoginSuccess(true);
 
-    // Sem animação de raio posterior: vai direto para o portal após a festa do Teddy!
     setTimeout(() => {
       setIsStudentLoggingIn(false);
       setIsLoginSuccess(false);
-      setActiveTab('student');
+      if (result.mustChangePin) {
+        setPendingPinChangeStudent(student.name);
+      } else {
+        setActiveTab('student');
+      }
     }, 1100);
   };
 
@@ -220,18 +198,6 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
     setCurrentQuestion(0);
     setQuizScore(0);
     setQuizFinished(false);
-  };
-
-  const handleAnswer = (optionIndex: number) => {
-    if (optionIndex === MOCK_QUESTIONS[currentQuestion].correctAnswer) {
-      setQuizScore(prev => prev + 1);
-    }
-    
-    if (currentQuestion < MOCK_QUESTIONS.length - 1) {
-      setCurrentQuestion(prev => prev + 1);
-    } else {
-      setQuizFinished(true);
-    }
   };
 
   const renderHome = () => (
@@ -703,6 +669,15 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
           </motion.div>
         )}
       </AnimatePresence>
+      {pendingPinChangeStudent && (
+        <StudentFirstAccessPinModal
+          studentName={pendingPinChangeStudent}
+          onCompleted={() => {
+            setPendingPinChangeStudent(null);
+            setActiveTab('student');
+          }}
+        />
+      )}
     </div>
   );
 };

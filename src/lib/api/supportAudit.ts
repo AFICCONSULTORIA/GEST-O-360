@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { reportError } from '../logger';
 import { SupportApiResult, SupportCase } from './supportCases';
 
 export interface SupportAuditEntry {
@@ -35,7 +36,8 @@ export async function fetchSupportAuditHistory(params: {
 
   const { data, error } = await query;
   if (error) {
-    return { data: null, error: `Falha ao carregar histórico de auditoria: ${error.message}` };
+    reportError('supportAudit:fetchSupportAuditHistory', error);
+    return { data: null, error: 'Não foi possível carregar o histórico de auditoria.' };
   }
   return { data: (data || []) as SupportAuditEntry[], error: null };
 }
@@ -61,7 +63,8 @@ export async function logAuditedCorrection(params: {
   });
 
   if (error) {
-    return { data: null, error: `Falha ao registrar correção auditada: ${error.message}` };
+    reportError('supportAudit:logAuditedCorrection', error);
+    return { data: null, error: 'Não foi possível registrar a correção auditada. Tente novamente.' };
   }
   return { data: String(data || ''), error: null };
 }
@@ -82,9 +85,10 @@ export async function saveCaseResolutionSummary(params: {
     .single();
 
   if (error || !data) {
+    if (error) reportError('supportAudit:saveCaseResolutionSummary', error);
     return {
       data: null,
-      error: `Falha ao salvar resumo da resolução: ${error?.message || 'erro desconhecido'}`
+      error: 'Não foi possível salvar o resumo da resolução. Tente novamente.'
     };
   }
   return { data: data as SupportCase, error: null };

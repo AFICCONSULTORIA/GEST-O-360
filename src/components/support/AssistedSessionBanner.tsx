@@ -109,18 +109,18 @@ export const AssistedSessionBanner: React.FC = () => {
             <Eye size={18} className="shrink-0 mt-0.5 sm:mt-0 text-emerald-200" />
             <div className="min-w-0 text-xs">
               <p className="font-black truncate">
-                Suporte conectado: {activeSession.agent_name} · Nível {activeSession.level} (
+                Atendimento assistido: {activeSession.agent_name} · Nível {activeSession.level} (
                 {activeSession.level === 4
-                  ? 'Ação especial'
+                  ? 'Ação especial auditada'
                   : activeSession.level === 3
-                  ? 'Edição auditada'
+                  ? 'Registro de correção auditada'
                   : activeSession.level === 2
-                  ? 'Somente leitura'
+                  ? 'Acompanhamento guiado'
                   : 'Orientação'}
                 )
               </p>
               <p className="text-[11px] text-emerald-100 truncate">
-                Módulos: {activeSession.allowed_modules.map(getSupportModuleLabel).join(', ') || 'Orientação'}
+                Escopo: {activeSession.allowed_modules.map(getSupportModuleLabel).join(', ') || 'Orientação + Ações Especiais Auditadas'}
               </p>
             </div>
           </div>
@@ -157,9 +157,16 @@ export const AssistedSessionBanner: React.FC = () => {
               </p>
               <p className="text-neutral-600 dark:text-neutral-300">
                 <strong>Nível {pendingSession.level}:</strong>{' '}
-                {pendingSession.level === 2 ? 'Visualizar (somente leitura)' : 'Orientar'} ·{' '}
-                <strong>Módulos:</strong>{' '}
-                {pendingSession.allowed_modules.map(getSupportModuleLabel).join(', ') || 'Orientação'}
+                {pendingSession.level === 4
+                  ? 'Ação especial auditada (desbloqueio/senha)'
+                  : pendingSession.level === 3
+                  ? 'Registro de correção auditada'
+                  : pendingSession.level === 2
+                  ? 'Acompanhamento guiado (sem leitura direta de tabelas)'
+                  : 'Orientação'}{' '}
+                · <strong>Escopo:</strong>{' '}
+                {pendingSession.allowed_modules.map(getSupportModuleLabel).join(', ') ||
+                  'Orientação + Ações Especiais Auditadas'}
               </p>
             </div>
           </div>

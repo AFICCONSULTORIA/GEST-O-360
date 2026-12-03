@@ -36,6 +36,11 @@ import {
   getFamilyAnnouncementAcks,
   acknowledgeFamilyAnnouncement
 } from '../../../lib/api/education';
+import {
+  acknowledgeGuardianAnnouncement,
+  buildRealReportCardFromPortalData,
+  fetchGuardianStudentPortal
+} from '../../../lib/api/familyPortal';
 import { BoletimEscolarPDF } from './BoletimEscolarPDF';
 import { FamilyAppQrModal } from './FamilyAppQrModal';
 import { SubjectIcon } from './SubjectIcon';
@@ -64,6 +69,7 @@ interface FamilyPortalViewProps {
   /** 'student' trava estritamente nos dados do aluno logado (LGPD); 'admin' permite seleção pela Secretaria */
   mode?: 'student' | 'admin';
   institutionId?: string;
+  guardianSessionToken?: string;
   studentProfile?: FamilyPortalStudentContext;
   completedActivitiesStats?: FamilyDigitalProgressStats;
   onOpenTeacherChat?: () => void;
@@ -182,6 +188,7 @@ export const FamilyPortalView: React.FC<FamilyPortalViewProps> = ({
   initialStudentId = '00000000-0000-0000-0000-000000000001',
   mode = 'admin',
   institutionId = 'inst_1',
+  guardianSessionToken,
   studentProfile,
   completedActivitiesStats,
   onOpenTeacherChat
@@ -213,8 +220,8 @@ export const FamilyPortalView: React.FC<FamilyPortalViewProps> = ({
     }
   }, [mode, studentProfile?.id, initialStudentId, selectedStudentId]);
 
-  // Carrega avisos confirmados ("Ciente") do Supabase (com cache local apenas como espelho offline)
   useEffect(() => {
+    if (guardianSessionToken) return;
     let active = true;
     const key = `edu_family_ack_${selectedStudentId}`;
 
@@ -223,9 +230,6 @@ export const FamilyPortalView: React.FC<FamilyPortalViewProps> = ({
       if (!active) return;
       if (remoteAcks.length > 0) {
         setAcknowledgedIds(remoteAcks);
-        try {
-          localStorage.setItem(key, JSON.stringify(remoteAcks));
-        } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
         return;
       }
       try {
@@ -240,22 +244,29 @@ export const FamilyPortalView: React.FC<FamilyPortalViewProps> = ({
     return () => {
       active = false;
     };
-  }, [selectedStudentId, institutionId]);
+  }, [selectedStudentId, institutionId, guardianSessionToken]);
 
   const toggleAcknowledge = (announcementId: string) => {
-    const key = `edu_family_ack_${selectedStudentId}`;
     const willAck = !acknowledgedIds.includes(announcementId);
+    if (guardianSessionToken) {
+      if (!willAck) return;
+      setAcknowledgedIds((prev) => (prev.includes(announcementId) ? prev : [...prev, announcementId]));
+      void acknowledgeGuardianAnnouncement({
+        sessionToken: guardianSessionToken,
+        studentId: selectedStudentId,
+        announcementId
+      });
+      return;
+    }
 
+    const key = `edu_family_ack_${selectedStudentId}`;
     setAcknowledgedIds((prev) => {
-      const next = willAck
-        ? [...prev, announcementId]
-        : prev.filter((id) => id !== announcementId);
+      const next = willAck ? [...prev, announcementId] : prev.filter((id) => id !== announcementId);
       try {
         localStorage.setItem(key, JSON.stringify(next));
-      } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
+      } catch (caughtErr) { bestEffort('armazenamento local indisponível', caughtErr); }
       return next;
     });
-
     void acknowledgeFamilyAnnouncement(announcementId, selectedStudentId, willAck, institutionId);
   };
 
@@ -265,48 +276,47 @@ export const FamilyPortalView: React.FC<FamilyPortalViewProps> = ({
     async function loadData() {
       setIsLoading(true);
       try {
+        if (guardianSessionToken) {
+          const studentIdToUse = studentProfile?.id || selectedStudentId;
+          const { data: portal } = await fetchGuardianStudentPortal(guardianSessionToken, studentIdToUse);
+          if (isMounted && portal) {
+            setReportCard(buildRealReportCardFromPortalData(portal));
+            setAnnouncements(portal.announcements || []);
+            setAcknowledgedIds((portal.acknowledgements || []).map((a) => a.announcement_id));
+          }
+          return;
+        }
         if (mode === 'admin') {
           const enrollments = await getEnrollments({ institutionId });
           if (isMounted) setStudentsList(enrollments);
-
           const currentStudent =
             enrollments.find((e) => e.student_id === selectedStudentId || e.id === selectedStudentId) ||
             enrollments[0];
           const studentIdToUse = currentStudent ? currentStudent.student_id : selectedStudentId;
-
           const [cardData, annData] = await Promise.all([
             getStudentReportCardData(studentIdToUse, 2026),
             getFamilyAnnouncements(studentIdToUse, currentStudent?.class_name, institutionId)
           ]);
-
           if (isMounted) {
             setReportCard(cardData);
             setAnnouncements(annData);
           }
         } else {
-          // Modo Portal do Aluno (LGPD: carrega estritamente o aluno autenticado)
           const studentIdToUse = studentProfile?.id || selectedStudentId;
-          const hint = studentProfile
-            ? {
-                name: studentProfile.name,
-                className: studentProfile.className
-              }
-            : undefined;
-
+          const hint = studentProfile ? { name: studentProfile.name, className: studentProfile.className } : undefined;
           const cardData = await getStudentReportCardData(studentIdToUse, 2026, hint);
           const annData = await getFamilyAnnouncements(
             studentIdToUse,
             cardData.enrollment.class_name || studentProfile?.className,
             institutionId
           );
-
           if (isMounted) {
             setReportCard(cardData);
             setAnnouncements(annData);
           }
         }
       } catch (err) {
-        console.error('Erro ao carregar dados do Boletim & Família:', err);
+        bestEffort('FamilyPortalView:loadData', err);
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -314,20 +324,17 @@ export const FamilyPortalView: React.FC<FamilyPortalViewProps> = ({
 
     loadData();
 
-    const handleRealtimeRefresh = () => {
-      loadData();
-    };
+    const handleRealtimeRefresh = () => { loadData(); };
     window.addEventListener('school-announcement-created', handleRealtimeRefresh);
     window.addEventListener('proficiencies-updated', handleRealtimeRefresh);
     window.addEventListener('students-updated', handleRealtimeRefresh);
-
     return () => {
       isMounted = false;
       window.removeEventListener('school-announcement-created', handleRealtimeRefresh);
       window.removeEventListener('proficiencies-updated', handleRealtimeRefresh);
       window.removeEventListener('students-updated', handleRealtimeRefresh);
     };
-  }, [selectedStudentId, mode, studentProfile?.id, studentProfile?.name, studentProfile?.className]);
+  }, [selectedStudentId, mode, guardianSessionToken, institutionId, studentProfile?.id, studentProfile?.name, studentProfile?.className]);
 
   const isInfantil = useMemo(() => {
     const cls = reportCard?.enrollment.class_name || studentProfile?.className || '';

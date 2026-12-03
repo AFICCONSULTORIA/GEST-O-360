@@ -174,6 +174,7 @@ export const EducationStaffAdmin: React.FC<EducationStaffAdminProps> = ({
     const finalSubjectStr = subjectsArray.join(', ');
 
     // 1. Cadastra/Atualiza via camada de API segura (Supabase RPC admin_register_teacher)
+    const chosenPassword = formPassword.trim().length >= 8 ? formPassword.trim() : undefined;
     await registerTeacherByCoordinator({
       name: formName.trim(),
       email: formEmail.trim().toLowerCase(),
@@ -182,16 +183,16 @@ export const EducationStaffAdmin: React.FC<EducationStaffAdminProps> = ({
       assigned_classes: classesArray,
       assigned_subjects: subjectsArray,
       status: formStatus === 'active' ? 'ativo' : 'inativo',
-      password: formPassword.trim() || '123'
+      password: chosenPassword
     });
 
-    // 2. Sincroniza retrocompativelmente com staffService
+    // 2. Sincroniza com edu_staff e provisiona conta real no Supabase Auth
     if (editingStaff) {
       await staffService.updateStaff(editingStaff.id, {
         name: formName.trim(),
         role: formRole,
         email: formEmail.trim().toLowerCase(),
-        password: formPassword.trim() || '123',
+        password: chosenPassword,
         registration: formRegistration.trim(),
         cpf: formCpf.trim(),
         phone: formPhone.trim(),
@@ -209,7 +210,7 @@ export const EducationStaffAdmin: React.FC<EducationStaffAdminProps> = ({
         name: formName.trim(),
         role: formRole,
         email: formEmail.trim().toLowerCase(),
-        password: formPassword.trim() || '123',
+        password: chosenPassword,
         registration: formRegistration.trim() || generateStaffRegistration(formRole, formName, staffList.length + 1),
         cpf: formCpf.trim(),
         phone: formPhone.trim(),

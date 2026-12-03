@@ -283,7 +283,7 @@ export const StudentAssessments: React.FC<StudentAssessmentsProps> = ({
     return [...dynamicTeacherMissions, ...MISSIONS_CATALOG];
   }, [dynamicTeacherMissions]);
   // Identificador do aluno
-  const currentStudentId = studentData?.id || studentId || localStorage.getItem('edu_student_id') || '2';
+  const currentStudentId = studentData?.id || studentId || localStorage.getItem('edu_student_id') || '';
   const storageKey = `gestao360_assessments_${currentStudentId}`;
 
   // Estados locais

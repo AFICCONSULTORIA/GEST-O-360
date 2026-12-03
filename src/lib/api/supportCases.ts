@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { reportError } from '../logger';
 import {
   SupportTechnicalContext,
   sanitizeTechnicalText
@@ -100,7 +101,8 @@ export async function uploadSupportAttachment(
   });
 
   if (error) {
-    return { data: null, error: `Falha ao enviar anexo: ${error.message}` };
+    reportError('supportCases:uploadAttachment', error);
+    return { data: null, error: 'Não foi possível enviar o anexo. Tente novamente em instantes.' };
   }
   return { data: path, error: null };
 }
@@ -116,7 +118,8 @@ export async function getSignedSupportAttachmentUrl(
     .createSignedUrl(attachmentPath, 60 * 60);
 
   if (error || !data?.signedUrl) {
-    return { data: null, error: error?.message || 'Não foi possível gerar o link do anexo.' };
+    if (error) reportError('supportCases:signedUrl', error);
+    return { data: null, error: 'Não foi possível gerar o link seguro do anexo.' };
   }
   return { data: data.signedUrl, error: null };
 }
@@ -183,9 +186,10 @@ export async function createSupportCase(params: {
     .single();
 
   if (error || !data) {
+    if (error) reportError('supportCases:createSupportCase', error);
     return {
       data: null,
-      error: `Não foi possível registrar o chamado no servidor: ${error?.message || 'erro desconhecido'}`
+      error: 'Não foi possível registrar o chamado no momento. Verifique sua conexão e tente novamente.'
     };
   }
 
@@ -206,9 +210,10 @@ export async function fetchMySupportCases(
 
   const { data, error } = await query;
   if (error) {
+    reportError('supportCases:fetchMySupportCases', error);
     return {
       data: null,
-      error: `Falha ao carregar chamados: ${error.message}`
+      error: 'Não foi possível carregar seus chamados. Tente atualizar a página.'
     };
   }
   return { data: (data || []) as SupportCase[], error: null };
@@ -224,9 +229,10 @@ export async function fetchCaseMessages(
     .order('created_at', { ascending: true });
 
   if (error) {
+    reportError('supportCases:fetchCaseMessages', error);
     return {
       data: null,
-      error: `Falha ao carregar mensagens: ${error.message}`
+      error: 'Não foi possível carregar as mensagens deste chamado.'
     };
   }
   return { data: (data || []) as SupportCaseMessage[], error: null };
@@ -264,9 +270,10 @@ export async function sendCaseMessage(params: {
     .single();
 
   if (error || !data) {
+    if (error) reportError('supportCases:sendCaseMessage', error);
     return {
       data: null,
-      error: `Não foi possível enviar a mensagem: ${error?.message || 'erro desconhecido'}`
+      error: 'Não foi possível enviar sua mensagem. Tente novamente.'
     };
   }
 
@@ -290,9 +297,10 @@ export async function rateSupportCase(params: {
     .single();
 
   if (error || !data) {
+    if (error) reportError('supportCases:rateSupportCase', error);
     return {
       data: null,
-      error: `Não foi possível registrar sua avaliação: ${error?.message || 'erro desconhecido'}`
+      error: 'Não foi possível registrar sua avaliação agora. Tente novamente.'
     };
   }
   return { data: data as SupportCase, error: null };

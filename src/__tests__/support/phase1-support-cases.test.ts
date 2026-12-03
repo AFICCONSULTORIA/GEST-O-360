@@ -95,7 +95,8 @@ describe('Fase 1 — SLA e propagação explícita de erros', () => {
     });
 
     expect(res.data).toBeNull();
-    expect(res.error).toContain('row-level security policy');
+    expect(res.error).toBeTruthy();
+    expect(res.error).not.toContain('row-level security policy');
   });
 });
 

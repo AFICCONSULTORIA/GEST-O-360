@@ -1,87 +1,61 @@
 /**
  * Serviço de Gestão e Autenticação de Professores e Coordenadores Pedagógicos
- * Persistência Híbrida: Supabase (Nuvem em Tempo Real) + LocalStorage (Cache & Modo Offline)
+ * Etapa 2: Autenticação exclusivamente via Supabase Auth (sem senha em tabela nem cache em localStorage).
  */
 
 import { supabase } from '../../../lib/supabase';
-import { bestEffort } from '../../../lib/logger';
+import { reportError } from '../../../lib/logger';
 
 export type StaffRole = 'teacher' | 'coordinator';
 export type StaffStatus = 'active' | 'leave' | 'inactive';
 
 export interface StaffMember {
   id: string;
+  userId?: string | null;
   name: string;
   role: StaffRole;
   email: string;
+  /** Usada apenas transitoriamente para provisionamento inicial no Supabase Auth; nunca gravada em tabela. */
   password?: string;
-  registration: string; // Matrícula funcional (ex: PROF001, COORD001)
+  registration: string;
   cpf?: string;
   phone?: string;
-  subject: string;      // Disciplina ou Área de Atuação (ex: Matemática, Coordenação Pedagógica)
-  school: string;       // Escola de Lotação
-  classes?: string[];   // Turmas atendidas (ex: ['4º Ano A', '5º Ano B'])
-  workloadHours?: number; // Carga horária semanal (ex: 40)
+  subject: string;
+  school: string;
+  classes?: string[];
+  workloadHours?: number;
   status: StaffStatus;
   avatar?: string;
   createdAt: string;
 }
 
-const STORAGE_KEY = 'gestao360_staff';
+interface EduStaffRow {
+  id: string;
+  user_id?: string | null;
+  name: string;
+  role?: string | null;
+  email: string;
+  registration?: string | null;
+  cpf?: string | null;
+  phone?: string | null;
+  subject?: string | null;
+  school?: string | null;
+  classes?: string[] | null;
+  workload_hours?: number | null;
+  status?: string | null;
+  avatar?: string | null;
+  created_at?: string | null;
+}
 
-// Lista de educadores padrão: Vazio para uso estrito de dados reais cadastrados pela gestão
 export const DEFAULT_STAFF: StaffMember[] = [];
 
-// Identificadores de contas demonstrativas / mock para purgação automática
-const MOCK_STAFF_EMAILS = [
-  'carlos@escola.gov.br',
-  'sofia@escola.gov.br',
-  'juliana@escola.gov.br',
-  'roberto@escola.gov.br'
-];
-
-const MOCK_STAFF_IDS = ['staff-1', 'staff-2', 'staff-3', 'staff-4'];
-
-function isMockStaff(s: any): boolean {
-  if (!s) return false;
-  const id = String(s.id || '').toLowerCase();
-  const email = String(s.email || '').toLowerCase().trim();
-  const name = String(s.name || '').toLowerCase().trim();
-
-  if (MOCK_STAFF_IDS.includes(id)) return true;
-  if (MOCK_STAFF_EMAILS.includes(email)) return true;
-  if (
-    name === 'prof. carlos da silva' ||
-    name === 'profa. sofia lima' ||
-    name === 'juliana mendes' ||
-    name === 'roberto albuquerque'
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function generateStaffId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    const r = Math.random() * 16 | 0;
-    const v = c === 'x' ? r : (r & 0x3 | 0x8);
-    return v.toString(16);
-  });
-}
-
-/**
- * Converte registro do banco Supabase para interface da aplicação
- */
-function mapFromDb(row: any): StaffMember {
+function mapFromDb(row: EduStaffRow): StaffMember {
   return {
     id: String(row.id),
+    userId: row.user_id || null,
     name: row.name,
     role: (row.role === 'coordinator' ? 'coordinator' : 'teacher') as StaffRole,
     email: row.email,
-    password: row.password || '123',
     registration: row.registration || 'PROF000',
     cpf: row.cpf || '',
     phone: row.phone || '',
@@ -89,288 +63,234 @@ function mapFromDb(row: any): StaffMember {
     school: row.school || 'Rede Municipal',
     classes: Array.isArray(row.classes) ? row.classes : [],
     workloadHours: row.workload_hours || 40,
-    status: (row.status || 'active') as StaffStatus,
+    status: (row.status === 'leave' || row.status === 'inactive' ? row.status : 'active') as StaffStatus,
     avatar: row.avatar || '',
     createdAt: row.created_at || new Date().toISOString()
   };
 }
 
-/**
- * Gera código de matrícula funcional sequencial
- */
-export function generateStaffRegistration(role: StaffRole, name: string, sequenceNumber: number = 1): string {
+export function generateStaffRegistration(
+  role: StaffRole,
+  _name: string,
+  sequenceNumber = 1
+): string {
   const prefix = role === 'coordinator' ? 'COORD' : 'PROF';
   return `${prefix}${String(Math.max(1, sequenceNumber)).padStart(3, '0')}`;
 }
 
+async function provisionSupabaseAuthAccount(params: {
+  staffId: string;
+  email: string;
+  name: string;
+  role: StaffRole;
+  password?: string;
+}): Promise<{ userId?: string; temporaryPassword?: string }> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    if (!token) return {};
+
+    const res = await fetch('/api/education/provision-staff-account', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify(params)
+    });
+    if (!res.ok) return {};
+    const payload = (await res.json()) as { userId?: string; temporaryPassword?: string };
+    return payload;
+  } catch (err) {
+    reportError('staffService:provisionSupabaseAuthAccount', err);
+    return {};
+  }
+}
+
 export const staffService = {
   /**
-   * Remove educadores demonstrativos e fictícios mantendo estritamente os cadastros reais
-   */
-  async purgeMockStaff(): Promise<{ removed: number }> {
-    let removed = 0;
-
-    // 1. Limpeza no cache local
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const clean = parsed.filter(s => !isMockStaff(s));
-          removed = parsed.length - clean.length;
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
-        }
-      }
-    } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-
-    // 2. Limpeza no Supabase
-    try {
-      for (const email of MOCK_STAFF_EMAILS) {
-        await supabase.from('edu_staff').delete().eq('email', email);
-      }
-      for (const mockId of MOCK_STAFF_IDS) {
-        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mockId);
-        if (isUUID) {
-          await supabase.from('edu_staff').delete().eq('id', mockId);
-        }
-      }
-    } catch (e) {
-      console.warn('Erro ao purgar dados mock no Supabase:', e);
-    }
-
-    return { removed };
-  },
-
-  /**
-   * Obtém a lista de educadores (Professores e Coordenadores) - Apenas dados reais
+   * Obtém a lista real de educadores diretamente do Supabase (sem fallback em localStorage).
    */
   async getStaff(): Promise<StaffMember[]> {
-    // 1. Tenta carregar do Supabase
-    try {
-      const { data, error } = await supabase
-        .from('edu_staff')
-        .select('*')
-        .order('created_at', { ascending: false });
+    const { data, error } = await supabase
+      .from('edu_staff')
+      .select(
+        'id, user_id, name, role, email, registration, cpf, phone, subject, school, classes, workload_hours, status, avatar, created_at'
+      )
+      .order('created_at', { ascending: false });
 
-      if (!error && Array.isArray(data)) {
-        const cleanData = data.filter(s => !isMockStaff(s));
-        const mapped = cleanData.map(mapFromDb);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped));
-        return mapped;
-      }
-    } catch (err) {
-      console.warn('Supabase edu_staff não disponível, usando fallback local:', err);
+    if (error || !Array.isArray(data)) {
+      if (error) reportError('staffService:getStaff', error);
+      return [];
     }
 
-    // 2. Fallback no LocalStorage
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const clean = parsed.filter(s => !isMockStaff(s));
-          if (clean.length !== parsed.length) {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
-          }
-          return clean; // Retorna a lista real, mesmo que vazia!
-        }
-      }
-    } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-
-    // 3. Caso inicial sem dados cadastrados
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
-    return [];
+    return (data as EduStaffRow[]).map(mapFromDb);
   },
 
   /**
-   * Cadastra um novo educador (Professor ou Coordenador)
+   * Cadastra um novo educador em `edu_staff` (sem senha em tabela) e provisiona sua conta real no Supabase Auth.
    */
   async createStaff(data: Omit<StaffMember, 'id' | 'createdAt'>): Promise<StaffMember> {
     const currentList = await this.getStaff();
-    const newSeq = currentList.filter(s => s.role === data.role).length + 1;
+    const newSeq = currentList.filter((s) => s.role === data.role).length + 1;
     const finalReg = data.registration || generateStaffRegistration(data.role, data.name, newSeq);
-    const newId = generateStaffId();
+    const cleanEmail = data.email.trim().toLowerCase();
 
-    const newStaff: StaffMember = {
-      ...data,
-      id: newId,
-      registration: finalReg,
-      password: data.password?.trim() || '123',
-      createdAt: new Date().toISOString()
-    };
+    const { data: dbData, error } = await supabase
+      .from('edu_staff')
+      .insert([
+        {
+          name: data.name.trim(),
+          role: data.role,
+          email: cleanEmail,
+          registration: finalReg,
+          cpf: data.cpf || '',
+          phone: data.phone || '',
+          subject: data.subject,
+          school: data.school,
+          classes: data.classes || [],
+          workload_hours: data.workloadHours || 40,
+          status: data.status,
+          avatar: data.avatar || ''
+        }
+      ])
+      .select(
+        'id, user_id, name, role, email, registration, cpf, phone, subject, school, classes, workload_hours, status, avatar, created_at'
+      )
+      .single();
 
-    // Salva localmente primeiro (garantia instantânea)
-    const updatedList = [newStaff, ...currentList.filter(s => s.id !== newStaff.id && s.email !== newStaff.email)];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList));
-    window.dispatchEvent(new CustomEvent('staff-updated', { detail: newStaff }));
-
-    // Persiste no Supabase em segundo plano
-    try {
-      const { data: dbData, error } = await supabase
-        .from('edu_staff')
-        .insert([{
-          id: newStaff.id,
-          name: newStaff.name,
-          role: newStaff.role,
-          email: newStaff.email.trim().toLowerCase(),
-          password: newStaff.password,
-          registration: newStaff.registration,
-          cpf: newStaff.cpf || '',
-          phone: newStaff.phone || '',
-          subject: newStaff.subject,
-          school: newStaff.school,
-          classes: newStaff.classes || [],
-          workload_hours: newStaff.workloadHours || 40,
-          status: newStaff.status,
-          avatar: newStaff.avatar || ''
-        }])
-        .select()
-        .single();
-
-      if (!error && dbData) {
-        newStaff.id = String(dbData.id);
-        const refreshed = updatedList.map(s => s.email === newStaff.email ? newStaff : s);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(refreshed));
-      } else if (error) {
-        console.warn('Supabase edu_staff insert error:', error.message);
-      }
-    } catch (e) {
-      console.warn('Erro ao salvar edu_staff no Supabase:', e);
+    if (error || !dbData) {
+      if (error) reportError('staffService:createStaff', error);
+      throw new Error('Não foi possível cadastrar o educador no banco de dados.');
     }
 
-    return newStaff;
+    const created = mapFromDb(dbData as EduStaffRow);
+    const provisioned = await provisionSupabaseAuthAccount({
+      staffId: created.id,
+      email: cleanEmail,
+      name: created.name,
+      role: created.role,
+      password: data.password?.trim() || undefined
+    });
+
+    if (provisioned.userId) created.userId = provisioned.userId;
+    if (provisioned.temporaryPassword) created.password = provisioned.temporaryPassword;
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('staff-updated', { detail: created }));
+    }
+    return created;
   },
 
   /**
-   * Atualiza dados de um educador
+   * Atualiza dados de um educador em `edu_staff` (sem armazenar senha na tabela).
    */
   async updateStaff(id: string, updates: Partial<StaffMember>): Promise<StaffMember | null> {
-    const currentList = await this.getStaff();
-    const index = currentList.findIndex(s => s.id === id || s.registration === id || s.email === id);
-    if (index === -1) return null;
+    const payload: Record<string, unknown> = {};
+    if (updates.name !== undefined) payload.name = updates.name.trim();
+    if (updates.role !== undefined) payload.role = updates.role;
+    if (updates.email !== undefined) payload.email = updates.email.trim().toLowerCase();
+    if (updates.registration !== undefined) payload.registration = updates.registration;
+    if (updates.cpf !== undefined) payload.cpf = updates.cpf;
+    if (updates.phone !== undefined) payload.phone = updates.phone;
+    if (updates.subject !== undefined) payload.subject = updates.subject;
+    if (updates.school !== undefined) payload.school = updates.school;
+    if (updates.classes !== undefined) payload.classes = updates.classes;
+    if (updates.workloadHours !== undefined) payload.workload_hours = updates.workloadHours;
+    if (updates.status !== undefined) payload.status = updates.status;
+    if (updates.avatar !== undefined) payload.avatar = updates.avatar;
 
-    const updated: StaffMember = {
-      ...currentList[index],
-      ...updates
-    };
+    const { data, error } = await supabase
+      .from('edu_staff')
+      .update(payload)
+      .eq('id', id)
+      .select(
+        'id, user_id, name, role, email, registration, cpf, phone, subject, school, classes, workload_hours, status, avatar, created_at'
+      )
+      .single();
 
-    currentList[index] = updated;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(currentList));
-    window.dispatchEvent(new CustomEvent('staff-updated', { detail: updated }));
-
-    // Atualiza no Supabase
-    try {
-      if (updated.email) {
-        await supabase
-          .from('edu_staff')
-          .update({
-            name: updated.name,
-            role: updated.role,
-            email: updated.email.trim().toLowerCase(),
-            password: updated.password,
-            registration: updated.registration,
-            cpf: updated.cpf,
-            phone: updated.phone,
-            subject: updated.subject,
-            school: updated.school,
-            classes: updated.classes || [],
-            workload_hours: updated.workloadHours || 40,
-            status: updated.status,
-            avatar: updated.avatar || ''
-          })
-          .eq('email', updated.email.trim().toLowerCase());
-      }
-      if (id) {
-        await supabase
-          .from('edu_staff')
-          .update({
-            name: updated.name,
-            role: updated.role,
-            password: updated.password,
-            registration: updated.registration,
-            cpf: updated.cpf,
-            phone: updated.phone,
-            subject: updated.subject,
-            school: updated.school,
-            classes: updated.classes || [],
-            workload_hours: updated.workloadHours || 40,
-            status: updated.status,
-            avatar: updated.avatar || ''
-          })
-          .eq('id', id);
-      }
-    } catch (e) {
-      console.warn('Erro ao atualizar edu_staff no Supabase:', e);
+    if (error || !data) {
+      if (error) reportError('staffService:updateStaff', error);
+      return null;
     }
 
+    const updated = mapFromDb(data as EduStaffRow);
+
+    if (updates.password && updates.password.trim().length >= 8) {
+      await provisionSupabaseAuthAccount({
+        staffId: updated.id,
+        email: updated.email,
+        name: updated.name,
+        role: updated.role,
+        password: updates.password.trim()
+      });
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('staff-updated', { detail: updated }));
+    }
     return updated;
   },
 
   /**
-   * Exclui um educador de forma permanente
+   * Exclui um educador de forma permanente no Supabase.
    */
   async deleteStaff(id: string): Promise<boolean> {
-    const currentList = await this.getStaff();
-    const target = currentList.find(s => s.id === id || s.email === id);
-    const filtered = currentList.filter(s => s.id !== id && s.email !== id);
-
-    // 1. Atualiza imediatamente o cache local
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
-    window.dispatchEvent(new CustomEvent('staff-updated', { detail: { id, deleted: true } }));
-
-    // 2. Remove permanentemente do Supabase
-    try {
-      if (target?.email) {
-        await supabase
-          .from('edu_staff')
-          .delete()
-          .eq('email', target.email.trim().toLowerCase());
-      }
-      if (id) {
-        await supabase
-          .from('edu_staff')
-          .delete()
-          .eq('id', id);
-      }
-    } catch (e) {
-      console.warn('Erro ao deletar edu_staff no Supabase:', e);
+    const { error } = await supabase.from('edu_staff').delete().eq('id', id);
+    if (error) {
+      reportError('staffService:deleteStaff', error);
+      return false;
     }
-
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('staff-updated', { detail: { id, deleted: true } }));
+    }
     return true;
   },
 
   /**
-   * Autentica um educador no /educacao usando email e senha
+   * Autentica um professor ou coordenador exclusivamente via Supabase Auth
+   * e valida seu vínculo ativo em `edu_staff`.
    */
-  async authenticateStaff(email: string, password?: string): Promise<{ success: boolean; staff?: StaffMember; error?: string }> {
-    if (!email) return { success: false, error: 'EMAIL_REQUIRED' };
-
+  async authenticateStaff(
+    email: string,
+    password?: string
+  ): Promise<{ success: boolean; staff?: StaffMember; error?: string }> {
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPass = password?.trim() || '';
+    const cleanPass = (password || '').trim();
 
-    const list = await this.getStaff();
-    const found = list.find(s => s.email.toLowerCase() === cleanEmail);
+    if (!cleanEmail) return { success: false, error: 'EMAIL_REQUIRED' };
+    if (!cleanPass) return { success: false, error: 'INVALID_PASSWORD' };
 
-    if (!found) {
-      return { success: false, error: 'NOT_FOUND' };
-    }
+    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password: cleanPass
+    });
 
-    if (found.status === 'inactive') {
-      return { success: false, error: 'INACTIVE' };
-    }
-
-    const expectedPassword = found.password || '123';
-    if (cleanPass && cleanPass !== expectedPassword) {
+    if (authError || !authData?.user) {
       return { success: false, error: 'INVALID_PASSWORD' };
     }
 
-    return { success: true, staff: found };
+    const authUser = authData.user;
+    const { data: staffRow, error: staffErr } = await supabase
+      .from('edu_staff')
+      .select(
+        'id, user_id, name, role, email, registration, cpf, phone, subject, school, classes, workload_hours, status, avatar, created_at'
+      )
+      .or(`user_id.eq.${authUser.id},email.ilike.${cleanEmail}`)
+      .maybeSingle();
+
+    if (staffErr || !staffRow) {
+      if (staffErr) reportError('staffService:authenticateStaff', staffErr);
+      await supabase.auth.signOut();
+      return { success: false, error: 'NOT_FOUND' };
+    }
+
+    const staff = mapFromDb(staffRow as EduStaffRow);
+    if (staff.status === 'inactive') {
+      await supabase.auth.signOut();
+      return { success: false, error: 'INACTIVE' };
+    }
+
+    return { success: true, staff };
   }
 };
-
-// Purga dados mock na inicialização do serviço no navegador
-if (typeof window !== 'undefined') {
-  staffService.purgeMockStaff().catch(err => {
-    console.warn('[StaffService] Falha na limpeza de dados mock:', err);
-  });
-}

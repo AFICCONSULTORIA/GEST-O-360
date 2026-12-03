@@ -116,8 +116,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     async function loadClassmates() {
       setIsLoadingClassmates(true);
       try {
-        const studentId = studentData?.id || localStorage.getItem('edu_student_id') || '2';
-        const className = studentData?.className || localStorage.getItem('edu_student_class') || 'Turma 4A';
+        const studentId = studentData?.id || localStorage.getItem('edu_student_id') || '';
+        const className = studentData?.className || localStorage.getItem('edu_student_class') || '';
+        if (!studentId) {
+          if (isMounted) setClassmates([]);
+          return;
+        }
         const list = await fetchClassmates(studentId, className);
         if (isMounted) {
           setClassmates(list);

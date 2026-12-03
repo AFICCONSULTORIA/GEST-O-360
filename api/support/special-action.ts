@@ -79,6 +79,7 @@ export default async function handler(
 
     if (
       !sessionId ||
+      !caseId ||
       !institutionId ||
       !targetEmail ||
       !reason?.trim() ||
@@ -100,11 +101,49 @@ export default async function handler(
       return;
     }
 
-    // 2. Valida sessão assistida Nível 4 ativa e não expirada para o autor nesta prefeitura
+    // 2. Rate limit distribuído por autor (máx. 10 ações especiais a cada 5 min)
+    const { data: allowedRate } = await adminClient.rpc('check_public_rpc_rate_limit', {
+      p_action: 'support_special_action',
+      p_identifier: actor.id,
+      p_max_attempts: 10,
+      p_window_seconds: 300
+    });
+    if (allowedRate === false) {
+      sendJson(res, 429, {
+        error: 'Muitas ações especiais em sequência. Aguarde alguns minutos e tente novamente.'
+      });
+      return;
+    }
+
+    // 3. Revalida papel do autor: exige Supervisor ativo em support_agents com acesso à prefeitura
+    const actorEmail = (actor.email || '').trim().toLowerCase();
+    const { data: agentRow } = await adminClient
+      .from('support_agents')
+      .select('id, role, status, allowed_institution_ids')
+      .eq('status', 'ativo')
+      .eq('role', 'supervisor')
+      .or(actorEmail ? `user_id.eq.${actor.id},email.ilike.${actorEmail}` : `user_id.eq.${actor.id}`)
+      .maybeSingle();
+
+    const allowedInsts = Array.isArray(agentRow?.allowed_institution_ids)
+      ? (agentRow.allowed_institution_ids as string[])
+      : [];
+    const agentAllowedForInst =
+      Boolean(agentRow) && (allowedInsts.length === 0 || allowedInsts.includes(institutionId));
+
+    if (!agentAllowedForInst) {
+      sendJson(res, 403, {
+        error: 'Ação bloqueada: exige agente supervisor ativo com acesso autorizado a esta prefeitura.'
+      });
+      return;
+    }
+
+    // 4. Valida sessão assistida Nível 4 ativa, ligada ao chamado, não expirada e autorizada por terceiros
     const { data: sessionRow, error: sessErr } = await adminClient
       .from('support_sessions')
-      .select('id, institution_id, agent_user_id, level, status, expires_at, authorized_by_user_id')
+      .select('id, case_id, institution_id, agent_user_id, level, status, expires_at, authorized_by_user_id')
       .eq('id', sessionId)
+      .eq('case_id', caseId)
       .eq('institution_id', institutionId)
       .eq('agent_user_id', actor.id)
       .eq('status', 'active')
@@ -114,16 +153,18 @@ export default async function handler(
       sessErr ||
       !sessionRow ||
       sessionRow.level < 4 ||
+      !sessionRow.authorized_by_user_id ||
+      sessionRow.authorized_by_user_id === actor.id ||
       !sessionRow.expires_at ||
       new Date(sessionRow.expires_at).getTime() <= Date.now()
     ) {
       sendJson(res, 403, {
-        error: 'Ação bloqueada: exige sessão assistida Nível 4 ativa e autorizada pelo administrador.'
+        error: 'Ação bloqueada: exige sessão assistida Nível 4 ativa, vinculada ao chamado e autorizada pelo administrador.'
       });
       return;
     }
 
-    // 3. Confirma que o alvo pertence à mesma prefeitura e NÃO é Super Admin
+    // 5. Confirma que o alvo pertence à mesma prefeitura e NÃO é Super Admin
     const cleanTargetEmail = targetEmail.trim().toLowerCase();
     const { data: targetAdmin } = await adminClient
       .from('admin_users')
@@ -144,6 +185,7 @@ export default async function handler(
     }
 
     let temporaryPassword: string | undefined;
+    const previousStatus = String(targetAdmin.status || 'Bloqueado');
 
     if (action === 'unlock_user') {
       const { error: updErr } = await adminClient
@@ -157,19 +199,27 @@ export default async function handler(
         return;
       }
     } else if (action === 'reset_user_password') {
-      const { data: listData, error: listErr } = await adminClient.auth.admin.listUsers();
-      if (listErr || !listData) {
-        sendJson(res, 500, { error: 'Não foi possível localizar a conta de autenticação.' });
-        return;
+      // S8: Pagina listUsers para localizar contas além da 1ª página (50 usuários)
+      let authTarget: { id: string; email?: string } | undefined;
+      for (let page = 1; page <= 10; page += 1) {
+        const { data: listData, error: listErr } = await adminClient.auth.admin.listUsers({
+          page,
+          perPage: 200
+        });
+        if (listErr || !listData) {
+          sendJson(res, 500, { error: 'Não foi possível localizar a conta de autenticação.' });
+          return;
+        }
+        const batch = listData.users as Array<{ id: string; email?: string }>;
+        authTarget = batch.find((u) => (u.email || '').trim().toLowerCase() === cleanTargetEmail);
+        if (authTarget || batch.length < 200) break;
       }
-      const authUsers = listData.users as Array<{ id: string; email?: string }>;
-      const authTarget = authUsers.find(
-        (u) => (u.email || '').trim().toLowerCase() === cleanTargetEmail
-      );
+
       if (!authTarget) {
         sendJson(res, 404, { error: 'Conta de autenticação não encontrada para o e-mail informado.' });
         return;
       }
+
       temporaryPassword = generateStrongTemporaryPassword();
       const { error: resetErr } = await adminClient.auth.admin.updateUserById(authTarget.id, {
         password: temporaryPassword
@@ -180,13 +230,13 @@ export default async function handler(
       }
     }
 
-    // 4. Registra auditoria imutável em support_audit (NUNCA grava senha)
-    await adminClient.from('support_audit').insert({
+    // 6. S8: Verifica explicitamente o resultado da auditoria imutável (aborta/reverte se falhar)
+    const { error: auditErr } = await adminClient.from('support_audit').insert({
       session_id: sessionId,
-      case_id: caseId || null,
+      case_id: caseId,
       institution_id: institutionId,
       actor_user_id: actor.id,
-      actor_email: (actor.email || '').toLowerCase(),
+      actor_email: actorEmail,
       actor_role: 'supervisor',
       action: action === 'unlock_user' ? 'SPECIAL_UNLOCK_USER' : 'SPECIAL_RESET_PASSWORD',
       module_key: 'special_action',
@@ -198,6 +248,18 @@ export default async function handler(
         ...(action === 'unlock_user' ? { status: 'Ativo' } : { password_reset: true })
       }
     });
+
+    if (auditErr) {
+      if (action === 'unlock_user') {
+        await adminClient
+          .from('admin_users')
+          .update({ status: previousStatus })
+          .eq('id', targetAdmin.id)
+          .eq('institution_id', institutionId);
+      }
+      sendJson(res, 500, { error: 'Não foi possível registrar a auditoria obrigatória da ação.' });
+      return;
+    }
 
     sendJson(res, 200, {
       success: true,

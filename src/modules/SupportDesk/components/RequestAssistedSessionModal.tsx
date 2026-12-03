@@ -26,7 +26,7 @@ export const RequestAssistedSessionModal: React.FC<RequestAssistedSessionModalPr
 }) => {
   const initialModules =
     defaultModule && !isModuleBlockedForSupport(defaultModule) ? [defaultModule] : [];
-  const [level, setLevel] = useState<SupportSessionLevel>(2);
+  const [level, setLevel] = useState<SupportSessionLevel>(1);
   const [selectedModules, setSelectedModules] = useState<string[]>(initialModules);
   const [reason, setReason] = useState('');
   const [durationMinutes, setDurationMinutes] = useState<number>(30);
@@ -99,12 +99,18 @@ export const RequestAssistedSessionModal: React.FC<RequestAssistedSessionModalPr
             </div>
           )}
 
+          <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+            <strong>Escopo atual (Orientação + Ações Especiais Auditadas):</strong> a sessão assistida
+            registra o consentimento do usuário para orientação e ações especiais de conta (desbloqueio e
+            redefinição de senha via supervisor). Não há acesso direto às tabelas internas da prefeitura nesta fase.
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             {[
-              { id: 1 as SupportSessionLevel, title: 'Nível 1 · Orientar', desc: 'Sem ver dados' },
-              { id: 2 as SupportSessionLevel, title: 'Nível 2 · Visualizar', desc: 'Somente leitura (30 min)' },
-              { id: 3 as SupportSessionLevel, title: 'Nível 3 · Corrigir', desc: 'Edição auditada (N2+)' },
-              { id: 4 as SupportSessionLevel, title: 'Nível 4 · Ação especial', desc: 'Exige Admin da prefeitura' }
+              { id: 1 as SupportSessionLevel, title: 'Nível 1 · Orientar', desc: 'Orientação sem acesso a dados' },
+              { id: 2 as SupportSessionLevel, title: 'Nível 2 · Guiado', desc: 'Acompanhamento com consentimento' },
+              { id: 3 as SupportSessionLevel, title: 'Nível 3 · Registro auditado', desc: 'Registro formal de correção (N2+)' },
+              { id: 4 as SupportSessionLevel, title: 'Nível 4 · Ação especial', desc: 'Desbloqueio/senha (Supervisor)' }
             ].map((opt) => (
               <button
                 key={opt.id}
