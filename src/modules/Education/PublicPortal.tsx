@@ -12,6 +12,7 @@ import { TeacherDashboard } from './TeacherDashboard';
 import { TeddyLoginCharacter } from './components/TeddyLoginCharacter';
 import { loginStudentViaServer } from '../../lib/api/studentPortalAuth';
 import { formatCPF, validateCPF } from '../../lib/masks';
+import { bestEffort } from '../../lib/logger';
 import { staffService } from './services/staffService';
 
 interface PublicEducacaoPortalProps {
@@ -136,11 +137,15 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
     }
 
     const student = result.student;
-    localStorage.setItem('edu_student_id', student.id);
-    localStorage.setItem('edu_student_name', student.name);
-    localStorage.setItem('edu_student_code', student.enrollment_code);
-    if (student.class_name) {
-      localStorage.setItem('edu_student_class', student.class_name);
+    try {
+      localStorage.setItem('edu_student_id', student.id);
+      localStorage.setItem('edu_student_name', student.name);
+      localStorage.setItem('edu_student_code', student.enrollment_code);
+      if (student.class_name) {
+        localStorage.setItem('edu_student_class', student.class_name);
+      }
+    } catch (caughtErr) {
+      bestEffort('PublicPortal:localStorage aluno cheio', caughtErr);
     }
 
     setIsLoginSuccess(true);
@@ -174,14 +179,18 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
     }
 
     const staff = result.staff;
-    localStorage.setItem('gestao360_teacher_id', staff.id);
-    localStorage.setItem('gestao360_teacher_name', staff.name);
-    localStorage.setItem('gestao360_teacher_email', staff.email);
-    localStorage.setItem('gestao360_teacher_role', staff.role);
-    localStorage.setItem('gestao360_teacher_subject', staff.subject);
-    localStorage.setItem('gestao360_teacher_school', staff.school);
-    if (staff.avatar) {
-      localStorage.setItem('gestao360_teacher_photo', staff.avatar);
+    try {
+      localStorage.setItem('gestao360_teacher_id', staff.id);
+      localStorage.setItem('gestao360_teacher_name', staff.name);
+      localStorage.setItem('gestao360_teacher_email', staff.email);
+      localStorage.setItem('gestao360_teacher_role', staff.role);
+      localStorage.setItem('gestao360_teacher_subject', staff.subject);
+      localStorage.setItem('gestao360_teacher_school', staff.school);
+      if (staff.avatar) {
+        localStorage.setItem('gestao360_teacher_photo', staff.avatar);
+      }
+    } catch (caughtErr) {
+      bestEffort('PublicPortal:localStorage professor cheio', caughtErr);
     }
 
     window.dispatchEvent(new CustomEvent('teacher-updated', {
