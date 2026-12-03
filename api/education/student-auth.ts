@@ -116,37 +116,48 @@ export default async function handler(
       return;
     }
 
-    const { data: studentData, error: verifyErr } = await adminClient.rpc(
-      'verify_student_cpf_birth_login',
-      {
-        p_cpf: cleanCpf,
-        p_birth_date: birthDateIso,
-        p_institution_id: body.institutionId || null
-      }
+    // Busca no servidor (service_role) por data de nascimento e valida CPF normalizado (com ou sem máscara)
+    let studentQuery = adminClient
+      .from('education_students')
+      .select(
+        'id, user_id, institution_id, name, enrollment_code, class_name, school_name, shift, level, title, xp, coins, streak_count, cpf'
+      )
+      .eq('birth_date', birthDateIso);
+
+    if (body.institutionId) {
+      studentQuery = studentQuery.eq('institution_id', body.institutionId);
+    }
+
+    const { data: candidates, error: queryErr } = await studentQuery;
+    if (queryErr) {
+      console.error('[education/student-auth] query education_students:', queryErr.code || 'error');
+      sendJson(res, 500, { error: 'Erro ao consultar dados do aluno.', stage: 'query' });
+      return;
+    }
+
+    const matched = (candidates || []).find(
+      (row) => String(row.cpf || '').replace(/\D/g, '') === cleanCpf
     );
 
-    if (verifyErr || !studentData) {
-      if (verifyErr) {
-        console.error('[education/student-auth] verify_student_cpf_birth_login:', verifyErr.code || 'not_found');
-      }
+    if (!matched) {
       sendJson(res, 401, {
         error: 'Aluno não encontrado. Confira o CPF e a data de nascimento informados.'
       });
       return;
     }
 
-    const student = studentData as {
-      id: string;
-      user_id?: string | null;
-      institution_id: string;
-      name: string;
-      enrollment_code: string;
-      class_name: string;
-      level: number;
-      title: string;
-      xp: number;
-      coins: number;
-      streak: number;
+    const student = {
+      id: String(matched.id),
+      user_id: matched.user_id ? String(matched.user_id) : null,
+      institution_id: String(matched.institution_id || 'inst_1'),
+      name: String(matched.name || 'Aluno'),
+      enrollment_code: String(matched.enrollment_code || ''),
+      class_name: String(matched.class_name || ''),
+      level: Number(matched.level || 1),
+      title: String(matched.title || 'Explorador Aprendiz'),
+      xp: Number(matched.xp || 0),
+      coins: Number(matched.coins || 0),
+      streak: Number(matched.streak_count || 0)
     };
 
     const syntheticEmail = buildSyntheticStudentEmail(student.id, student.institution_id);

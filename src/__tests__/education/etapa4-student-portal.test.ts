@@ -43,7 +43,7 @@ describe('Etapa 4 — Portal do Aluno', () => {
   it('2. Endpoint api/education/student-auth.ts aplica rate limit, valida CPF + nascimento no servidor e não vaza error.message', () => {
     expect(apiSrc).toContain('check_public_rpc_rate_limit');
     expect(apiSrc).toContain('@alunos.');
-    expect(apiSrc).toContain('verify_student_cpf_birth_login');
+    expect(apiSrc).toContain(".from('education_students')");
     expect(apiSrc).toContain('signInWithPassword');
     expect(apiSrc).not.toContain('error.message');
   });
