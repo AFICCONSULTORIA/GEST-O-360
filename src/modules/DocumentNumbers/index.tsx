@@ -159,7 +159,8 @@ const DocumentNumbersModule = ({ currentUser, currentInstitution }: { currentUse
     showToast('Enviando arquivo...', 'info');
     
     const fileExt = file.name.split('.').pop();
-    const fileName = `${recordId}-${Date.now()}.${fileExt}`;
+    const instPrefix = currentInstitution?.id || currentUser?.institution_id || 'inst_1';
+    const fileName = `${instPrefix}/${recordId}-${Date.now()}.${fileExt}`;
     
     const { error: uploadError } = await supabase.storage.from('document_attachments').upload(fileName, file);
     

@@ -253,60 +253,69 @@ export async function fetchCertificateByHash(queryStr: string): Promise<IssuedCe
   if (!cleanInput) return null;
 
   const currentYear = new Date().getFullYear();
-  const digitsOnly = cleanInput.replace(/\D/g, '');
 
+  const mapRpcRow = (row: Record<string, unknown>): IssuedCertificate => ({
+    id: String(row.id || ''),
+    institution_id: String(row.institution_id || 'inst_1'),
+    template_id: String(row.template_id || ''),
+    recipient_name: String(row.recipient_name || ''),
+    recipient_document: String(row.recipient_document_masked || '***'),
+    recipient_role: (row.recipient_role === 'palestrante' || row.recipient_role === 'monitor'
+      ? row.recipient_role
+      : 'participante'),
+    validation_hash: String(row.validation_hash || cleanInput),
+    qr_code_url: `/validar-documento?codigo=${encodeURIComponent(String(row.validation_hash || cleanInput))}`,
+    download_count: 1,
+    status: row.status === 'revogado' || row.status === 'revoked' ? 'revogado' : 'valido',
+    created_at: String(row.created_at || new Date().toISOString()),
+    template: row.course_title
+      ? {
+          id: String(row.template_id || ''),
+          institution_id: String(row.institution_id || 'inst_1'),
+          title: String(row.course_title || ''),
+          event_type: String(row.event_type || 'curso'),
+          workload_hours: Number(row.workload_hours || 0),
+          event_date_start: String(row.event_date_start || ''),
+          event_date_end: row.event_date_end ? String(row.event_date_end) : null,
+          issuer_name: String(row.issuer_name || ''),
+          issuer_role: String(row.issuer_role || ''),
+          secretariat_name: row.secretariat_name ? String(row.secretariat_name) : null,
+          background_mode: 'preset',
+          preset_theme: 'verde_institucional'
+        }
+      : undefined
+  });
+
+  // 1. Consulta pública segura via endpoint /api/verify-certificate (RPC verify_issued_certificate)
   try {
-    // 1. Busca direta por validation_hash (exato ou case-insensitive)
-    const { data: exactMatch } = await supabase
-      .from('education_issued_certificates')
-      .select(`*, template:education_certificate_templates(*)`)
-      .ilike('validation_hash', cleanInput)
-      .maybeSingle();
-
-    if (exactMatch) return exactMatch as IssuedCertificate;
-
-    // 2. Se o usuário digitou apenas o código final (ex: 'FLX6NX' ou '2026-FLX6NX')
-    if (!cleanInput.startsWith('CERT-')) {
-      const candidates = [
-        `CERT-${cleanInput}`,
-        `CERT-${currentYear}-${cleanInput}`
-      ];
-      for (const cand of candidates) {
-        const { data: candMatch } = await supabase
-          .from('education_issued_certificates')
-          .select(`*, template:education_certificate_templates(*)`)
-          .ilike('validation_hash', cand)
-          .maybeSingle();
-        if (candMatch) return candMatch as IssuedCertificate;
+    const resp = await fetch(`/api/verify-certificate?codigo=${encodeURIComponent(cleanInput)}`);
+    if (resp.ok) {
+      const payload = (await resp.json()) as { certificate?: Record<string, unknown> };
+      if (payload?.certificate) {
+        return mapRpcRow(payload.certificate);
       }
     }
+  } catch (err) {
+    console.warn('[CertificateService] Falha ao consultar /api/verify-certificate:', err);
+  }
 
-    // 3. Busca por correspondência parcial de código
-    if (cleanInput.length >= 4) {
-      const { data: partialMatch } = await supabase
-        .from('education_issued_certificates')
-        .select(`*, template:education_certificate_templates(*)`)
-        .ilike('validation_hash', `%${cleanInput}%`)
-        .limit(1)
-        .maybeSingle();
-
-      if (partialMatch) return partialMatch as IssuedCertificate;
+  // 2. Fallback autenticado via RPC verify_issued_certificate
+  try {
+    const candidates = [cleanInput];
+    if (!cleanInput.startsWith('CERT-') && !cleanInput.startsWith('DECL-')) {
+      candidates.push(`CERT-${cleanInput}`, `CERT-${currentYear}-${cleanInput}`);
     }
-
-    // 4. Busca por CPF do participante (11 dígitos)
-    if (digitsOnly.length === 11) {
-      const { data: cpfMatch } = await supabase
-        .from('education_issued_certificates')
-        .select(`*, template:education_certificate_templates(*)`)
-        .or(`recipient_document.eq.${cleanInput},recipient_document.ilike.%${digitsOnly}%`)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (cpfMatch) return cpfMatch as IssuedCertificate;
+    for (const cand of candidates) {
+      const { data } = await supabase.rpc('verify_issued_certificate', {
+        p_validation_hash: cand
+      });
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row) {
+        return mapRpcRow(row as Record<string, unknown>);
+      }
     }
   } catch (err) {
-    console.warn('[CertificateService] Falha na consulta Supabase, testando cache local:', err);
+    console.warn('[CertificateService] Falha na RPC verify_issued_certificate:', err);
   }
 
   // Fallback Local (LocalStorage)
@@ -314,16 +323,9 @@ export async function fetchCertificateByHash(queryStr: string): Promise<IssuedCe
     const local = JSON.parse(localStorage.getItem(STORAGE_CERTIFICATES_KEY) || '[]');
     const found = local.find((c: IssuedCertificate) => {
       const vh = (c.validation_hash || '').toUpperCase();
-      const doc = (c.recipient_document || '').replace(/\D/g, '');
-      return vh === cleanInput ||
-        vh === `CERT-${currentYear}-${cleanInput}` ||
-        vh.includes(cleanInput) ||
-        (digitsOnly.length === 11 && doc === digitsOnly);
+      return vh === cleanInput || vh === `CERT-${currentYear}-${cleanInput}`;
     });
-
     if (found) {
-      // Se encontrou no LocalStorage, sincroniza em segundo plano com o Supabase
-      syncLocalCertificatesToSupabase().catch((caughtErr: unknown) => reportError('certificateService:promise', caughtErr));
       return found as IssuedCertificate;
     }
   } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }

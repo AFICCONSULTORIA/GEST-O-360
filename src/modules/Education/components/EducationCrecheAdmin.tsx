@@ -299,7 +299,7 @@ export const EducationCrecheAdmin: React.FC = () => {
   const uploadFile = async (file: File, folder: string): Promise<string | null> => {
     try {
       const safeName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-      const fileName = `${folder}/${Date.now()}_${safeName}`;
+      const fileName = `inst_1/${folder}/${Date.now()}_${safeName}`;
       
       const { error: uploadError } = await supabase.storage
         .from('creche_documents')
@@ -307,11 +307,12 @@ export const EducationCrecheAdmin: React.FC = () => {
 
       if (uploadError) throw uploadError;
 
-      const { data } = supabase.storage
+      const { data, error: signErr } = await supabase.storage
         .from('creche_documents')
-        .getPublicUrl(fileName);
+        .createSignedUrl(fileName, 60 * 60 * 24 * 7);
 
-      return data.publicUrl;
+      if (signErr || !data?.signedUrl) throw signErr || new Error('Falha ao gerar URL assinada');
+      return data.signedUrl;
     } catch (error) {
       console.error(`Error uploading ${folder}:`, error);
       showToast(`Erro ao fazer upload do arquivo ${folder}`, 'error');

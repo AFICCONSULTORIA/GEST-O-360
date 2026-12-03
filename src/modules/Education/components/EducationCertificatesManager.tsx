@@ -264,7 +264,7 @@ export const EducationCertificatesManager: React.FC<EducationCertificatesManager
 
     setIsUploadingBg(true);
     try {
-      const fileName = `bg-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.]/g, '')}`;
+      const fileName = `${currentInstitution?.id || 'inst_1'}/bg-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.]/g, '')}`;
       const { data, error } = await supabase.storage
         .from('education-certificates')
         .upload(fileName, file, { cacheControl: '3600', upsert: true });

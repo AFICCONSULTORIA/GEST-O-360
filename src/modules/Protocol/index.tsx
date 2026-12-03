@@ -655,7 +655,7 @@ export const NewProtocolModal = ({
           if (slot.file) {
             const safeName = slot.file.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9.-]/g, '_');
             const roleSlug = role.toLowerCase().replace(/[^a-z0-9]/g, '_');
-            const filename = `protocol-${Date.now()}-${roleSlug}-${safeName}`;
+            const filename = `${currentInstitution?.id || currentUser?.institution_id || 'inst_1'}/protocol-${Date.now()}-${roleSlug}-${safeName}`;
             const { error: uploadError } = await supabase.storage.from('protocolos').upload(filename, slot.file);
             
             if (uploadError) {
@@ -679,7 +679,7 @@ export const NewProtocolModal = ({
       // 3. Upload new generic files
       const uploadPromises = files.map(async (f) => {
         const safeName = f.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9.-]/g, '_');
-        const filename = `protocol-${Date.now()}-${safeName}`;
+        const filename = `${currentInstitution?.id || currentUser?.institution_id || 'inst_1'}/protocol-${Date.now()}-${safeName}`;
         const { error: uploadError } = await supabase.storage.from('protocolos').upload(filename, f);
         
         if (uploadError) {

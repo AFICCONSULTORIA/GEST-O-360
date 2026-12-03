@@ -139,7 +139,7 @@ export function OuvidoriaModule({ currentInstitution, currentUser }: OuvidoriaMo
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-zA-Z0-9.-]/g, '_');
-      const filename = `ouvidoria-resp-${Date.now()}-${safeName}`;
+      const filename = `${currentInstitution?.id || currentUser?.institution_id || 'inst_1'}/ouvidoria-resp-${Date.now()}-${safeName}`;
 
       let fileUrl = '';
       try {
