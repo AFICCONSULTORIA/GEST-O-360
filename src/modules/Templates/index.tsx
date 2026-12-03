@@ -22,6 +22,15 @@ const {
   Shield, Sparkles, CopyPlus, Eye, Filter
 } = LucideIcons;
 
+const safeSetLocalStorage = (key: string, value: unknown): void => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    console.warn(`[Templates] Limite do localStorage atingido ao salvar ${key} (dados mantidos em memória/nuvem):`, err);
+    try { localStorage.removeItem(key); } catch (cleanupErr) { console.warn('[Templates] Falha ao limpar cache local:', cleanupErr); }
+  }
+};
+
 // -------------------------------------------------------------
 // CONFIRM MODAL
 // -------------------------------------------------------------
@@ -136,17 +145,17 @@ export const TemplatesModule = ({
           const cl = data.cert_links as any;
           if (cl.__timbre_config) {
             setInstitutionTimbre(cl.__timbre_config);
-            localStorage.setItem(`@gestao360:timbre_config:${instKey}`, JSON.stringify(cl.__timbre_config));
+            safeSetLocalStorage(`@gestao360:timbre_config:${instKey}`, cl.__timbre_config);
           } else {
             setInstitutionTimbre(createDefaultTimbreData(currentInstitution));
           }
           if (Array.isArray(cl.__official_templates) && cl.__official_templates.length > 0) {
             setTemplates(cl.__official_templates);
-            localStorage.setItem(`@gestao360:official_templates:${instKey}`, JSON.stringify(cl.__official_templates));
+            safeSetLocalStorage(`@gestao360:official_templates:${instKey}`, cl.__official_templates);
           }
           if (Array.isArray(cl.__web_documents)) {
             setWebDocs(cl.__web_documents);
-            localStorage.setItem(`@gestao360:web_documents:${instKey}`, JSON.stringify(cl.__web_documents));
+            safeSetLocalStorage(`@gestao360:web_documents:${instKey}`, cl.__web_documents);
           }
         }
       } catch (err) {
@@ -182,13 +191,13 @@ export const TemplatesModule = ({
     }
   }, [currentInstitution]);
 
-  // Sync to Scoped LocalStorage
+  // Sync to Scoped LocalStorage (protegido contra QuotaExceededError)
   React.useEffect(() => {
-    localStorage.setItem(`@gestao360:web_documents:${instKey}`, JSON.stringify(webDocs));
+    safeSetLocalStorage(`@gestao360:web_documents:${instKey}`, webDocs);
   }, [webDocs, instKey]);
 
   React.useEffect(() => {
-    localStorage.setItem(`@gestao360:official_templates:${instKey}`, JSON.stringify(templates));
+    safeSetLocalStorage(`@gestao360:official_templates:${instKey}`, templates);
   }, [templates, instKey]);
 
   // -----------------------------------
@@ -711,7 +720,7 @@ export const TemplatesModule = ({
         currentTimbre={institutionTimbre}
         onApplyTimbre={(newTimbre) => {
           setInstitutionTimbre(newTimbre);
-          localStorage.setItem(`@gestao360:timbre_config:${instKey}`, JSON.stringify(newTimbre));
+          safeSetLocalStorage(`@gestao360:timbre_config:${instKey}`, newTimbre);
           syncToCloud({ __timbre_config: newTimbre });
           showToast('Timbre oficial da prefeitura salvo e sincronizado!', 'success');
         }}

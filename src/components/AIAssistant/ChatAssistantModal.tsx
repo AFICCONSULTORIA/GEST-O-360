@@ -296,36 +296,19 @@ export const ChatAssistantModal: React.FC<ChatAssistantProps> = ({
     }
   }, [institutionName, currentViewLabel, userData?.name]);
 
-  // Solicitar Atendente Humano
-  const handleRequestHuman = async (reason = 'Solicitação do servidor') => {
-    setChatMode('waiting_human');
-    
-    try {
-      const ticket = await requestHumanTicket({
-        requester_name: userData?.name || 'Servidor Municipal',
-        requester_email: userData?.email || 'servidor@gestao360.gov.br',
-        requester_role: (userData as any)?.role || 'Servidor Público',
-        institution_id: (userData as any)?.institution_id,
-        institution_name: institutionName || 'Prefeitura Municipal',
-        module: currentViewLabel,
-        reason
-      });
-
-      setActiveTicket(ticket);
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `sys-${Date.now()}`,
-          role: 'system',
-          sender: 'system',
-          content: `🔔 **Solicitação de Transbordo Humano Aberta** (Protocolo: **${ticket.protocol}**)\nUm operador da equipe de suporte no Gestão SaaS foi notificado e responderá aqui em tempo real. Você pode continuar enviando informações enquanto aguarda.`,
-          timestamp: new Date()
-        }
-      ]);
-    } catch (err) {
-      console.error('Erro ao conectar suporte humano:', err);
-    }
+  // Solicitar Suporte Humano Unificado (abre o modal "Preciso de ajuda" com contexto técnico)
+  const handleRequestHuman = async (_reason = 'Solicitação do servidor') => {
+    window.dispatchEvent(new CustomEvent('gestao360:open-help-modal'));
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `sys-${Date.now()}`,
+        role: 'system',
+        sender: 'system',
+        content: `🎧 **Abrindo central de ajuda unificada...**\nPreencha o formulário **Preciso de ajuda** (o contexto técnico da tela já foi anexado automaticamente) para iniciar o atendimento com nossa equipe.`,
+        timestamp: new Date()
+      }
+    ]);
   };
 
   // Escuta Realtime / Broadcast de mensagens com DEDUPLICAÇÃO ESTRITA
@@ -791,7 +774,7 @@ export const ChatAssistantModal: React.FC<ChatAssistantProps> = ({
           <div className="hidden md:flex items-center gap-2 bg-neutral-900/95 dark:bg-neutral-950/95 text-neutral-100 text-xs px-3.5 py-2 rounded-2xl border border-amber-500/30 shadow-2xl backdrop-blur-md">
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
             <span className="font-bold text-amber-400">Sexta-Feira</span>
-            <span className="text-neutral-400">• IA Operacional Gestão 360</span>
+            <span className="text-neutral-400">• IA & Ajuda Gestão 360</span>
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -877,11 +860,11 @@ export const ChatAssistantModal: React.FC<ChatAssistantProps> = ({
                 {chatMode === 'bot' && (
                   <button
                     onClick={() => handleRequestHuman()}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[11px] font-bold transition mr-1"
-                    title="Transferir para suporte humano no SaaS"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[11px] font-bold transition mr-1 cursor-pointer"
+                    title="Abrir chamado de suporte técnico com contexto automático"
                   >
                     <Headphones className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Chamar Atendente</span>
+                    <span className="hidden sm:inline">Preciso de ajuda</span>
                   </button>
                 )}
 
