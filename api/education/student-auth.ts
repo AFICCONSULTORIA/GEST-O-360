@@ -36,9 +36,8 @@ function getClientIp(req: IncomingMessage): string {
 
 function buildSyntheticStudentEmail(enrollmentCode: string, institutionId: string): string {
   const safeCode = enrollmentCode.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  // Domínios de e-mail não aceitam underscore (_); remove qualquer caractere fora de [a-z0-9]
   const safeInst = institutionId.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  return `${safeCode}@alunos.${safeInst || 'inst1'}.local`;
+  return `${safeCode}.${safeInst || 'inst1'}@alunos.gestao360.app`;
 }
 
 function deriveInternalAuthPassword(studentId: string, pin: string, secret: string): string {
@@ -88,7 +87,7 @@ export default async function handler(
   const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
   if (!supabaseUrl || !serviceRoleKey) {
-    sendJson(res, 500, { error: 'Serviço de acesso do aluno temporariamente indisponível.' });
+    sendJson(res, 500, { error: 'Serviço de acesso do aluno temporariamente indisponível.', stage: 'env' });
     return;
   }
 
@@ -206,7 +205,7 @@ export default async function handler(
       }
 
       if (!authUserId) {
-        sendJson(res, 500, { error: 'Não foi possível preparar a sessão do aluno.' });
+        sendJson(res, 500, { error: 'Não foi possível preparar a sessão do aluno.', stage: 'create_user' });
         return;
       }
 
@@ -229,7 +228,7 @@ export default async function handler(
 
       if (signInErr || !signInData?.session) {
         console.error('[education/student-auth] signInWithPassword falhou:', signInErr?.status || signInErr?.code || 'error');
-        sendJson(res, 500, { error: 'Não foi possível iniciar a sessão do aluno.' });
+        sendJson(res, 500, { error: 'Não foi possível iniciar a sessão do aluno.', stage: 'sign_in' });
         return;
       }
 
