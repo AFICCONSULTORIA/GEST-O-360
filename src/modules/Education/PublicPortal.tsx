@@ -460,38 +460,6 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
               </div>
             </div>
 
-            {/* Acessos Rápidos Compactos (Pills de 1 clique, sem poluir a tela) */}
-            <div className="pt-1">
-              <span className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider block mb-1.5 text-center sm:text-left">
-                Testar com 1 clique
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEnrollmentCode('ANA001');
-                    setStudentPassword('123');
-                    if (studentLoginError) setStudentLoginError(null);
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 dark:hover:bg-sky-900/60 text-sky-900 dark:text-sky-200 text-xs font-bold border border-sky-200 dark:border-sky-800 transition-all cursor-pointer"
-                >
-                  Ana (4A)
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEnrollmentCode('DIE004');
-                    setStudentPassword('123');
-                    if (studentLoginError) setStudentLoginError(null);
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 text-xs font-bold border border-neutral-200 dark:border-neutral-700 transition-all cursor-pointer"
-                >
-                  Diego (5B)
-                </button>
-              </div>
-            </div>
-
             <button 
               type="submit"
               disabled={isStudentLoggingIn}
