@@ -36,7 +36,8 @@ function getClientIp(req: IncomingMessage): string {
 
 function buildSyntheticStudentEmail(enrollmentCode: string, institutionId: string): string {
   const safeCode = enrollmentCode.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-  const safeInst = institutionId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  // Domínios de e-mail não aceitam underscore (_); remove qualquer caractere fora de [a-z0-9]
+  const safeInst = institutionId.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
   return `${safeCode}@alunos.${safeInst || 'inst1'}.local`;
 }
 
@@ -178,6 +179,9 @@ export default async function handler(
         if (!createErr && created?.user) {
           authUserId = created.user.id;
         } else {
+          if (createErr) {
+            console.error('[education/student-auth] createUser fallback:', createErr.status || createErr.code || 'error');
+          }
           // Caso o e-mail sintético já exista no Auth, localiza e sincroniza
           for (let page = 1; page <= 10; page += 1) {
             const { data: listData } = await adminClient.auth.admin.listUsers({
@@ -206,9 +210,14 @@ export default async function handler(
         return;
       }
 
-      await adminClient.auth.admin.updateUserById(authUserId, {
-        password: derivedPassword
+      const { error: updAuthErr } = await adminClient.auth.admin.updateUserById(authUserId, {
+        email: syntheticEmail,
+        password: derivedPassword,
+        email_confirm: true
       });
+      if (updAuthErr) {
+        console.error('[education/student-auth] updateUserById falhou:', updAuthErr.status || updAuthErr.code || 'error');
+      }
 
       const sessionClient = createClient(supabaseUrl, anonKey || serviceRoleKey, {
         auth: { autoRefreshToken: false, persistSession: false }
@@ -219,6 +228,7 @@ export default async function handler(
       });
 
       if (signInErr || !signInData?.session) {
+        console.error('[education/student-auth] signInWithPassword falhou:', signInErr?.status || signInErr?.code || 'error');
         sendJson(res, 500, { error: 'Não foi possível iniciar a sessão do aluno.' });
         return;
       }
