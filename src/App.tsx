@@ -154,6 +154,7 @@ export default function App() {
   const [loadingInstitution, setLoadingInstitution] = React.useState(true);
   const [isAuthenticated, setIsAuthenticated] = React.useState(false);
   const [currentUser, setCurrentUser] = React.useState<AdminUser | null>(null);
+  const authenticatedUserIdRef = React.useRef<string | null>(null);
   const [pendingReport, setPendingReport] = React.useState<string | null>(null);
   const [darkMode, setDarkMode] = React.useState(() => {
     const saved = localStorage.getItem('gestao360-dark-mode');
@@ -244,8 +245,12 @@ export default function App() {
             const { data, error } = await supabase.from('admin_users').select('*').eq('email', session.user.email).maybeSingle();
 
             if (error) {
-              lastHandledAuthKey = '';
               console.error('[Auth] Erro ao carregar perfil do usuário no banco:', error);
+              // Se o usuário já estava autenticado nesta sessão, não derruba para a tela de login por falha transitória de rede/JWT
+              if (authenticatedUserIdRef.current === session.user.id) {
+                return;
+              }
+              lastHandledAuthKey = '';
               showToast('Erro de conexão ao carregar perfil. Verifique sua rede.', 'error');
               setIsAuthenticated(false);
               setCurrentUser(null);
@@ -274,6 +279,7 @@ export default function App() {
               }
 
               const hasChangedPassword = sessionStorage.getItem('password_changed') === 'true';
+              authenticatedUserIdRef.current = session.user.id;
               setCurrentUser({ ...data, lastLogin: data.last_login } as AdminUser);
               setIsAuthenticated(true);
 
@@ -308,6 +314,7 @@ export default function App() {
           }
         } else {
           lastHandledAuthKey = '';
+          authenticatedUserIdRef.current = null;
           setIsAuthenticated(false);
           setCurrentUser(null);
         }
@@ -561,7 +568,7 @@ export default function App() {
       window.removeEventListener('gestao360:reload-module', handleReload);
       window.removeEventListener('gestao360:departments-updated', fetchCoreData);
     };
-  }, [isAuthenticated, currentInstitution, currentUser?.id, currentUser?.role, fetchPaginatedTable]);
+  }, [isAuthenticated, currentInstitution?.id, currentUser?.id, currentUser?.role, fetchPaginatedTable]);
 
   // Carregamento sob demanda de tabelas pesadas (evita baixar milhares de linhas no login)
   React.useEffect(() => {

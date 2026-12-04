@@ -1180,10 +1180,10 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
 
     // 3. Supabase Realtime para notificações remotas do posto (bomba + odômetro)
     const channel = supabase
-      .channel('fuel_supply_orders_realtime')
+      .channel(`fuel_supply_orders_realtime_${resolvedInstitutionId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'fuel_supply_orders' },
+        { event: '*', schema: 'public', table: 'fuel_supply_orders', filter: `institution_id=eq.${resolvedInstitutionId}` },
         (payload) => {
           if (payload.eventType === 'UPDATE' || payload.eventType === 'INSERT') {
             const updated = payload.new as any;
@@ -1198,7 +1198,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
 
     // 4. Polling seguro em segundo plano a cada 30 segundos (Realtime + BroadcastChannel cobrem atualizações instantâneas)
     const interval = setInterval(() => {
-      loadData(true);
+      if (typeof document === 'undefined' || !document.hidden) loadData(true);
     }, 30000);
 
     return () => {

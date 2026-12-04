@@ -762,7 +762,7 @@ export async function getFuelSupplyOrders(filters?: {
       if (filters?.institutionId) q = q.eq('institution_id', filters.institutionId);
       if (filters?.status && filters.status !== 'all') q = q.eq('status', filters.status);
       if (filters?.onlyAnomalies) q = q.eq('is_anomaly', true);
-      return q.order('created_at', { ascending: false }).range(0, 4999);
+      return q.order('created_at', { ascending: false }).range(0, 999);
     };
 
     let { data, error } = await buildQuery(supabase);
@@ -933,7 +933,7 @@ export async function getNextOrderNumber7Digits(): Promise<string> {
         .from('fuel_supply_orders')
         .select('order_number, anomaly_reason')
         .order('created_at', { ascending: false })
-        .limit(5000);
+        .limit(100);
 
     let { data, error } = await runSeqQuery(supabase);
 

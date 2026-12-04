@@ -193,7 +193,11 @@ export const AdminLiveSupportChat: React.FC<AdminLiveSupportChatProps> = ({
 
   useEffect(() => {
     loadTickets();
-    const interval = setInterval(loadTickets, 4000);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        loadTickets();
+      }
+    }, 30000);
     return () => clearInterval(interval);
   }, []);
 

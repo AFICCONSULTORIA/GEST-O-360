@@ -68,6 +68,8 @@ const safeAuthStorage = {
   }
 };
 
+let lastJwtSkewRetryAt = 0;
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     storage: safeAuthStorage
@@ -75,11 +77,12 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   global: {
     fetch: async (url, options) => {
       const resp = await fetch(url, { ...options, cache: 'no-store' });
-      if (resp.status === 401) {
+      if (resp.status === 401 && Date.now() - lastJwtSkewRetryAt > 15_000) {
         try {
           const text = await resp.clone().text();
           if (text.includes('JWT issued at future')) {
-            await new Promise((r) => setTimeout(r, 2000));
+            lastJwtSkewRetryAt = Date.now();
+            await new Promise((r) => setTimeout(r, 800));
             return fetch(url, { ...options, cache: 'no-store' });
           }
         } catch {
