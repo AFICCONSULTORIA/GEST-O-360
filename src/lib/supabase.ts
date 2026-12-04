@@ -7,7 +7,71 @@ if (!supabaseUrl || !supabaseAnonKey) {
   throw new Error('As variáveis de ambiente do Supabase estão ausentes. Certifique-se de configurar o arquivo .env');
 }
 
+const memoryAuthFallback = new Map<string, string>();
+
+function evictHeavyCachesFromLocalStorage(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const removable: Array<{ key: string; size: number }> = [];
+  for (let i = 0; i < window.localStorage.length; i += 1) {
+    const k = window.localStorage.key(i);
+    if (!k || k.startsWith('sb-')) continue;
+    const val = window.localStorage.getItem(k) || '';
+    if (
+      val.length > 65_536 ||
+      k.startsWith('@gestao360:official_templates:') ||
+      k.startsWith('gestao360_edu_students_') ||
+      k === 'gestao360_students' ||
+      k === 'gestao360_classes'
+    ) {
+      removable.push({ key: k, size: val.length });
+    }
+  }
+  removable.sort((a, b) => b.size - a.size);
+  for (const item of removable) {
+    window.localStorage.removeItem(item.key);
+  }
+}
+
+const safeAuthStorage = {
+  getItem(key: string): string | null {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return memoryAuthFallback.get(key) ?? null;
+    }
+    try {
+      return window.localStorage.getItem(key) ?? memoryAuthFallback.get(key) ?? null;
+    } catch {
+      return memoryAuthFallback.get(key) ?? null;
+    }
+  },
+  setItem(key: string, value: string): void {
+    memoryAuthFallback.set(key, value);
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      try {
+        evictHeavyCachesFromLocalStorage();
+        window.localStorage.setItem(key, value);
+      } catch {
+        // Mantém a sessão no fallback em memória sem interromper o login
+      }
+    }
+  },
+  removeItem(key: string): void {
+    memoryAuthFallback.delete(key);
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignora erro de storage indisponível ao remover sessão
+    }
+  }
+};
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    storage: safeAuthStorage
+  },
   global: {
     fetch: (url, options) => {
       return fetch(url, { ...options, cache: 'no-store' });
