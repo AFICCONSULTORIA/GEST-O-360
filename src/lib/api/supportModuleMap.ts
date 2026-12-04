@@ -29,7 +29,7 @@ export const AUTHORIZABLE_SUPPORT_MODULES: AuthorizableSupportModule[] = [
   { key: 'protocol', label: 'Protocolo Geral' },
   { key: 'patrimonio', label: 'Patrimônio' },
   { key: 'doc_numbers', label: 'Numeração de Documentos' },
-  { key: 'drive_files', label: 'Banco de Arquivos' },
+  { key: 'drive_files', label: 'Arquivo Municipal' },
   { key: 'controls', label: 'Controle Interno' },
   { key: 'financas', label: 'Finanças & Contabilidade' },
   { key: 'pntp', label: 'Transparência (PNTP)' },

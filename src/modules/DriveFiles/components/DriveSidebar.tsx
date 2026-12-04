@@ -57,7 +57,7 @@ export const DriveSidebar: React.FC<DriveSidebarProps> = ({
             <HardDrive size={20} />
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm font-black text-neutral-900 dark:text-white truncate">Banco de Arquivos</h2>
+            <h2 className="text-sm font-black text-neutral-900 dark:text-white truncate">Arquivo Municipal</h2>
             <p className="text-[11px] font-semibold text-neutral-500 truncate" title={institutionName}>
               {institutionName}
             </p>

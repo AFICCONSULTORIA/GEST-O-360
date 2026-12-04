@@ -54,7 +54,7 @@ const SEARCH_KEYWORDS: Partial<Record<View, string>> = {
   reports: 'imprimir pdf planilha',
   patrimonio: 'bens tombamento inventario',
   templates: 'modelo timbre documento',
-  drive_files: 'pasta arquivo google',
+  drive_files: 'arquivo municipal pasta drive documento nuvem',
   education: 'aluno escola turma matricula boletim creche eleicao votacao professor diario',
   administracao: 'rh servidor cargo salario pessoal',
   financas: 'orcamento empenho receita despesa saldo remanejamento',

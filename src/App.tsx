@@ -72,7 +72,7 @@ import {
   Building2, Menu, X, Users, Settings, Bell, Search, ChevronRight, AlertTriangle,
   CheckCircle2, Info, CircleOff, AlertCircle, Clock, Edit2, Trash2, Eye, EyeOff,
   Lock, Home, Users2, Package, Leaf, Plus, Upload, Sun, Moon, LogOut, Sparkles,
-  Check, Activity, PieChart as PieChartIcon, UserCircle, LifeBuoy, FileText, Download
+  Check, Activity, PieChart as PieChartIcon, UserCircle, LifeBuoy, FileText, Download, HardDrive, ArrowLeft
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -789,9 +789,13 @@ export default function App() {
     currentPath.startsWith('/form') ||
     currentPath.startsWith('/responder') ||
     (window.location.search.includes('form=') || window.location.search.includes('formulario='));
+  const isArquivoMunicipalRoute =
+    cleanPath === '/arquivo-municipal' ||
+    cleanPath.startsWith('/arquivo-municipal/');
   const isAdminRoute =
     currentPath === '/servidores' ||
     currentPath.startsWith('/servidores/') ||
+    isArquivoMunicipalRoute ||
     cleanPath === '/login' ||
     cleanPath === '/entrar';
   const isLandingPage = currentPath === '/' || cleanPath === '/site' || cleanPath === '/portal-oficial' || portalHostPrefix === 'site';
@@ -1503,6 +1507,15 @@ export default function App() {
           )}
         </AnimatePresence>
 
+        {activeView === 'drive_files' ? (
+          <React.Suspense fallback={<ModuleLoading />}>
+            <DriveFilesModule
+              currentUser={currentUser}
+              currentInstitution={currentInstitution}
+              onExit={() => setActiveView('home')}
+            />
+          </React.Suspense>
+        ) : (
         <AppShell
           navigation={navigation}
           activeView={activeView}
@@ -1809,6 +1822,7 @@ export default function App() {
           </React.Suspense>
 
         </AppShell>
+        )}
       </div>
     </div>
   );

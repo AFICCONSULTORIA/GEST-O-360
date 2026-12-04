@@ -48,7 +48,21 @@ export function useAppNavigation({
     () => getAllowedItems(currentUser, currentInstitution), [currentUser, currentInstitution],
   );
 
+  const isArquivoPath = () => window.location.pathname.toLowerCase().includes('/arquivo-municipal');
+
   const applyHash = () => {
+    if (isArquivoPath()) {
+      if (canAccessView(currentUser, currentInstitution, 'drive_files')) {
+        setActiveView('drive_files');
+        return;
+      }
+      showToast('Você não tem acesso a essa tela ou ela não está disponível.', 'warning');
+      const fallbackUrl = `${window.location.pathname.replace(/\/arquivo-municipal.*$/i, '/servidores')}${window.location.search}#/home`;
+      window.history.replaceState(window.history.state, '', fallbackUrl);
+      setActiveView('home');
+      return;
+    }
+
     const requested = parseViewHash(window.location.hash);
     if (requested === null) {
       if (!window.location.hash) setActiveView('home');
@@ -75,7 +89,7 @@ export function useAppNavigation({
     }
     setRecentViews(readList(`gestao360-recent-views-${userId}`));
     setFavorites(readList(`gestao360-favorite-views-${userId}`));
-    if (parseViewHash(window.location.hash)) applyHashRef.current();
+    if (isArquivoPath() || parseViewHash(window.location.hash)) applyHashRef.current();
     setReady(true);
   }, [enabled, userId]);
 
@@ -90,11 +104,23 @@ export function useAppNavigation({
   // Cada troca de tela vira uma entrada no histórico e nos acessos recentes
   React.useEffect(() => {
     if (!ready || !userId) return;
-    const current = parseViewHash(window.location.hash);
-    if (current !== activeView) {
-      const url = `${window.location.pathname}${window.location.search}#/${activeView}`;
-      if (current === null) window.history.replaceState(window.history.state, '', url);
-      else window.history.pushState(null, '', url);
+    if (activeView === 'drive_files') {
+      if (!isArquivoPath()) {
+        const basePath = window.location.pathname.replace(/\/servidores.*$/i, '') || '';
+        const targetUrl = `${basePath}/arquivo-municipal${window.location.search}`;
+        window.history.pushState(null, '', targetUrl);
+      }
+    } else if (isArquivoPath()) {
+      const basePath = window.location.pathname.replace(/\/arquivo-municipal.*$/i, '') || '';
+      const targetUrl = `${basePath}/servidores${window.location.search}#/${activeView}`;
+      window.history.pushState(null, '', targetUrl);
+    } else {
+      const current = parseViewHash(window.location.hash);
+      if (current !== activeView) {
+        const url = `${window.location.pathname}${window.location.search}#/${activeView}`;
+        if (current === null) window.history.replaceState(window.history.state, '', url);
+        else window.history.pushState(null, '', url);
+      }
     }
     window.scrollTo({ top: 0 });
     if (activeView !== 'home') {

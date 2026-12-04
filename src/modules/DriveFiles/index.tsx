@@ -1,541 +1,678 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { CloudUpload, RefreshCw } from 'lucide-react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { AdminUser, Institution } from '../../types';
 import { showToast } from '../../components/ui/Toast';
-import { DriveFileRecord, DriveFolderRecord, MAX_UPLOAD_MB } from '../../lib/api/driveFiles';
-import { EditFileModal, DeleteFolderModal, FolderFormModal } from './components/DriveModals';
-import { DriveSidebar } from './components/DriveSidebar';
-import { DriveFilesList } from './components/DriveFilesList';
+import {
+  DriveFileRecord,
+  DriveFolderRecord,
+  updateDriveFile,
+  uploadDriveFile,
+} from '../../lib/api/driveFiles';
+import { EditFileModal, FolderFormModal } from './components/DriveModals';
 import { DrivePreviewModal } from './components/preview/DrivePreviewModal';
 import { DriveDownloadProgress } from './components/DriveDownloadProgress';
-import { DriveSubfoldersGrid } from './components/DriveSubfoldersGrid';
-import { DriveFolderTree } from './components/DriveFolderTree';
-import { DriveBreadcrumb } from './components/DriveBreadcrumb';
-import { ContextAction, ContextMenuItem, DriveContextMenu } from './components/DriveContextMenu';
-import { DriveToolbar } from './components/DriveToolbar';
-import { DriveUploadPanel } from './components/DriveUploadPanel';
-import { DriveAlerts } from './components/DriveAlerts';
-import { DriveSelectionBar } from './components/DriveSelectionBar';
-import { DriveEmptyState } from './components/DriveEmptyState';
 import { DeleteItemsModal } from './components/DeleteItemsModal';
 import { MoveItemsModal } from './components/MoveItemsModal';
-import { DriveItemHandlers } from './components/driveItemTypes';
+import { ArquivoSidebar } from './components/ArquivoSidebar';
+import { ArquivoExplorerView } from './components/ArquivoExplorerView';
+import { ArquivoEditView } from './components/ArquivoEditView';
+import { ArquivoUploadView } from './components/ArquivoUploadView';
+import { ArquivoAuditView } from './components/ArquivoAuditView';
 import { useDriveData } from './hooks/useDriveData';
-import { useDriveNavigation } from './hooks/useDriveNavigation';
-import { useDriveSelection } from './hooks/useDriveSelection';
 import { useDriveActions } from './hooks/useDriveActions';
-import { useDriveUpload } from './hooks/useDriveUpload';
-import { useDriveDragDrop } from './hooks/useDriveDragDrop';
 import { useDrivePreview } from './hooks/useDrivePreview';
-import { useCoarsePointer } from './hooks/useCoarsePointer';
-import { countActiveFilters, DEFAULT_FILTERS, FileFilters, RECENT_WINDOW_MS } from './lib/driveFilters';
-import { getLocationView } from './lib/driveView';
-import { countFilesByFolder, formatShortPath, getFolderPath } from './lib/driveTree';
-import { fileKey, folderKey, ItemKey, parseItemKey } from './lib/selection';
-import { isExternalFileDrag } from './lib/dragData';
+import { RECENT_WINDOW_MS } from './lib/driveFilters';
+import { fileKey, ItemKey } from './lib/selection';
+import {
+  appendAuditLog,
+  ArquivoScreen,
+  AuditActionType,
+  AuditLogEntry,
+  buildFolderBreadcrumb,
+  buildTagsFromMeta,
+  FileExtendedMeta,
+  formatShortDateTime,
+  generateProtocolNumber,
+  getAuditLogs,
+  getFileExtendedMeta,
+  getSoftDeletedIds,
+  markSoftDeleted,
+  restoreSoftDeleted,
+  saveFileExtendedMeta,
+  SidebarFilter,
+} from './lib/arquivoMunicipalMeta';
 
 interface DriveFilesModuleProps {
   currentUser?: AdminUser | null;
   currentInstitution?: Institution | null;
+  onExit?: () => void;
 }
 
-interface ContextMenuState {
-  x: number;
-  y: number;
-  keys: ItemKey[];
-}
-
-export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({ currentUser, currentInstitution }) => {
+export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
+  currentUser,
+  currentInstitution,
+  onExit,
+}) => {
   const institutionId = currentInstitution?.id || currentUser?.institution_id || 'inst_1';
   const institutionName = currentInstitution?.name || 'Prefeitura Municipal';
-  const userName = currentUser?.name || 'Servidor Público';
+  const userName = currentUser?.name || currentUser?.email || 'Servidor Público';
+  const userRoleLabel = currentUser?.role || 'Servidor Municipal';
 
   const { files, setFiles, folders, setFolders, status, loading, reload } = useDriveData(institutionId);
-  const nav = useDriveNavigation(folders, !loading);
-  const actions = useDriveActions({ files, folders, setFiles, setFolders, institutionId, institutionName, userName, reload });
-  const upload = useDriveUpload({ institutionId, institutionName, userName, isConfigured: status.isConfigured, setFiles });
-  const preview = useDrivePreview();
-  const isCoarse = useCoarsePointer();
-  const { folderIndex, filesById } = actions;
-
-  const [filters, setFilters] = useState<FileFilters>(DEFAULT_FILTERS);
-  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
-  const [showUploadPanel, setShowUploadPanel] = useState(false);
-  const [isExternalDragging, setIsExternalDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Modais
-  const [folderModal, setFolderModal] = useState<{ editing: DriveFolderRecord | null; parentId: string | null } | null>(null);
-  const [moveKeys, setMoveKeys] = useState<ItemKey[]>([]);
-  const [editingFile, setEditingFile] = useState<DriveFileRecord | null>(null);
-  const [deletingFolder, setDeletingFolder] = useState<DriveFolderRecord | null>(null);
-  const [deleteFilesTarget, setDeleteFilesTarget] = useState<DriveFileRecord[]>([]);
-  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-  const closeContextMenu = useCallback(() => setContextMenu(null), []);
-
-  const view = useMemo(() => getLocationView(nav.location, folders, files, filters), [nav.location, folders, files, filters]);
-  const orderedKeys = useMemo(() => [...view.folders.map((f) => folderKey(f.id)), ...view.files.map((f) => fileKey(f.id))], [view]);
-  const locationToken = `${nav.location.kind}:${nav.currentFolderId || ''}:${view.isSearch ? 'search' : ''}`;
-  const selection = useDriveSelection(orderedKeys, locationToken);
-  const uploadTo = useCallback(
-    (list: FileList | File[], folderId: string | null) => {
-      setIsExternalDragging(false);
-      void upload.enqueue(list, folderId, folderId ? folderIndex.get(folderId)?.name || 'pasta' : 'Meu Drive');
-    },
-    [folderIndex, upload]
-  );
-  const dnd = useDriveDragDrop({
-    folderIndex,
-    filesById,
-    onMove: actions.moveItems,
-    onUploadFiles: uploadTo,
-    canUpload: status.isConfigured
+  const actions = useDriveActions({
+    files,
+    folders,
+    setFiles,
+    setFolders,
+    institutionId,
+    institutionName,
+    userName,
+    reload,
   });
+  const preview = useDrivePreview();
 
-  const currentPath = useMemo(() => getFolderPath(nav.currentFolderId, folderIndex), [nav.currentFolderId, folderIndex]);
-  const destinationLabel = currentPath.length > 0 ? currentPath[currentPath.length - 1].name : 'Meu Drive';
-  const fileCounts = useMemo(() => countFilesByFolder(files), [files]);
+  const [screen, setScreen] = useState<ArquivoScreen>('explorer');
+  const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter>('home');
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [editingFileId, setEditingFileId] = useState<string | null>(null);
+  const [auditSearch, setAuditSearch] = useState('');
 
-  const stats = useMemo(() => {
-    const since = Date.now() - RECENT_WINDOW_MS;
-    const uploaders = new Set<string>();
-    const tags = new Set<string>();
-    let starred = 0;
-    let recent = 0;
-    for (const f of files) {
-      if (f.is_starred) starred += 1;
-      if (new Date(f.created_at).getTime() >= since) recent += 1;
-      if (f.uploaded_by_name) uploaders.add(f.uploaded_by_name);
-      (Array.isArray(f.tags) ? f.tags : []).forEach((t) => t && tags.add(t));
+  const [metaVersion, setMetaVersion] = useState(0);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => getAuditLogs(institutionId));
+  const [trashMap, setTrashMap] = useState<Record<string, string>>(() =>
+    getSoftDeletedIds(institutionId)
+  );
+
+  // Modals & async states
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [metaModalFile, setMetaModalFile] = useState<DriveFileRecord | null>(null);
+  const [moveKeys, setMoveKeys] = useState<ItemKey[] | null>(null);
+  const [deleteFileTarget, setDeleteFileTarget] = useState<DriveFileRecord | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const recordLog = useCallback(
+    (
+      action: AuditActionType,
+      file: Pick<DriveFileRecord, 'id' | 'file_name'>,
+      protocol: string,
+      detail: string
+    ) => {
+      const updated = appendAuditLog(institutionId, {
+        who: userName,
+        dept: userRoleLabel,
+        action,
+        fileId: file.id,
+        file: file.file_name,
+        protocol,
+        detail,
+        origin: 'Web · Gestão 360',
+      });
+      setAuditLogs(updated);
+    },
+    [institutionId, userName, userRoleLabel]
+  );
+
+  const rootFolders = useMemo(
+    () => folders.filter((f) => !f.parent_id).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    [folders]
+  );
+
+  const currentFolder = useMemo(
+    () => (currentFolderId ? actions.folderIndex.get(currentFolderId) || null : null),
+    [actions.folderIndex, currentFolderId]
+  );
+
+  const breadcrumb = useMemo(
+    () => buildFolderBreadcrumb(currentFolderId, folders),
+    [currentFolderId, folders]
+  );
+
+  const subfolders = useMemo(
+    () =>
+      folders
+        .filter((f) => (f.parent_id || null) === currentFolderId)
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    [folders, currentFolderId]
+  );
+
+  const enrichedAllFiles = useMemo(() => {
+    void metaVersion;
+    return files.map((file) => {
+      const fName = file.folder_id ? actions.folderIndex.get(file.folder_id)?.name : undefined;
+      return {
+        file,
+        meta: getFileExtendedMeta(institutionId, file, fName),
+      };
+    });
+  }, [files, actions.folderIndex, institutionId, metaVersion]);
+
+  const editingCount = useMemo(
+    () => enrichedAllFiles.filter(({ meta, file }) => !trashMap[file.id] && meta.lockedBy === userName).length,
+    [enrichedAllFiles, trashMap, userName]
+  );
+
+  const trashCount = useMemo(
+    () => enrichedAllFiles.filter(({ file }) => Boolean(trashMap[file.id])).length,
+    [enrichedAllFiles, trashMap]
+  );
+
+  const visibleFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const now = Date.now();
+
+    return enrichedAllFiles.filter(({ file, meta }) => {
+      const inTrash = Boolean(trashMap[file.id]);
+      if (sidebarFilter === 'trash') {
+        if (!inTrash) return false;
+      } else if (inTrash) {
+        return false;
+      }
+
+      if (currentFolderId !== null) {
+        if ((file.folder_id || null) !== currentFolderId) return false;
+      } else if (sidebarFilter === 'recent') {
+        const ts = new Date(file.updated_at || file.created_at).getTime();
+        if (now - ts > RECENT_WINDOW_MS) return false;
+      } else if (sidebarFilter === 'starred') {
+        if (!file.is_starred) return false;
+      } else if (sidebarFilter === 'editing') {
+        if (meta.lockedBy !== userName) return false;
+      }
+
+      if (q) {
+        const hay = `${file.file_name} ${meta.protocol} ${file.uploaded_by_name} ${meta.doctype} ${meta.keywords} ${file.description || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [enrichedAllFiles, trashMap, sidebarFilter, currentFolderId, userName, searchQuery]);
+
+  const selectedEntry = useMemo(() => {
+    if (visibleFiles.length === 0) return null;
+    if (selectedFileId) {
+      const found = visibleFiles.find((item) => item.file.id === selectedFileId);
+      if (found) return found;
     }
-    const sortPt = (a: string, b: string) => a.localeCompare(b, 'pt-BR');
-    return { starred, recent, uploaders: [...uploaders].sort(sortPt), allTags: [...tags].sort(sortPt) };
-  }, [files]);
+    return visibleFiles[0];
+  }, [visibleFiles, selectedFileId]);
 
-  const splitKeys = useCallback(
-    (keys: ItemKey[]) => {
-      const selFiles: DriveFileRecord[] = [];
-      const selFolders: DriveFolderRecord[] = [];
-      for (const key of keys) {
-        const { kind, id } = parseItemKey(key);
-        if (kind === 'file') {
-          const f = filesById.get(id);
-          if (f) selFiles.push(f);
-        } else {
-          const f = folderIndex.get(id);
-          if (f) selFolders.push(f);
-        }
-      }
-      return { files: selFiles, folders: selFolders };
-    },
-    [filesById, folderIndex]
-  );
+  const selectedFileLogs = useMemo(() => {
+    if (!selectedEntry) return [];
+    return auditLogs.filter(
+      (log) => log.fileId === selectedEntry.file.id || log.protocol === selectedEntry.meta.protocol
+    );
+  }, [auditLogs, selectedEntry]);
 
-  // Versão atual do arquivo pré-visualizado (reflete renomear/favoritar/mover)
-  const previewFile = preview.itemId ? filesById.get(preview.itemId) || null : null;
+  const editingEntry = useMemo(() => {
+    if (!editingFileId) return null;
+    return enrichedAllFiles.find((item) => item.file.id === editingFileId) || null;
+  }, [enrichedAllFiles, editingFileId]);
 
-  const selectedSplit = useMemo(() => splitKeys(selection.selectedKeys), [selection.selectedKeys, splitKeys]);
-
-  const openItem = useCallback(
-    (key: ItemKey) => {
-      const { kind, id } = parseItemKey(key);
-      if (kind === 'folder') {
-        if (filters.searchTerm) setFilters((prev) => ({ ...prev, searchTerm: '' }));
-        nav.openFolder(id);
-      } else {
-        const file = filesById.get(id);
-        if (file) preview.open(file, view.files);
-      }
-    },
-    [filesById, filters.searchTerm, nav, preview, view.files]
-  );
-
-  const runAction = useCallback(
-    (action: ContextAction, keys: ItemKey[]) => {
-      const split = splitKeys(keys);
-      const single = keys.length === 1 ? keys[0] : null;
-      if (action === 'open' && single) openItem(single);
-      if (action === 'move') setMoveKeys(keys);
-      if (action === 'star') {
-        const nextStar = !split.files.every((f) => f.is_starred);
-        void actions.setStarred(split.files, nextStar);
-      }
-      if (action === 'download' && split.files.length === 1) void actions.download(split.files[0]);
-      if (action === 'rename') {
-        if (split.files.length === 1) setEditingFile(split.files[0]);
-        else if (split.folders.length === 1) setFolderModal({ editing: split.folders[0], parentId: split.folders[0].parent_id || null });
-      }
-      if (action === 'delete') {
-        if (split.files.length > 0) setDeleteFilesTarget(split.files);
-        else if (split.folders.length === 1) {
-          const blocker = actions.getFolderDeleteBlocker(split.folders[0]);
-          if (blocker) showToast(blocker, 'error');
-          else setDeletingFolder(split.folders[0]);
-        }
-      }
-    },
-    [actions, openItem, splitKeys]
-  );
-
-  const contextItems = (keys: ItemKey[]): ContextMenuItem[] => {
-    const split = splitKeys(keys);
-    const single = keys.length === 1;
-    const onlyFiles = split.folders.length === 0;
-    const allStarred = split.files.length > 0 && split.files.every((f) => f.is_starred);
-    const items: ContextMenuItem[] = [];
-    if (single) items.push({ action: 'open', label: onlyFiles ? 'Abrir / Pré-visualizar' : 'Abrir pasta' });
-    if (single) items.push({ action: 'rename', label: 'Renomear' });
-    items.push({ action: 'move', label: 'Mover para…' });
-    if (split.files.length > 0) items.push({ action: 'star', label: allStarred ? 'Remover dos favoritos' : 'Favoritar' });
-    if (single && onlyFiles) items.push({ action: 'download', label: 'Baixar' });
-    items.push({ action: 'delete', label: 'Excluir', disabled: !single && split.files.length === 0 });
-    return items;
+  const handleSelectSidebarFilter = (filter: SidebarFilter) => {
+    setSidebarFilter(filter);
+    setCurrentFolderId(null);
+    setScreen('explorer');
   };
 
-  const handlers: DriveItemHandlers = {
-    isSelected: (key) => selection.selected.has(key),
-    onClick: (key, e) => {
-      if (isCoarse && !e.shiftKey && !e.ctrlKey && !e.metaKey) openItem(key);
-      else selection.handleItemClick(key, e);
-    },
-    onOpen: openItem,
-    onToggleSelect: selection.toggle,
-    onContextMenu: (key, e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const keys = selection.selected.has(key) ? selection.selectedKeys : [key];
-      if (!selection.selected.has(key)) selection.ensureSelected(key);
-      setContextMenu({ x: e.clientX, y: e.clientY, keys });
-    },
-    onDragStart: (key, e) => dnd.startDrag(selection.selected.has(key) ? selection.selectedKeys : [key], e),
-    onDragEnd: dnd.endDrag,
-    dropTargetProps: dnd.targetProps,
-    dropState: dnd.dropState
+  const handleSelectFolder = (folderId: string | null) => {
+    setSidebarFilter('home');
+    setCurrentFolderId(folderId);
+    setScreen('explorer');
   };
 
-  const onExplorerKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest('input, textarea, select')) return;
-    if (e.key === 'Escape') selection.clear();
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-      e.preventDefault();
-      selection.selectAll();
-    } else if (e.key === 'Delete' && selection.selectedKeys.length > 0) runAction('delete', selection.selectedKeys);
-    else if (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) {
-      e.preventDefault();
-      nav.goBack();
+  const handleOpenPreview = (file: DriveFileRecord) => {
+    const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
+    recordLog('Visualizou', file, meta.protocol, `Abriu pré-visualização da v${meta.version}`);
+    void preview.open(file, visibleFiles.map((v) => v.file));
+  };
+
+  const handleDownload = async (file: DriveFileRecord) => {
+    const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
+    recordLog('Baixou', file, meta.protocol, `Download da v${meta.version}`);
+    await actions.download(file);
+  };
+
+  const handleOpenEdit = (file: DriveFileRecord) => {
+    const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
+    const nowLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const updatedMeta: FileExtendedMeta = {
+      ...meta,
+      status: 'Em edição',
+      lockedBy: userName,
+      lockedAt: `hoje, ${nowLabel}`,
+    };
+    saveFileExtendedMeta(institutionId, file.id, updatedMeta);
+    setMetaVersion((v) => v + 1);
+    recordLog('Bloqueou', file, meta.protocol, `Início de edição (check-out da v${meta.version})`);
+    setEditingFileId(file.id);
+    setScreen('edit');
+  };
+
+  const handleRequestRelease = (file: DriveFileRecord) => {
+    const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
+    showToast(
+      `Solicitação de liberação registrada para ${meta.lockedBy || 'o editor atual'}.`,
+      'info'
+    );
+  };
+
+  const handleSaveVersion = async (params: {
+    mode: 'new_version' | 'new_file';
+    reason: string;
+    draftNote: string;
+    notifyOwner: boolean;
+    replacementFile?: File | null;
+  }) => {
+    if (!editingEntry) return;
+    const { file, meta } = editingEntry;
+    setSavingEdit(true);
+    try {
+      if (params.mode === 'new_file') {
+        const newProto = generateProtocolNumber(`${file.file_name}-${Date.now()}`, currentFolder?.name);
+        if (params.replacementFile) {
+          const newMeta: FileExtendedMeta = {
+            ...meta,
+            protocol: newProto,
+            version: 1,
+            status: 'Publicado',
+            lockedBy: null,
+            lockedAt: null,
+            draftNote: params.draftNote,
+            versions: [
+              {
+                version: 1,
+                author: userName,
+                createdAt: formatShortDateTime(new Date().toISOString()),
+                reason: params.reason,
+              },
+            ],
+          };
+          const uploaded = await uploadDriveFile({
+            file: params.replacementFile,
+            institutionId,
+            institutionName,
+            folderId: file.folder_id || currentFolderId,
+            description: params.draftNote || params.reason,
+            tags: buildTagsFromMeta(newMeta),
+            uploadedByName: userName,
+          });
+          setFiles((prev) => [uploaded, ...prev]);
+          saveFileExtendedMeta(institutionId, uploaded.id, newMeta);
+          recordLog('Criou', uploaded, newProto, `Derivado de ${meta.protocol}: ${params.reason}`);
+        }
+        // Unlock original
+        saveFileExtendedMeta(institutionId, file.id, {
+          ...meta,
+          status: meta.versions.length > 0 ? 'Publicado' : meta.status,
+          lockedBy: null,
+          lockedAt: null,
+        });
+        setMetaVersion((v) => v + 1);
+        showToast('Novo arquivo derivado salvo e original liberado.', 'success');
+        setScreen('explorer');
+        return;
+      }
+
+      const nextVer = meta.version + 1;
+      const updatedMeta: FileExtendedMeta = {
+        ...meta,
+        version: nextVer,
+        status: 'Publicado',
+        lockedBy: null,
+        lockedAt: null,
+        draftNote: params.draftNote,
+        versions: [
+          {
+            version: nextVer,
+            author: userName,
+            createdAt: `Hoje, ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
+            reason: params.reason,
+          },
+          ...meta.versions,
+        ],
+      };
+
+      const nextTags = buildTagsFromMeta(updatedMeta);
+      const updatedRecord = await updateDriveFile({
+        id: file.id,
+        institutionName,
+        description: params.draftNote || params.reason,
+        tags: nextTags,
+      });
+      setFiles((prev) => prev.map((f) => (f.id === updatedRecord.id ? { ...f, ...updatedRecord } : f)));
+      saveFileExtendedMeta(institutionId, file.id, updatedMeta);
+      setMetaVersion((v) => v + 1);
+      recordLog('Editou', file, meta.protocol, `Salvou v${nextVer}: ${params.reason}`);
+      showToast(`Versão v${nextVer} salva e arquivo liberado!`, 'success');
+      setScreen('explorer');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Falha ao salvar alterações.', 'error');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
-  const enqueueHere = (list: FileList | File[]) => uploadTo(list, nav.currentFolderId);
-  const hasFilters = countActiveFilters({ ...filters, searchTerm: '' }) > 0;
+  const handleDiscardLock = () => {
+    if (!editingEntry) return;
+    const { file, meta } = editingEntry;
+    saveFileExtendedMeta(institutionId, file.id, {
+      ...meta,
+      status: 'Publicado',
+      lockedBy: null,
+      lockedAt: null,
+    });
+    setMetaVersion((v) => v + 1);
+    recordLog('Editou', file, meta.protocol, 'Descartou rascunho e liberou bloqueio');
+    showToast('Rascunho descartado e arquivo liberado.', 'info');
+    setScreen('explorer');
+  };
+
+  const handleRestoreVersion = (versionNumber: number) => {
+    if (!editingEntry) return;
+    const { file, meta } = editingEntry;
+    const nextVer = meta.version + 1;
+    const updatedMeta: FileExtendedMeta = {
+      ...meta,
+      version: nextVer,
+      versions: [
+        {
+          version: nextVer,
+          author: userName,
+          createdAt: `Hoje, ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
+          reason: `Restauração da versão v${versionNumber}`,
+        },
+        ...meta.versions,
+      ],
+    };
+    saveFileExtendedMeta(institutionId, file.id, updatedMeta);
+    setMetaVersion((v) => v + 1);
+    recordLog('Editou', file, meta.protocol, `Restaurou v${versionNumber} como v${nextVer}`);
+    showToast(`Versão v${versionNumber} restaurada como v${nextVer}.`, 'success');
+  };
+
+  const handleSubmitUpload = async (params: {
+    file: File;
+    title: string;
+    status: 'Rascunho' | 'Publicado' | 'Em edição' | 'Em revisão' | 'Assinado';
+    meta: Omit<FileExtendedMeta, 'lockedBy' | 'lockedAt' | 'versions'>;
+  }) => {
+    if (!status.isConfigured) {
+      showToast('Configure as credenciais OAuth do Google Drive antes de enviar arquivos.', 'error');
+      return;
+    }
+    setUploading(true);
+    setUploadProgress(10);
+    try {
+      const fullMeta: FileExtendedMeta = {
+        ...params.meta,
+        lockedBy: null,
+        lockedAt: null,
+        versions: [
+          {
+            version: 1,
+            author: userName,
+            createdAt: `Hoje, ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
+            reason: 'Envio inicial classificado no Arquivo Municipal',
+          },
+        ],
+      };
+      const uploaded = await uploadDriveFile({
+        file: params.file,
+        institutionId,
+        institutionName,
+        folderId: currentFolderId,
+        description: params.title,
+        tags: buildTagsFromMeta(fullMeta),
+        uploadedByName: userName,
+        onProgress: (loaded, total) => {
+          if (total > 0) setUploadProgress(Math.round((loaded / total) * 100));
+        },
+      });
+      setFiles((prev) => [uploaded, ...prev]);
+      saveFileExtendedMeta(institutionId, uploaded.id, fullMeta);
+      setMetaVersion((v) => v + 1);
+      setSelectedFileId(uploaded.id);
+      recordLog('Criou', uploaded, fullMeta.protocol, `Envio v1 · ${fullMeta.access} (${fullMeta.status})`);
+      showToast(`Arquivo "${uploaded.file_name}" enviado com protocolo ${fullMeta.protocol}.`, 'success');
+      setScreen('explorer');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Erro ao enviar arquivo.', 'error');
+    } finally {
+      setUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
+  const handleSoftOrPermanentDelete = (file: DriveFileRecord) => {
+    const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
+    if (sidebarFilter !== 'trash') {
+      const updated = markSoftDeleted(institutionId, [file.id]);
+      setTrashMap({ ...updated });
+      recordLog('Excluiu', file, meta.protocol, 'Movido para lixeira (30 dias)');
+      showToast(`"${file.file_name}" movido para a lixeira.`, 'info');
+      return;
+    }
+    setDeleteFileTarget(file);
+  };
+
+  const handleRestoreFromTrash = (file: DriveFileRecord) => {
+    const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
+    const updated = restoreSoftDeleted(institutionId, file.id);
+    setTrashMap({ ...updated });
+    recordLog('Editou', file, meta.protocol, 'Restaurado da lixeira');
+    showToast(`"${file.file_name}" restaurado.`, 'success');
+  };
+
+  const drivePathLabel = breadcrumb.length > 0
+    ? breadcrumb.map((b) => b.name).join(' / ')
+    : 'Arquivo Municipal';
 
   return (
-    <div
-      className="max-w-7xl mx-auto pb-16 space-y-5 relative"
-      onDragOver={(e) => {
-        if (isExternalFileDrag(e) && status.isConfigured) {
-          e.preventDefault();
-          if (!isExternalDragging) setIsExternalDragging(true);
-        }
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setIsExternalDragging(false);
-          dnd.clearOver();
-        }
-      }}
-      onDrop={(e) => {
-        // Soltou fora de uma pasta: envia para o local aberto
-        if (isExternalFileDrag(e) && e.dataTransfer.files?.length && status.isConfigured) {
-          e.preventDefault();
-          enqueueHere(e.dataTransfer.files);
-        }
-        setIsExternalDragging(false);
-      }}
-    >
-      {isExternalDragging && (
-        <div
-          role="status"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-5 py-3 rounded-2xl bg-blue-600 text-white shadow-2xl flex items-center gap-3"
-        >
-          <CloudUpload size={22} className="shrink-0" />
-          <div className="text-xs">
-            <p className="font-black">Solte sobre uma pasta para enviar para ela</p>
-            <p className="font-semibold opacity-90">
-              Ou em qualquer lugar para enviar para <strong>{destinationLabel}</strong> • até {MAX_UPLOAD_MB} MB por arquivo
-            </p>
-          </div>
+    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#EEF1F4] font-sans">
+      {screen === 'explorer' && (
+        <>
+          <ArquivoSidebar
+            institutionName={institutionName}
+            activeScreen={screen}
+            sidebarFilter={sidebarFilter}
+            currentFolderId={currentFolderId}
+            rootFolders={rootFolders}
+            editingCount={editingCount}
+            trashCount={trashCount}
+            onSelectFilter={handleSelectSidebarFilter}
+            onSelectFolder={handleSelectFolder}
+            onOpenAudit={() => {
+              setAuditSearch('');
+              setScreen('audit');
+            }}
+            onExit={onExit}
+          />
+          <ArquivoExplorerView
+            userName={userName}
+            userRoleLabel={userRoleLabel}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            sidebarFilter={sidebarFilter}
+            breadcrumb={breadcrumb}
+            currentFolder={currentFolder}
+            subfolders={subfolders}
+            files={visibleFiles}
+            selectedFile={selectedEntry}
+            selectedFileLogs={selectedFileLogs}
+            loading={loading}
+            isConfigured={status.isConfigured}
+            onReload={reload}
+            onSelectFolder={handleSelectFolder}
+            onSelectFile={setSelectedFileId}
+            onOpenNewFolder={() => setFolderModalOpen(true)}
+            onOpenUpload={() => setScreen('upload')}
+            onOpenPreview={handleOpenPreview}
+            onDownload={(f) => {
+              void handleDownload(f);
+            }}
+            onOpenEdit={handleOpenEdit}
+            onRequestRelease={handleRequestRelease}
+            onOpenMetaEdit={setMetaModalFile}
+            onMoveFile={(f) => setMoveKeys([fileKey(f.id)])}
+            onToggleStar={(f) => {
+              void actions.setStarred([fileKey(f.id)], !f.is_starred);
+            }}
+            onDeleteFile={handleSoftOrPermanentDelete}
+            onRestoreFromTrash={handleRestoreFromTrash}
+            onOpenAudit={() => {
+              setAuditSearch('');
+              setScreen('audit');
+            }}
+          />
+        </>
+      )}
+
+      {screen === 'edit' && editingEntry && (
+        <div className="flex-1 min-w-0">
+          <ArquivoEditView
+            file={editingEntry.file}
+            meta={editingEntry.meta}
+            folderName={currentFolder?.name || 'Arquivo Municipal'}
+            saving={savingEdit}
+            onBack={() => setScreen('explorer')}
+            onSaveVersion={handleSaveVersion}
+            onDiscardLock={handleDiscardLock}
+            onRestoreVersion={handleRestoreVersion}
+            onOpenPreview={handleOpenPreview}
+            onOpenAuditForFile={(protocol) => {
+              setAuditSearch(protocol);
+              setScreen('audit');
+            }}
+          />
         </div>
       )}
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files?.length) enqueueHere(e.target.files);
-          e.target.value = '';
-        }}
-      />
-
-      <DriveAlerts status={status} />
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <DriveSidebar
-          institutionName={institutionName}
-          isConfigured={status.isConfigured}
-          isProcessingQueue={upload.isProcessing}
-          location={nav.location}
-          isSearch={view.isSearch}
-          counts={stats}
-          quota={status.quota}
-          driveAccount={status.driveAccount}
-          onTriggerUpload={() => fileInputRef.current?.click()}
-          onNewFolder={() => setFolderModal({ editing: null, parentId: nav.currentFolderId })}
-          onNavigate={(loc) => {
-            setFilters((prev) => ({ ...prev, searchTerm: '' }));
-            nav.navigate(loc);
-          }}
-          dropTargetProps={dnd.targetProps}
-          dropState={dnd.dropState}
-          folderTree={
-            <DriveFolderTree
-              institutionId={institutionId}
-              folders={folders}
-              activeFolderId={view.isSearch ? null : nav.currentFolderId}
-              activePathIds={currentPath.map((f) => f.id)}
-              fileCounts={fileCounts}
-              onOpenFolder={(id) => openItem(folderKey(id))}
-              onContextMenu={handlers.onContextMenu}
-              onDragStart={(key, e) => dnd.startDrag([key], e)}
-              onDragEnd={dnd.endDrag}
-              dropTargetProps={dnd.targetProps}
-              dropState={dnd.dropState}
-            />
-          }
-        />
-
-        <section
-          className={`lg:col-span-9 space-y-4 min-w-0 focus:outline-none rounded-3xl transition-shadow ${
-            isExternalDragging ? 'outline-2 outline-dashed outline-blue-400/70 outline-offset-4' : ''
-          }`}
-          onKeyDown={onExplorerKeyDown}
-          aria-label="Explorador de arquivos"
-        >
-          <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200/80 dark:border-neutral-800 shadow-sm p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <DriveBreadcrumb
-                location={nav.location}
-                path={currentPath}
-                isSearch={view.isSearch}
-                canGoBack={nav.canGoBack}
-                onBack={nav.goBack}
-                onOpenFolder={(id) => {
-                  setFilters((prev) => ({ ...prev, searchTerm: '' }));
-                  nav.openFolder(id);
-                }}
-                dropTargetProps={dnd.targetProps}
-                dropState={dnd.dropState}
-              />
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowUploadPanel((v) => !v)}
-                  aria-expanded={showUploadPanel}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    showUploadPanel
-                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
-                      : 'bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200'
-                  }`}
-                >
-                  <CloudUpload size={14} />
-                  <span className="hidden sm:inline">Upload com Descrição</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void reload()}
-                  disabled={loading}
-                  title="Atualizar listagem"
-                  aria-label="Atualizar listagem"
-                  className="p-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 cursor-pointer"
-                >
-                  <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-                </button>
-              </div>
-            </div>
-
-            <DriveUploadPanel
-              showDescription={showUploadPanel}
-              description={upload.description}
-              onDescriptionChange={upload.setDescription}
-              destinationLabel={destinationLabel}
-              queue={upload.queue}
-              isProcessing={upload.isProcessing}
-              isConfigured={status.isConfigured}
-              onSelectFiles={() => fileInputRef.current?.click()}
-              onClearQueue={upload.clearQueue}
-            />
-
-            <DriveToolbar
-              filters={filters}
-              onChange={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
-              viewMode={viewMode}
-              onViewModeChange={setViewMode}
-              uploaders={stats.uploaders}
-              allTags={stats.allTags}
-            />
-          </div>
-
-          <DriveSelectionBar
-            fileCount={selectedSplit.files.length}
-            folderCount={selectedSplit.folders.length}
-            onMove={() => setMoveKeys(selection.selectedKeys)}
-            onStar={() => runAction('star', selection.selectedKeys)}
-            onDelete={() => runAction('delete', selection.selectedKeys)}
-            onClear={selection.clear}
+      {screen === 'upload' && (
+        <div className="flex-1 min-w-0">
+          <ArquivoUploadView
+            folderName={currentFolder?.name || 'Arquivo Municipal'}
+            folderPathLabel={drivePathLabel}
+            existingFiles={visibleFiles.map((v) => v.file)}
+            uploading={uploading}
+            progressPercent={uploadProgress}
+            onCancel={() => setScreen('explorer')}
+            onSubmitUpload={handleSubmitUpload}
           />
-
-          {loading ? (
-            <div className="p-6 space-y-3 bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200/80 dark:border-neutral-800">
-              {[1, 2, 3, 4].map((n) => (
-                <div key={n} className="h-14 rounded-2xl bg-neutral-100 dark:bg-neutral-800/70 animate-pulse" />
-              ))}
-            </div>
-          ) : view.folders.length === 0 && view.files.length === 0 ? (
-            <DriveEmptyState
-              location={nav.location}
-              isSearch={view.isSearch}
-              hasActiveFilters={hasFilters}
-              isConfigured={status.isConfigured}
-              isDropActive={isExternalDragging}
-              onClearFilters={() => setFilters((prev) => ({ ...DEFAULT_FILTERS, sortBy: prev.sortBy }))}
-              onUpload={() => fileInputRef.current?.click()}
-            />
-          ) : (
-            <>
-              <DriveSubfoldersGrid
-                folders={view.folders}
-                allFolders={folders}
-                folderIndex={folderIndex}
-                fileCounts={fileCounts}
-                showPaths={view.showPaths}
-                handlers={handlers}
-              />
-              <DriveFilesList
-                viewMode={viewMode}
-                files={view.files}
-                folderIndex={folderIndex}
-                showPaths={view.showPaths}
-                downloadingId={actions.downloadingId}
-                handlers={handlers}
-                allSelected={view.files.length > 0 && view.files.every((f) => selection.selected.has(fileKey(f.id)))}
-                onToggleSelectAll={selection.selectAll}
-                onToggleStar={(item) => void actions.setStarred([item], !item.is_starred)}
-                onDownload={(item) => void actions.download(item)}
-                onSelectTagFilter={(tag) => setFilters((prev) => ({ ...prev, tagFilter: tag }))}
-              />
-            </>
-          )}
-        </section>
-      </div>
-
-      {contextMenu && (
-        <DriveContextMenu
-          x={contextMenu.x}
-          y={contextMenu.y}
-          title={contextMenu.keys.length === 1 ? 'Ações' : `${contextMenu.keys.length} itens selecionados`}
-          items={contextItems(contextMenu.keys)}
-          onAction={(action) => runAction(action, contextMenu.keys)}
-          onClose={closeContextMenu}
-        />
+        </div>
       )}
 
-      <FolderFormModal
-        open={folderModal !== null}
-        editingFolder={folderModal?.editing || null}
-        parentFolderName={folderModal && !folderModal.editing && folderModal.parentId ? folderIndex.get(folderModal.parentId)?.name || null : null}
-        saving={actions.busy}
-        onClose={() => setFolderModal(null)}
-        onSubmit={async (payload) => {
-          if (!folderModal) return;
-          if (await actions.saveFolder(payload, folderModal.editing, folderModal.parentId)) setFolderModal(null);
-        }}
-      />
+      {screen === 'audit' && (
+        <div className="flex-1 min-w-0">
+          <ArquivoAuditView
+            logs={auditLogs}
+            initialSearch={auditSearch}
+            onBack={() => setScreen('explorer')}
+          />
+        </div>
+      )}
 
-      <MoveItemsModal
-        keys={moveKeys}
-        title={moveKeys.length === 1 ? 'Mover item' : `Mover ${moveKeys.length} itens`}
-        folders={folders}
-        filesById={filesById}
-        initialFolderId={nav.currentFolderId}
-        saving={actions.busy}
-        onClose={() => setMoveKeys([])}
-        onMove={async (target) => {
-          if (await actions.moveItems(moveKeys, target)) {
-            setMoveKeys([]);
-            selection.clear();
-          }
+      {/* Existing Modals & Previewers */}
+      <FolderFormModal
+        open={folderModalOpen}
+        editing={null}
+        parentName={currentFolder?.name || null}
+        busy={actions.busy}
+        onClose={() => setFolderModalOpen(false)}
+        onSubmit={async (payload) => {
+          const ok = await actions.saveFolder(payload, null, currentFolderId);
+          if (ok) setFolderModalOpen(false);
         }}
       />
 
       <EditFileModal
-        file={editingFile}
-        saving={actions.busy}
-        onClose={() => setEditingFile(null)}
-        onSave={async (payload) => {
-          if (editingFile && (await actions.saveFileDetails(editingFile, payload))) setEditingFile(null);
+        file={metaModalFile}
+        busy={actions.busy}
+        onClose={() => setMetaModalFile(null)}
+        onSubmit={async (id, payload) => {
+          const ok = await actions.saveFileDetails(id, payload);
+          if (ok) setMetaModalFile(null);
         }}
       />
 
-      <DeleteFolderModal
-        folder={deletingFolder}
-        deleting={actions.busy}
-        onClose={() => setDeletingFolder(null)}
-        onConfirm={async () => {
-          if (deletingFolder && (await actions.deleteFolder(deletingFolder))) setDeletingFolder(null);
+      <MoveItemsModal
+        open={Boolean(moveKeys)}
+        keys={moveKeys || []}
+        files={files}
+        folders={folders}
+        busy={actions.busy}
+        onClose={() => setMoveKeys(null)}
+        onConfirm={async (targetFolderId) => {
+          if (!moveKeys) return;
+          const ok = await actions.moveItems(moveKeys, targetFolderId);
+          if (ok) setMoveKeys(null);
         }}
       />
 
       <DeleteItemsModal
-        files={deleteFilesTarget}
-        deleting={actions.busy}
-        onClose={() => setDeleteFilesTarget([])}
+        open={Boolean(deleteFileTarget)}
+        keys={deleteFileTarget ? [fileKey(deleteFileTarget.id)] : []}
+        files={files}
+        folders={folders}
+        busy={actions.busy}
+        onClose={() => setDeleteFileTarget(null)}
         onConfirm={async () => {
-          const targets = deleteFilesTarget;
-          if (await actions.deleteFiles(targets)) {
-            setDeleteFilesTarget([]);
-            selection.clear();
-            if (preview.itemId && targets.some((t) => t.id === preview.itemId)) preview.close();
+          if (!deleteFileTarget) return;
+          const meta = getFileExtendedMeta(institutionId, deleteFileTarget, currentFolder?.name);
+          const ok = await actions.deleteFiles([fileKey(deleteFileTarget.id)]);
+          if (ok) {
+            restoreSoftDeleted(institutionId, deleteFileTarget.id);
+            setTrashMap({ ...getSoftDeletedIds(institutionId) });
+            recordLog('Excluiu', deleteFileTarget, meta.protocol, 'Exclusão definitiva da lixeira');
+            setDeleteFileTarget(null);
           }
         }}
       />
 
-      {previewFile && (
-        <DrivePreviewModal
-          file={previewFile}
-          folderPath={formatShortPath(previewFile.folder_id, folderIndex)}
-          position={preview.position}
-          count={preview.count}
-          hasPrev={preview.hasPrev}
-          hasNext={preview.hasNext}
-          blob={preview.blob}
-          url={preview.url}
-          loading={preview.loading}
-          progress={preview.progress}
-          error={preview.error}
-          keyboardSuspended={Boolean(folderModal || moveKeys.length || editingFile || deleteFilesTarget.length || deletingFolder)}
-          onPrev={preview.prev}
-          onNext={preview.next}
-          onClose={preview.close}
-          onRetry={preview.retry}
-          onDownload={() => void actions.download(previewFile)}
-          onRename={() => setEditingFile(previewFile)}
-          onMove={() => setMoveKeys([fileKey(previewFile.id)])}
-          onToggleStar={() => void actions.setStarred([previewFile], !previewFile.is_starred)}
-          onDelete={() => setDeleteFilesTarget([previewFile])}
-        />
-      )}
+      {preview.itemId && actions.filesById.get(preview.itemId) && (() => {
+        const previewFile = actions.filesById.get(preview.itemId)!;
+        return (
+          <DrivePreviewModal
+            file={previewFile}
+            folderPath={drivePathLabel}
+            position={preview.position}
+            count={preview.count}
+            hasPrev={preview.hasPrev}
+            hasNext={preview.hasNext}
+            blob={preview.blob}
+            url={preview.url}
+            loading={preview.loading}
+            progress={preview.progress}
+            error={preview.error}
+            keyboardSuspended={Boolean(metaModalFile || moveKeys || deleteFileTarget || folderModalOpen)}
+            onPrev={preview.prev}
+            onNext={preview.next}
+            onClose={preview.close}
+            onRetry={preview.retry}
+            onDownload={() => {
+              void handleDownload(previewFile);
+            }}
+            onRename={() => {
+              preview.close();
+              setMetaModalFile(previewFile);
+            }}
+            onMove={() => {
+              preview.close();
+              setMoveKeys([fileKey(previewFile.id)]);
+            }}
+            onToggleStar={() => {
+              void actions.setStarred([fileKey(previewFile.id)], !previewFile.is_starred);
+            }}
+            onDelete={() => {
+              preview.close();
+              handleSoftOrPermanentDelete(previewFile);
+            }}
+          />
+        );
+      })()}
 
       <DriveDownloadProgress progress={actions.downloadProgress} />
     </div>

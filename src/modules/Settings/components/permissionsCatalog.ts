@@ -106,7 +106,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     items: [
       { id: 'mayor', label: 'Visão do Prefeito', desc: 'Painel gerencial executivo e indicadores estratégicos.', icon: Sparkles, keywords: 'indicadores painel executivo gabinete' },
       { id: 'admin_financas', label: 'Administração & Finanças Integradas', desc: 'Painel integrado administrativo, financeiro e de execução orçamentária.', icon: Wallet, keywords: 'orcamento financeiro integrado' },
-      { id: 'drive_files', label: 'Banco de Arquivos (Google Drive)', desc: 'Repositório organizado de pastas, uploads, downloads e busca de arquivos.', icon: HardDrive, badge: 'Drive', highlight: true, keywords: 'pasta arquivo google drive documento nuvem' },
+      { id: 'drive_files', label: 'Arquivo Municipal', desc: 'Ambiente próprio de pastas, documentos oficiais, uploads e busca de arquivos.', icon: HardDrive, badge: 'Arquivo', highlight: true, keywords: 'arquivo municipal pasta google drive documento nuvem' },
       { id: 'certificates', label: 'Banco de Certidões', desc: 'Certidões negativas de regularidade fiscal de empresas e pessoas.', icon: FileBadge, keywords: 'cnd certidao negativa regularidade' },
       { id: 'course_certificates', label: 'Emissor de Certificados', desc: 'Emissão e validação por QR Code de certificados de cursos e eventos.', icon: Award, keywords: 'certificado curso evento qr code' },
       { id: 'laws', label: 'Banco de Leis', desc: 'Repositório oficial de leis municipais, decretos e portarias.', icon: Scale, keywords: 'lei decreto portaria legislacao' },
@@ -271,7 +271,7 @@ export const ROLE_PRESETS: RolePreset[] = [
     id: 'protocolo_drive',
     name: 'Protocolo & Arquivos (Drive)',
     category: 'Operacional',
-    description: 'Protocolo digital, numeração, modelos e Banco de Arquivos',
+    description: 'Protocolo digital, numeração, modelos e Arquivo Municipal',
     icon: HardDrive,
     color: 'from-blue-500 to-cyan-600',
     permissions: [
