@@ -519,7 +519,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             onOpenMetaEdit={setMetaModalFile}
             onMoveFile={(f) => setMoveKeys([fileKey(f.id)])}
             onToggleStar={(f) => {
-              void actions.setStarred([fileKey(f.id)], !f.is_starred);
+              void actions.setStarred([f], !f.is_starred);
             }}
             onDeleteFile={handleSoftOrPermanentDelete}
             onRestoreFromTrash={handleRestoreFromTrash}
@@ -578,9 +578,9 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
       {/* Existing Modals & Previewers */}
       <FolderFormModal
         open={folderModalOpen}
-        editing={null}
-        parentName={currentFolder?.name || null}
-        busy={actions.busy}
+        editingFolder={null}
+        parentFolderName={currentFolder?.name || null}
+        saving={actions.busy}
         onClose={() => setFolderModalOpen(false)}
         onSubmit={async (payload) => {
           const ok = await actions.saveFolder(payload, null, currentFolderId);
@@ -590,22 +590,24 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
 
       <EditFileModal
         file={metaModalFile}
-        busy={actions.busy}
+        saving={actions.busy}
         onClose={() => setMetaModalFile(null)}
-        onSubmit={async (id, payload) => {
-          const ok = await actions.saveFileDetails(id, payload);
+        onSave={async (payload) => {
+          if (!metaModalFile) return;
+          const ok = await actions.saveFileDetails(metaModalFile, payload);
           if (ok) setMetaModalFile(null);
         }}
       />
 
       <MoveItemsModal
-        open={Boolean(moveKeys)}
         keys={moveKeys || []}
-        files={files}
+        title="Mover arquivo"
         folders={folders}
-        busy={actions.busy}
+        filesById={actions.filesById}
+        initialFolderId={currentFolderId}
+        saving={actions.busy}
         onClose={() => setMoveKeys(null)}
-        onConfirm={async (targetFolderId) => {
+        onMove={async (targetFolderId) => {
           if (!moveKeys) return;
           const ok = await actions.moveItems(moveKeys, targetFolderId);
           if (ok) setMoveKeys(null);
@@ -613,16 +615,13 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
       />
 
       <DeleteItemsModal
-        open={Boolean(deleteFileTarget)}
-        keys={deleteFileTarget ? [fileKey(deleteFileTarget.id)] : []}
-        files={files}
-        folders={folders}
-        busy={actions.busy}
+        files={deleteFileTarget ? [deleteFileTarget] : []}
+        deleting={actions.busy}
         onClose={() => setDeleteFileTarget(null)}
         onConfirm={async () => {
           if (!deleteFileTarget) return;
           const meta = getFileExtendedMeta(institutionId, deleteFileTarget, currentFolder?.name);
-          const ok = await actions.deleteFiles([fileKey(deleteFileTarget.id)]);
+          const ok = await actions.deleteFiles([deleteFileTarget]);
           if (ok) {
             restoreSoftDeleted(institutionId, deleteFileTarget.id);
             setTrashMap({ ...getSoftDeletedIds(institutionId) });
@@ -664,7 +663,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
               setMoveKeys([fileKey(previewFile.id)]);
             }}
             onToggleStar={() => {
-              void actions.setStarred([fileKey(previewFile.id)], !previewFile.is_starred);
+              void actions.setStarred([previewFile], !previewFile.is_starred);
             }}
             onDelete={() => {
               preview.close();
