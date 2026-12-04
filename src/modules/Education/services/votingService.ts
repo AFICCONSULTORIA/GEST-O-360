@@ -1339,13 +1339,8 @@ export class VotingService {
     const cleanVotes = votes.filter(v => !mockSchoolIds.includes(v.schoolId));
     VotingStorage.setItem(STORAGE_KEYS.VOTES, JSON.stringify(cleanVotes));
 
-    // Excluir também no Supabase se existirem
-    for (const id of mockSchoolIds) {
-      supabase.from(DB_TABLES.SCHOOLS).delete().eq('id', id).then();
-      supabase.from(DB_TABLES.CANDIDATES).delete().eq('school_id', id).then();
-      supabase.from(DB_TABLES.VOTES).delete().eq('school_id', id).then();
-    }
-
+    // Removemos a exclusão remota automática para evitar 9 chamadas DELETE anônimas (401)
+    // no carregamento de páginas públicas. A limpeza local já garante que mocks não apareçam.
     return {
       removedSchools: schools.length - cleanSchools.length,
       removedCandidates: cands.length - cleanCands.length
@@ -1353,12 +1348,9 @@ export class VotingService {
   }
 }
 
-// Inicia limpeza de dados demonstrativos e sincronização em segundo plano automaticamente ao importar
+// Limpeza apenas local ao importar o módulo (sem disparar requisições remotas 401 para visitantes)
 if (typeof window !== 'undefined') {
   VotingService.purgeMockData();
-  VotingService.initSync().catch(err => {
-    console.warn('[VotingService] Falha inicial ao sincronizar com nuvem:', err);
-  });
 }
 
 export const votingService = VotingService;

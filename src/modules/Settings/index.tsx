@@ -1,136 +1,17 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Plus, Edit2, Trash2, X, Shield,
-  ClipboardCheck, ShieldAlert, Compass, Landmark, BookText, PieChart,
-  FileText, Briefcase, Package, ShoppingCart, Calculator, FileBadge,
-  BookOpen, Calendar, Building2, HeartPulse, GraduationCap, Wrench,
-  HardHat, Leaf, Tractor, HeartHandshake, Trophy, Map, Home, Settings, KeyRound, Scale, Activity,
-  ClipboardList, Headphones, Fuel, Stethoscope, Globe
-} from 'lucide-react';
+import { Plus, Edit2, Trash2, X, Shield, KeyRound, Search } from 'lucide-react';
 import { supabase, signUpNewUser } from '../../lib/supabase';
 import { showToast } from '../../components/ui/Toast';
 import { AdminUser, Institution, View, Department } from '../../types';
 import { isDemoEnvironment } from '../../lib/demoManager';
 import { GranularPermissionsModal } from './components/GranularPermissionsModal';
+import {
+  ALL_PERMISSIONS_LIST,
+  countActivePermissions,
+  normalizeSearchText
+} from './components/permissionsCatalog';
 import { dispatchDepartmentsUpdated } from '../../lib/api/departments';
-
-const AVAILABLE_PERMISSIONS: { id: View; label: string }[] = [
-  { id: 'home', label: 'Início (Dashboard)' },
-  { id: 'mayor', label: 'Visão do Prefeito' },
-  { id: 'controls', label: 'Controles Internos' },
-  { id: 'accounting_changes', label: 'Alterações na Contabilidade' },
-  { id: 'fleet_fuel', label: 'Frotas & Abastecimento' },
-  { id: 'calendar', label: 'Calendário Oficial' },
-  { id: 'norms', label: 'Atos Normativos' },
-  { id: 'risk', label: 'Gestão de Riscos' },
-  { id: 'pntp', label: 'PNTP' },
-  { id: 'protocol', label: 'Protocolo' },
-  { id: 'contracts', label: 'Contratos e Licitações' },
-  { id: 'education', label: 'Educação' },
-  { id: 'orders', label: 'Pedidos (Obras/Veículos)' },
-  { id: 'doc_numbers', label: 'Controle de Numeração' },
-  { id: 'reports', label: 'Relatórios' },
-  { id: 'certificates', label: 'Certidões' },
-  { id: 'laws', label: 'Banco de Leis' },
-  { id: 'obras', label: 'Obras e Inf.' },
-  { id: 'administracao', label: 'Administração' },
-  { id: 'financas', label: 'Finanças' },
-  { id: 'saude', label: 'Saúde: Regulação & Farmácia' },
-  { id: 'consultorio_medico', label: 'Saúde: Consultório Médico & Triagem (PEP)' },
-  { id: 'servicos_publicos', label: 'Serviços Públicos' },
-  { id: 'meio_ambiente', label: 'Meio Ambiente' },
-  { id: 'tributos', label: 'Tributos' },
-  { id: 'agricultura', label: 'Agricultura' },
-  { id: 'assistencia_social', label: 'Assistência Social' },
-  { id: 'esporte', label: 'Esporte' },
-  { id: 'planejamento', label: 'Planejamento' },
-  { id: 'settings', label: 'Configurações' },
-  { id: 'patrimonio', label: 'Patrimônio' },
-  { id: 'templates', label: 'Modelos de Documentos' },
-  { id: 'camara', label: 'Câmara Municipal' },
-  { id: 'forms', label: 'Formulários & Consultas Públicas' },
-  { id: 'institutional_site', label: 'Site Institucional Oficial (.gov.br)' },
-  { id: 'institutional_email', label: 'E-mail Institucional & Webmail (.gov.br)' },
-  { id: 'diario_oficial', label: 'Diário Oficial Eletrônico' },
-  { id: 'ouvidoria', label: 'Ouvidoria Municipal' }
-];
-
-interface PermissionDef {
-  id: View;
-  label: string;
-  desc: string;
-  icon: React.ComponentType<any>;
-}
-
-const PERMISSION_GROUPS: {
-  title: string;
-  desc: string;
-  items: PermissionDef[];
-}[] = [
-  {
-    title: 'Governança & Transparência',
-    desc: 'Controle de conformidade, riscos e atividades legislativas.',
-    items: [
-      { id: 'controls', label: 'Controles Internos', desc: 'Monitoramento de procedimentos e prazos', icon: ClipboardCheck },
-      { id: 'accounting_changes', label: 'Alterações na Contabilidade', desc: 'Controle de solicitações, trilha de auditoria contábil e pareceres', icon: Scale },
-      { id: 'fleet_fuel', label: 'Frotas & Abastecimento', desc: 'Ordens digitais de combustível, conferência de canhotos e auditoria TCE', icon: Fuel },
-      { id: 'risk', label: 'Gestão de Riscos', desc: 'Identificação e tratamento de riscos', icon: ShieldAlert },
-      { id: 'pntp', label: 'PNTP', desc: 'Evidências do PNTP e portal de transparência', icon: Compass },
-      { id: 'camara', label: 'Câmara Municipal', desc: 'Atividades legislativas, projetos de lei e indicações', icon: Landmark },
-      { id: 'norms', label: 'Atos Normativos', desc: 'Publicação de decretos, portarias e resoluções', icon: BookText },
-      { id: 'laws', label: 'Banco de Leis', desc: 'Repositório de leis municipais, decretos e portarias', icon: Scale },
-      { id: 'diario_oficial', label: 'Diário Oficial Eletrônico', desc: 'Publicação de edições oficiais, decretos e editais', icon: BookOpen },
-      { id: 'reports', label: 'Relatórios', desc: 'Relatórios e análises de desempenho municipal', icon: PieChart },
-    ]
-  },
-  {
-    title: 'Administração & Gestão',
-    desc: 'Operações administrativas fundamentais e logística.',
-    items: [
-      { id: 'forms', label: 'Formulários & Consultas', desc: 'Criação e divulgação de pesquisas para a população', icon: ClipboardList },
-      { id: 'institutional_site', label: 'Site Institucional Oficial', desc: 'Configuração do portal oficial .gov.br, contato, cores e seções públicas', icon: Globe },
-      { id: 'institutional_email', label: 'E-mail Institucional & Webmail', desc: 'Caixas @municipio.gov.br por secretaria, webmail integrado e DNS oficial', icon: Globe },
-      { id: 'protocol', label: 'Protocolo Digital', desc: 'Processos digitais, memorandos e trâmites', icon: FileText },
-      { id: 'mayor', label: 'Visão do Prefeito', desc: 'Painel gerencial e indicadores estratégicos', icon: Activity },
-      { id: 'contracts', label: 'Contratos & Licitações', desc: 'Contratos administrativos e licitações', icon: Briefcase },
-      { id: 'patrimonio', label: 'Patrimônio', desc: 'Controle de bens móveis, imóveis e frotas', icon: Package },
-      { id: 'orders', label: 'Pedidos (Obras/Veículos)', desc: 'Solicitações de veículos e materiais de obras', icon: ShoppingCart },
-      { id: 'doc_numbers', label: 'Controle de Numeração', desc: 'Reserva e emissão de numeração oficial', icon: Calculator },
-      { id: 'certificates', label: 'Banco de Certidões', desc: 'Certidões negativas de empresas e pessoas físicas', icon: FileBadge },
-      { id: 'templates', label: 'Modelos de Documentos', desc: 'Repositório de minutas e arquivos modelo', icon: BookOpen },
-      { id: 'calendar', label: 'Calendário Oficial', desc: 'Calendário de obrigações e eventos municipais', icon: Calendar },
-    ]
-  },
-  {
-    title: 'Secretarias Temáticas',
-    desc: 'Módulos operacionais de secretarias específicas.',
-    items: [
-      { id: 'administracao', label: 'Administração', desc: 'Portal administrativo de RH e Frotas', icon: Building2 },
-      { id: 'financas', label: 'Finanças', desc: 'Orçamentário, despesas e arrecadação', icon: Landmark },
-      { id: 'saude', label: 'Saúde: Regulação & Farmácia', desc: 'Fila de regulação SUS, agendamentos, exames e farmácia básica', icon: HeartPulse },
-      { id: 'consultorio_medico', label: 'Saúde: Consultório Médico & Triagem (PEP)', desc: 'Atendimento médico SOAP, triagem de enfermagem e prescrição conectada', icon: Stethoscope },
-      { id: 'education', label: 'Educação', desc: 'Controle de matrículas, transporte e merenda', icon: GraduationCap },
-      { id: 'servicos_publicos', label: 'Serviços Públicos', desc: 'Ouvidoria de reclamações e manutenção urbana', icon: Wrench },
-      { id: 'obras', label: 'Obras e Infraestrutura', desc: 'Acompanhamento físico e financeiro de obras', icon: HardHat },
-      { id: 'meio_ambiente', label: 'Meio Ambiente', desc: 'Licenciamento ambiental e denúncias', icon: Leaf },
-      { id: 'tributos', label: 'Tributos e Arrecadação', desc: 'Acompanhamento fiscal e impostos municipais', icon: Calculator },
-      { id: 'agricultura', label: 'Agricultura', desc: 'Apoio ao produtor rural e frotas agrícolas', icon: Tractor },
-      { id: 'assistencia_social', label: 'Assistência Social', desc: 'Cadastro único e programas assistenciais', icon: HeartHandshake },
-      { id: 'esporte', label: 'Esportes e Lazer', desc: 'Eventos esportivos e praças de esportes', icon: Trophy },
-      { id: 'planejamento', label: 'Planejamento Urbano', desc: 'Plano diretor, zoneamento e diretrizes', icon: Map },
-      { id: 'ouvidoria', label: 'Ouvidoria Municipal', desc: 'Gestão, triagem e resposta de manifestações dos cidadãos', icon: Headphones },
-    ]
-  },
-  {
-    title: 'Sistema',
-    desc: 'Acesso às configurações globais e tela de início.',
-    items: [
-      { id: 'home', label: 'Painel Principal (Início)', desc: 'Dashboard geral e acesso rápido', icon: Home },
-      { id: 'settings', label: 'Configurações do Sistema', desc: 'Gerenciamento de usuários e permissões', icon: Settings },
-    ]
-  }
-];
 
 
 export const SettingsModule = ({ 
@@ -154,7 +35,22 @@ export const SettingsModule = ({
   const [isModalOpen, setIsModalOpen] = React.useState(false);
   const [editingUser, setEditingUser] = React.useState<AdminUser | null>(null);
   const [managingPermissionsUser, setManagingPermissionsUser] = React.useState<AdminUser | null>(null);
-  const [permissionsData, setPermissionsData] = React.useState<string[]>([]);
+  const [userSearch, setUserSearch] = React.useState('');
+  const [roleFilter, setRoleFilter] = React.useState<string>('all');
+  const [statusFilter, setStatusFilter] = React.useState<string>('all');
+
+  const filteredUsers = React.useMemo(() => {
+    const query = normalizeSearchText(userSearch);
+    return users.filter(u => {
+      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+      if (statusFilter !== 'all' && u.status !== statusFilter) return false;
+      if (!query) return true;
+      const deptName = departments.find(d => d.id === u.department_id)?.name ?? '';
+      const instName = institutions.find(i => i.id === u.institution_id)?.name ?? '';
+      const haystack = normalizeSearchText(`${u.name} ${u.email} ${u.role} ${deptName} ${instName}`);
+      return haystack.includes(query);
+    });
+  }, [users, userSearch, roleFilter, statusFilter, departments, institutions]);
   
   const [formData, setFormData] = React.useState({
     name: '',
@@ -452,29 +348,107 @@ export const SettingsModule = ({
 
       {activeTab === 'users' && (
       <div className="bg-white dark:bg-neutral-900 border border-neutral-100 dark:border-neutral-800 rounded-3xl overflow-hidden shadow-sm">
+        {/* Barra de Busca e Filtros de Usuários */}
+        <div className="p-4 sm:p-5 border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50/40 dark:bg-neutral-900/60 flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="text"
+              value={userSearch}
+              onChange={e => setUserSearch(e.target.value)}
+              placeholder="Buscar por nome, e-mail ou secretaria..."
+              className="w-full pl-9 pr-8 py-2 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            {userSearch && (
+              <button
+                type="button"
+                onClick={() => setUserSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 cursor-pointer"
+                title="Limpar busca"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={roleFilter}
+              onChange={e => setRoleFilter(e.target.value)}
+              className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-xl px-3 py-2 text-xs font-bold text-neutral-700 dark:text-neutral-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">Perfil: Todos</option>
+              <option value="Super Admin">Super Admin</option>
+              <option value="Admin">Admin</option>
+              <option value="Prefeito">Prefeito</option>
+              <option value="Editor">Editor</option>
+              <option value="Visualizador">Visualizador</option>
+              <option value="Professor">Professor</option>
+            </select>
+
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value)}
+              className="bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-xl px-3 py-2 text-xs font-bold text-neutral-700 dark:text-neutral-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">Status: Todos</option>
+              <option value="Ativo">Ativo</option>
+              <option value="Inativo">Inativo</option>
+            </select>
+
+            {(userSearch || roleFilter !== 'all' || statusFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUserSearch('');
+                  setRoleFilter('all');
+                  setStatusFilter('all');
+                }}
+                className="px-3 py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors cursor-pointer"
+              >
+                Limpar
+              </button>
+            )}
+
+            <span className="text-[11px] font-bold text-neutral-400 px-1">
+              {filteredUsers.length} de {users.length}
+            </span>
+          </div>
+        </div>
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[800px]">
+          <table className="w-full text-left border-collapse min-w-[860px]">
             <thead>
               <tr className="bg-neutral-50/50 dark:bg-neutral-800/50 border-b border-neutral-100 dark:border-neutral-800">
-                <th className="p-6 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Usuário</th>
-                <th className="p-6 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Lotação / Prefeitura</th>
-                <th className="p-6 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Nível de Acesso</th>
-                <th className="p-6 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Status</th>
-                <th className="p-6 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Último Acesso</th>
-                <th className="p-6 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500 text-right">Ações</th>
+                <th className="p-5 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Usuário</th>
+                <th className="p-5 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Lotação / Prefeitura</th>
+                <th className="p-5 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Nível & Módulos</th>
+                <th className="p-5 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Status</th>
+                <th className="p-5 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500">Último Acesso</th>
+                <th className="p-5 text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-              {users.map(u => {
+              {filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-10 text-center text-sm text-neutral-500 dark:text-neutral-400">
+                    Nenhum usuário encontrado com os filtros atuais.
+                  </td>
+                </tr>
+              ) : filteredUsers.map(u => {
                 const userInst = institutions.find(i => i.id === u.institution_id);
                 const userDept = departments.find(d => d.id === u.department_id);
+                const activeModulesCount = countActivePermissions(
+                  u.permissions as unknown as string[] | undefined,
+                  u.role
+                );
                 
                 return (
                   <tr key={u.id} className="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/50 transition-colors">
-                    <td className="p-6">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-500 dark:text-neutral-400 font-black">
-                          {u.name.charAt(0)}
+                    <td className="p-5">
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-10 h-10 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-500 dark:text-neutral-400 font-black shrink-0">
+                          {(u.name || u.email).charAt(0).toUpperCase()}
                         </div>
                         <div>
                           <p className="font-bold text-sm text-neutral-900 dark:text-neutral-100">{u.name}</p>
@@ -482,7 +456,7 @@ export const SettingsModule = ({
                         </div>
                       </div>
                     </td>
-                    <td className="p-6">
+                    <td className="p-5">
                       <div>
                         <p className="text-xs font-bold text-neutral-800 dark:text-neutral-200">
                           {userInst ? userInst.name.replace('Prefeitura Municipal de ', 'Prefeitura de ') : 'Global'}
@@ -492,17 +466,29 @@ export const SettingsModule = ({
                         </p>
                       </div>
                     </td>
-                    <td className="p-6">
-                      <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
-                        u.role === 'Super Admin' ? 'bg-purple-50 text-purple-600 dark:bg-purple-500/10 dark:text-purple-400' :
-                        u.role === 'Admin' ? 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400' :
-                        u.role === 'Editor' ? 'bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400' :
-                        'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'
-                      }`}>
-                        {u.role}
-                      </span>
+                    <td className="p-5">
+                      <div className="flex flex-col items-start gap-1.5">
+                        <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
+                          u.role === 'Super Admin' ? 'bg-purple-50 text-purple-600 dark:bg-purple-500/10 dark:text-purple-400' :
+                          u.role === 'Admin' ? 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400' :
+                          u.role === 'Editor' ? 'bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-400' :
+                          'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'
+                        }`}>
+                          {u.role}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setManagingPermissionsUser(u)}
+                          className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                          title="Clique para gerenciar as permissões deste usuário"
+                        >
+                          {u.role === 'Super Admin'
+                            ? 'Acesso Total'
+                            : `${activeModulesCount} / ${ALL_PERMISSIONS_LIST.length} módulos`}
+                        </button>
+                      </div>
                     </td>
-                    <td className="p-6">
+                    <td className="p-5">
                       <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest flex items-center w-max gap-1.5 ${
                         u.status === 'Ativo' ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400' : 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400'
                       }`}>
@@ -510,34 +496,34 @@ export const SettingsModule = ({
                         {u.status}
                       </span>
                     </td>
-                    <td className="p-6">
+                    <td className="p-5">
                       <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{u.lastLogin}</p>
                     </td>
-                  <td className="p-6 text-right">
-                    <div className="flex items-center justify-end gap-2">
+                  <td className="p-5 text-right">
+                    <div className="flex items-center justify-end gap-1.5">
                       <button 
-                        onClick={() => {
-                          setManagingPermissionsUser(u);
-                          setPermissionsData(u.permissions || []);
-                        }} 
-                        className="p-2 text-neutral-400 hover:text-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 rounded-xl transition-all"
-                        title="Permissões"
+                        type="button"
+                        onClick={() => setManagingPermissionsUser(u)} 
+                        className="px-3 py-1.5 text-indigo-600 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/60 rounded-xl transition-all flex items-center gap-1.5 text-[11px] font-black cursor-pointer"
+                        title="Gerenciar Permissões por Módulo"
                       >
-                        <Shield size={16} />
+                        <Shield size={14} />
+                        <span>Permissões</span>
                       </button>
                       {(currentUser?.role === 'Super Admin' || currentUser?.role === 'Admin') && (
                         <button 
+                          type="button"
                           onClick={() => handleResetPassword(u)} 
-                          className="p-2 text-neutral-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/10 rounded-xl transition-all"
+                          className="p-2 text-neutral-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-500/10 rounded-xl transition-all cursor-pointer"
                           title="Restaurar Senha Padrão"
                         >
                           <KeyRound size={16} />
                         </button>
                       )}
-                      <button onClick={() => handleEdit(u)} className="p-2 text-neutral-400 hover:text-sky-500 hover:bg-sky-50 dark:hover:bg-sky-500/10 rounded-xl transition-all" title="Editar Usuário">
+                      <button type="button" onClick={() => handleEdit(u)} className="p-2 text-neutral-400 hover:text-sky-500 hover:bg-sky-50 dark:hover:bg-sky-500/10 rounded-xl transition-all cursor-pointer" title="Editar Usuário">
                         <Edit2 size={16} />
                       </button>
-                      <button onClick={() => handleDelete(u.id)} className="p-2 text-neutral-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-xl transition-all">
+                      <button type="button" onClick={() => handleDelete(u.id)} className="p-2 text-neutral-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-xl transition-all cursor-pointer" title="Excluir Usuário">
                         <Trash2 size={16} />
                       </button>
                     </div>
@@ -848,7 +834,7 @@ export const SettingsModule = ({
                       <label className="text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500 ml-1">Nível de Acesso</label>
                       <select 
                         value={formData.role}
-                        onChange={e => setFormData({...formData, role: e.target.value as any})}
+                        onChange={e => setFormData({...formData, role: e.target.value as AdminUser['role']})}
                         className="w-full mt-1 bg-neutral-50 dark:bg-neutral-800 border border-neutral-100 dark:border-neutral-700 px-5 py-3.5 rounded-2xl text-sm outline-none focus:ring-4 focus:ring-neutral-900/5 dark:focus:ring-white/5 dark:text-white"
                       >
                         <option value="Super Admin">Super Admin (Global)</option>
@@ -863,7 +849,7 @@ export const SettingsModule = ({
                       <label className="text-[10px] font-black uppercase tracking-widest text-neutral-400 dark:text-neutral-500 ml-1">Status</label>
                       <select 
                         value={formData.status}
-                        onChange={e => setFormData({...formData, status: e.target.value as any})}
+                        onChange={e => setFormData({...formData, status: e.target.value as AdminUser['status']})}
                         className="w-full mt-1 bg-neutral-50 dark:bg-neutral-800 border border-neutral-100 dark:border-neutral-700 px-5 py-3.5 rounded-2xl text-sm outline-none focus:ring-4 focus:ring-neutral-900/5 dark:focus:ring-white/5 dark:text-white"
                       >
                         <option value="Ativo">Ativo</option>
@@ -912,6 +898,7 @@ export const SettingsModule = ({
         <GranularPermissionsModal
           user={managingPermissionsUser}
           allUsers={users}
+          departmentName={departments.find(d => d.id === managingPermissionsUser.department_id)?.name}
           isOpen={!!managingPermissionsUser}
           onClose={() => setManagingPermissionsUser(null)}
           onSave={async (newPermissions) => {

@@ -83,29 +83,38 @@ export default defineConfig(({mode}) => {
       VitePWA({
         registerType: 'autoUpdate',
         devOptions: {
-          enabled: true
+          enabled: false
         },
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
           'favicon-32x32.png',
           'favicon-16x16.png',
-          'logo-gestao360.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-          'familia-icon.png',
-          'familia-icon.svg',
-          'familia-192x192.png',
-          'familia-512x512.png',
-          'familia-meta.js',
           'manifest-familia.json',
           'manifest-familia-root.json'
         ],
         workbox: {
           skipWaiting: true,
           clientsClaim: true,
-          maximumFileSizeToCacheInBytes: 15 * 1024 * 1024 // 15MB
+          cleanupOutdatedCaches: true,
+          globPatterns: ['index.html', 'manifest*.json', '**/*.{ico,svg}'],
+          navigateFallback: null,
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/assets/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gestao360-hashed-assets',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 30
+                }
+              }
+            }
+          ]
         },
         manifest: {
           name: 'Gestão 360 - Sistema de Gestão Pública',

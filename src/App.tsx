@@ -183,43 +183,46 @@ export default function App() {
       let activeInst: Institution | null = null;
       const subdomain = getSubdomain();
       let isSaaS = false;
+      let lastHandledAuthKey = '';
 
-      try {
-        if (isCustomMunicipalDomain()) {
-          activeInst = await fetchInstitutionByCustomDomain();
-          if (activeInst && mounted) {
-            setCurrentInstitution(activeInst);
-            document.title = `${activeInst.name} · Portal Oficial`;
-          }
-        }
-
-        if (!activeInst && !isSaaS && subdomain) {
-          if (subdomain.toLowerCase() === 'admin') {
-            isSaaS = true;
-            if (mounted) setIsSuperAdminPortal(true);
-            document.title = 'GESTÃO 360 · Central de Controle SaaS';
-          } else {
-            activeInst = await fetchInstitutionBySubdomain(subdomain);
+      const resolveInstitution = async (): Promise<void> => {
+        try {
+          if (isCustomMunicipalDomain()) {
+            activeInst = await fetchInstitutionByCustomDomain();
             if (activeInst && mounted) {
               setCurrentInstitution(activeInst);
-              document.title = `GESTÃO 360 · ${activeInst.name}`;
-            } else {
-              console.warn(`Subdomínio '${subdomain}' não encontrado no banco de dados.`);
+              document.title = `${activeInst.name} · Portal Oficial`;
             }
           }
+          if (!activeInst && !isSaaS && subdomain) {
+            if (subdomain.toLowerCase() === 'admin') {
+              isSaaS = true;
+              if (mounted) setIsSuperAdminPortal(true);
+              document.title = 'GESTÃO 360 · Central de Controle SaaS';
+            } else {
+              activeInst = await fetchInstitutionBySubdomain(subdomain);
+              if (activeInst && mounted) {
+                setCurrentInstitution(activeInst);
+                document.title = `GESTÃO 360 · ${activeInst.name}`;
+              } else {
+                console.warn(`Subdomínio '${subdomain}' não encontrado no banco de dados.`);
+              }
+            }
+          }
+        } catch (err) {
+          console.error('[Bootstrap] Erro ao resolver instituição:', err);
         }
-      } catch (err) {
-        console.error('[Bootstrap] Erro ao resolver instituição:', err);
-      }
+      };
 
       const handleAuthSession = async (session: any, resolvedInst: Institution | null, isSaaSAdmin: boolean, event?: string) => {
         if (session?.user?.email) {
-          // Prevenção de deadlocks e loop recursivo: evitamos chamadas ao Supabase
-          // em eventos secundários (ex: alteração de senha 'USER_UPDATED' ou refresh de token).
-          if (event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED') {
-            console.log('[Auth] Ignorando recarregamento de perfil no banco para o evento:', event);
+          if (event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED') return;
+
+          const dedupeKey = `${session.user.id}:${resolvedInst?.id || ''}:${isSaaSAdmin ? '1' : '0'}`;
+          if (lastHandledAuthKey === dedupeKey && (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')) {
             return;
           }
+          lastHandledAuthKey = dedupeKey;
 
           const configuredSuperAdminEmail = (import.meta.env.VITE_SUPER_ADMIN_EMAIL || '').toLowerCase().trim();
           const isJwtSuperAdmin =
@@ -241,16 +244,15 @@ export default function App() {
             const { data, error } = await supabase.from('admin_users').select('*').eq('email', session.user.email).maybeSingle();
 
             if (error) {
+              lastHandledAuthKey = '';
               console.error('[Auth] Erro ao carregar perfil do usuário no banco:', error);
               showToast('Erro de conexão ao carregar perfil. Verifique sua rede.', 'error');
-              // Mantém o estado atual, mas não chama signOut para evitar deslogar em caso de erro temporário
               setIsAuthenticated(false);
               setCurrentUser(null);
               return;
             }
 
             if (data) {
-              // Bloqueio de Segurança para o Portal SaaS (Subdomínio 'admin')
               if (isSaaSAdmin && data.role !== 'Super Admin') {
                 showToast('Acesso restrito para Super Administradores da plataforma.', 'error');
                 localStorage.removeItem('gestao360_confirmed_login');
@@ -261,7 +263,6 @@ export default function App() {
                 return;
               }
 
-              // Bloqueio de Segurança para Prefeitura Municipal
               if (resolvedInst && data.role !== 'Super Admin' && data.institution_id !== resolvedInst.id) {
                 showToast('Acesso não autorizado para esta prefeitura.', 'error');
                 localStorage.removeItem('gestao360_confirmed_login');
@@ -273,18 +274,30 @@ export default function App() {
               }
 
               const hasChangedPassword = sessionStorage.getItem('password_changed') === 'true';
-              console.log('[Auth] User loaded:', data.email, 'last_login:', data.last_login, 'event:', event, 'hasChangedPassword:', hasChangedPassword);
-
               setCurrentUser({ ...data, lastLogin: data.last_login } as AdminUser);
               setIsAuthenticated(true);
 
-              // Se o usuário já mudou a senha nesta sessão ou o evento é de atualização, ignora o estado 'Nunca' defasado (Race Condition fix)
               if (data.last_login === 'Nunca' && !hasChangedPassword && event !== 'USER_UPDATED') {
-                console.log('[Auth] First login detected. Opening ChangePasswordModal.');
                 setIsChangingPassword(true);
                 setForcePasswordChange(true);
               }
             } else {
+              // Alunos e professores autenticados no Portal da Educação não pertencem a admin_users
+              const emailLower = session.user.email.toLowerCase();
+              const portalRole = session.user?.user_metadata?.portal_role;
+              const isEducationPortalUser =
+                emailLower.endsWith('@alunos.gestao360.app') ||
+                portalRole === 'student' ||
+                portalRole === 'teacher' ||
+                /^\/(educacao|familia|pais|cmei|transporte|votacao)(\/|$)/i.test(window.location.pathname);
+
+              if (isEducationPortalUser) {
+                setIsAuthenticated(false);
+                setCurrentUser(null);
+                return;
+              }
+
+              lastHandledAuthKey = '';
               console.warn('[Auth] Usuário autenticado não encontrado na tabela admin_users.');
               showToast('Seu usuário não possui acesso a este sistema.', 'error');
               sessionStorage.removeItem('gestao360_confirmed_login');
@@ -294,12 +307,12 @@ export default function App() {
             }
           }
         } else {
+          lastHandledAuthKey = '';
           setIsAuthenticated(false);
           setCurrentUser(null);
         }
       };
 
-      // Se for sessão de demonstração salva
       if (typeof window !== 'undefined' && localStorage.getItem('gestao360_demo_session') === 'true') {
         setDemoEnvironment(true);
         setCurrentUser(DEMO_USER);
@@ -316,21 +329,23 @@ export default function App() {
         }
       };
 
+      // Resolve instituição e sessão inicial em paralelo para reduzir tempo de carregamento
+      const sessionPromise = supabase.auth.getSession().catch(() => ({ data: { session: null } }));
       await Promise.race([
-        checkSession(),
+        (async () => {
+          const [, sessionRes] = await Promise.all([resolveInstitution(), sessionPromise]);
+          await handleAuthSession(sessionRes?.data?.session ?? null, activeInst, isSaaS, 'INITIAL_SESSION');
+        })(),
         new Promise<void>((resolve) => setTimeout(resolve, 4000)),
       ]);
 
       const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-        // Executamos no próximo tick para desempilhar a execução e evitar deadlocks internos do cliente Supabase
         setTimeout(async () => {
           await handleAuthSession(session, activeInst, isSaaS, event);
         }, 0);
       });
 
-      // Tenta re-checar a sessão caso o navegador volte a ficar online (útil para dispositivos móveis)
       const handleOnline = () => {
-        console.log('[Auth] Conexão restaurada. Re-verificando sessão...');
         checkSession();
       };
       window.addEventListener('online', handleOnline);
@@ -388,7 +403,7 @@ export default function App() {
   const [pendingReportsCount, setPendingReportsCount] = React.useState(0);
 
   React.useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !canAccessView(currentUser, currentInstitution, 'meio_ambiente')) return;
 
     const fetchPendingReportsCount = async () => {
       try {
@@ -399,7 +414,6 @@ export default function App() {
           .eq('institution_id', currentInstitution?.id || '');
 
         if (error) {
-          // Fallback seguro caso a coluna institution_id ainda não exista no banco
           const resFallback = await supabase
             .from('meio_ambiente_denuncias')
             .select('*', { count: 'exact', head: true })
@@ -426,7 +440,7 @@ export default function App() {
     return () => {
       reportsSub.unsubscribe();
     };
-  }, [isAuthenticated, currentInstitution?.id]);
+  }, [isAuthenticated, currentInstitution, currentUser]);
 
   React.useEffect(() => {
     // Busca pública das prefeituras oficiais para exibir na Landing Page
@@ -450,199 +464,156 @@ export default function App() {
     fetchPublicInstitutions();
   }, []);
 
+  const loadedHeavyRef = React.useRef<{ instKey: string; patrimonio: boolean; docs: boolean; users: boolean }>({
+    instKey: '',
+    patrimonio: false,
+    docs: false,
+    users: false,
+  });
+
+  const fetchPaginatedTable = React.useCallback(async (table: string, applyFilters?: (q: any) => any) => {
+    let allData: any[] = [];
+    let from = 0;
+    let to = 999;
+    let hasMore = true;
+
+    while (hasMore) {
+      let q = supabase.from(table).select('*').range(from, to);
+      if (applyFilters) q = applyFilters(q);
+
+      const { data, error } = await q;
+      if (error || !data) {
+        console.error(`Erro ao buscar ${table}:`, error);
+        break;
+      }
+
+      allData = [...allData, ...data];
+      if (data.length < 1000) {
+        hasMore = false;
+      } else {
+        from += 1000;
+        to += 1000;
+      }
+    }
+    return { data: allData };
+  }, []);
+
   React.useEffect(() => {
     if (!isAuthenticated) return;
+    const instKey = `${currentInstitution?.id || 'global'}:${currentUser?.id || ''}`;
+    loadedHeavyRef.current = { instKey, patrimonio: false, docs: false, users: false };
 
-    const fetchGlobalData = async () => {
+    const fetchCoreData = async () => {
       try {
-        const fetchPaginated = async (table: string, applyFilters?: (q: any) => any) => {
-          let allData: any[] = [];
-          let from = 0;
-          let to = 999;
-          let hasMore = true;
+        const corePromises = [
+          fetchPaginatedTable('orders', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q),
+          fetchPaginatedTable('controls', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q),
+          fetchPaginatedTable('departments', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q),
+        ];
+        if (currentUser?.role === 'Super Admin') {
+          corePromises.push(fetchPaginatedTable('institutions'));
+        }
 
-          while (hasMore) {
-            let q = supabase.from(table).select('*').range(from, to);
-            if (applyFilters) q = applyFilters(q);
-
-            const { data, error } = await q;
-            if (error || !data) {
-              console.error(`Erro ao buscar ${table}:`, error);
-              break;
-            }
-
-            allData = [...allData, ...data];
-            if (data.length < 1000) {
-              hasMore = false;
-            } else {
-              from += 1000;
-              to += 1000;
-            }
-          }
-          return { data: allData };
-        };
-
-        const [
-          { data: users },
-          { data: docs },
-          { data: ords },
-          { data: ctrls },
-          { data: insts },
-          { data: pats },
-          { data: depts }
-        ] = await Promise.all([
-          fetchPaginated('admin_users', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q),
-          fetchPaginated('documents', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q),
-          fetchPaginated('orders', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q),
-          fetchPaginated('controls', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q),
-          fetchPaginated('institutions', q => {
-            if (currentInstitution && currentUser?.role !== 'Super Admin') {
-              return q.eq('id', currentInstitution.id);
-            }
-            return q;
-          }),
-          fetchPaginated('patrimonio', q => {
-            let query = q.order('created_at', { ascending: false });
-            if (currentInstitution) query = query.eq('institution_id', currentInstitution.id);
-            return query;
-          }),
-          fetchPaginated('departments', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q)
-        ]);
-
+        const results = await Promise.all(corePromises);
+        const ords = results[0].data;
+        const ctrls = results[1].data;
+        const depts = results[2].data;
+        const insts = results[3]?.data;
         const isDemo = isDemoEnvironment(currentInstitution);
 
-        if (users && users.length > 0) {
-          setAdminUsers(users.map(u => ({ ...u, lastLogin: u.last_login } as AdminUser)));
-        } else if (isDemo) {
-          setAdminUsers(MOCK_USERS);
-        } else {
-          setAdminUsers([]);
-        }
-
-        // Doc Records
-        const demoDoc = localStorage.getItem('gestao360_demo_doc_records');
-        if (isDemo && demoDoc && (!docs || docs.length === 0)) {
-          try { setDocRecords(JSON.parse(demoDoc)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else if (docs) {
-          setDocRecords(docs.map(d => ({ ...d, dateCreated: d.date_created } as DocumentRecord)));
-        } else {
-          setDocRecords([]);
-        }
-
-        // Orders
         const demoOrd = localStorage.getItem('gestao360_demo_orders');
         if (isDemo && demoOrd && (!ords || ords.length === 0)) {
-          try { setOrders(JSON.parse(demoOrd)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else if (ords) {
-          setOrders(ords.map(o => ({ ...o, dateRequested: o.date_requested, quotationNumber: o.quotation_number, winningSupplier: o.winning_supplier } as OrderItem)));
+          try { setOrders(JSON.parse(demoOrd)); } catch (caughtErr) { bestEffort('JSON local inválido', caughtErr); }
         } else {
-          setOrders([]);
+          setOrders((ords || []).map(o => ({ ...o, dateRequested: o.date_requested, quotationNumber: o.quotation_number, winningSupplier: o.winning_supplier } as OrderItem)));
         }
 
-        // Controls
         const demoCtrl = localStorage.getItem('gestao360_demo_controls');
         if (isDemo && demoCtrl && (!ctrls || ctrls.length === 0)) {
-          try { setControls(JSON.parse(demoCtrl)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else if (ctrls) {
-          setControls(ctrls as CheckItem[]);
+          try { setControls(JSON.parse(demoCtrl)); } catch (caughtErr) { bestEffort('JSON local inválido', caughtErr); }
         } else {
-          setControls([]);
+          setControls((ctrls || []) as CheckItem[]);
         }
 
         if (insts) setInstitutions(insts as Institution[]);
         if (depts) setDepartments(depts as Department[]);
-
-        // Patrimonio
-        const demoPat = localStorage.getItem('gestao360_demo_patrimonio');
-        if (isDemo && demoPat && (!pats || pats.length === 0)) {
-          try { setPatrimonioItems(JSON.parse(demoPat)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else if (pats) {
-          setPatrimonioItems(pats.map(p => mapDbRowToPatrimonioItem(p)));
-        } else {
-          setPatrimonioItems([]);
-        }
       } catch (err) {
         console.error('Erro ao buscar dados do Supabase:', err);
-        if (isDemoEnvironment(currentInstitution)) {
-          const demoPat = localStorage.getItem('gestao360_demo_patrimonio');
-          if (demoPat) { try { setPatrimonioItems(JSON.parse(demoPat)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); } }
-          const demoOrd = localStorage.getItem('gestao360_demo_orders');
-          if (demoOrd) { try { setOrders(JSON.parse(demoOrd)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); } }
-          const demoCtrl = localStorage.getItem('gestao360_demo_controls');
-          if (demoCtrl) { try { setControls(JSON.parse(demoCtrl)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); } }
-          const demoDoc = localStorage.getItem('gestao360_demo_doc_records');
-          if (demoDoc) { try { setDocRecords(JSON.parse(demoDoc)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); } }
-        }
       }
     };
 
-    fetchGlobalData();
+    fetchCoreData();
 
     const handleReload = (e: any) => {
       const moduleKey = e.detail?.moduleKey || e.detail?.module;
-
-      const loadLocalPatrimonio = () => {
-        const stored = localStorage.getItem('gestao360_demo_patrimonio');
-        if (stored) {
-          try { setPatrimonioItems(JSON.parse(stored)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else {
-          setPatrimonioItems([]);
-        }
-      };
-
-      const loadLocalOrders = () => {
-        const stored = localStorage.getItem('gestao360_demo_orders');
-        if (stored) {
-          try { setOrders(JSON.parse(stored)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else {
-          setOrders([]);
-        }
-      };
-
-      const loadLocalControls = () => {
-        const stored = localStorage.getItem('gestao360_demo_controls');
-        if (stored) {
-          try { setControls(JSON.parse(stored)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else {
-          setControls([]);
-        }
-      };
-
-      const loadLocalDocRecords = () => {
-        const stored = localStorage.getItem('gestao360_demo_doc_records');
-        if (stored) {
-          try { setDocRecords(JSON.parse(stored)); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-        } else {
-          setDocRecords([]);
-        }
-      };
-
       if (!moduleKey || moduleKey === 'all' || moduleKey === 'home' || moduleKey === 'mayor') {
-        loadLocalPatrimonio();
-        loadLocalOrders();
-        loadLocalControls();
-        loadLocalDocRecords();
-        fetchGlobalData();
+        loadedHeavyRef.current = { instKey, patrimonio: false, docs: false, users: false };
+        fetchCoreData();
       } else if (moduleKey === 'patrimonio') {
-        loadLocalPatrimonio();
-      } else if (moduleKey === 'orders') {
-        loadLocalOrders();
-      } else if (moduleKey === 'controls') {
-        loadLocalControls();
+        loadedHeavyRef.current.patrimonio = false;
       } else if (moduleKey === 'doc_records' || moduleKey === 'doc_numbers') {
-        loadLocalDocRecords();
+        loadedHeavyRef.current.docs = false;
       }
     };
     window.addEventListener('gestao360:reload-module', handleReload);
-    const handleDeptsUpdated = () => {
-      fetchGlobalData();
-    };
-    window.addEventListener('gestao360:departments-updated', handleDeptsUpdated);
+    window.addEventListener('gestao360:departments-updated', fetchCoreData);
     return () => {
       window.removeEventListener('gestao360:reload-module', handleReload);
-      window.removeEventListener('gestao360:departments-updated', handleDeptsUpdated);
+      window.removeEventListener('gestao360:departments-updated', fetchCoreData);
     };
-  }, [isAuthenticated, currentInstitution, currentUser?.id]);
+  }, [isAuthenticated, currentInstitution, currentUser?.id, currentUser?.role, fetchPaginatedTable]);
+
+  // Carregamento sob demanda de tabelas pesadas (evita baixar milhares de linhas no login)
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    const isDemo = isDemoEnvironment(currentInstitution);
+
+    const needsPatrimonio = isSuperAdminPortal || activeView === 'patrimonio' || activeView === 'reports';
+    if (needsPatrimonio && !loadedHeavyRef.current.patrimonio) {
+      loadedHeavyRef.current.patrimonio = true;
+      fetchPaginatedTable('patrimonio', q => {
+        let query = q.order('created_at', { ascending: false });
+        if (currentInstitution) query = query.eq('institution_id', currentInstitution.id);
+        return query;
+      }).then(({ data: pats }) => {
+        const demoPat = localStorage.getItem('gestao360_demo_patrimonio');
+        if (isDemo && demoPat && (!pats || pats.length === 0)) {
+          try { setPatrimonioItems(JSON.parse(demoPat)); } catch (caughtErr) { bestEffort('JSON local inválido', caughtErr); }
+        } else {
+          setPatrimonioItems((pats || []).map(p => mapDbRowToPatrimonioItem(p)));
+        }
+      });
+    }
+
+    const needsUsers = isSuperAdminPortal || activeView === 'settings';
+    if (needsUsers && !loadedHeavyRef.current.users) {
+      loadedHeavyRef.current.users = true;
+      fetchPaginatedTable('admin_users', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q)
+        .then(({ data: users }) => {
+          if (users && users.length > 0) {
+            setAdminUsers(users.map(u => ({ ...u, lastLogin: u.last_login } as AdminUser)));
+          } else if (isDemo) {
+            setAdminUsers(MOCK_USERS);
+          } else {
+            setAdminUsers([]);
+          }
+        });
+    }
+
+    const needsDocs = activeView === 'doc_numbers';
+    if (needsDocs && !loadedHeavyRef.current.docs) {
+      loadedHeavyRef.current.docs = true;
+      fetchPaginatedTable('documents', q => currentInstitution ? q.eq('institution_id', currentInstitution.id) : q)
+        .then(({ data: docs }) => {
+          const demoDoc = localStorage.getItem('gestao360_demo_doc_records');
+          if (isDemo && demoDoc && (!docs || docs.length === 0)) {
+            try { setDocRecords(JSON.parse(demoDoc)); } catch (caughtErr) { bestEffort('JSON local inválido', caughtErr); }
+          } else {
+            setDocRecords((docs || []).map(d => ({ ...d, dateCreated: d.date_created } as DocumentRecord)));
+          }
+        });
+    }
+  }, [isAuthenticated, isSuperAdminPortal, activeView, currentInstitution, fetchPaginatedTable]);
   const [protocols, setProtocols] = React.useState<Protocol[]>([]);
   const [editingControl, setEditingControl] = React.useState<CheckItem | null>(null);
   const [viewingControl, setViewingControl] = React.useState<CheckItem | null>(null);
