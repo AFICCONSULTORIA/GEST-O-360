@@ -698,29 +698,24 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
   };
 
   // Carregar dados reais (Veículos, Ordens, Motoristas e Postos)
+  const resolvedInstitutionId = currentInstitution?.id || currentUser?.institution_id || 'inst_1';
   const loadData = async (isSilent: boolean = false) => {
     if (!isSilent) setLoading(true);
     try {
-      const instId = currentInstitution?.id || currentUser?.institution_id || 'inst_1';
-
-      const [vehList, ordList, drvList, staList, bclassList, bPrices, remoteLogs] = await Promise.all([
-        getFleetVehicles(undefined, instId),
-        getFuelSupplyOrders({ institutionId: instId }),
-        getFleetDrivers({ institutionId: instId }),
-        getFleetFuelStations({ institutionId: instId }),
-        getFleetBudgetClassifications(instId),
-        getBiddedFuelPricesFromSupabase(instId),
-        getFleetFuelAuditLogsFromSupabase(instId)
+      const instId = resolvedInstitutionId;
+      const [rVeh, rOrd, rDrv, rSta, rBc, rPr, rLog] = await Promise.allSettled([
+        getFleetVehicles(undefined, instId), getFuelSupplyOrders({ institutionId: instId }),
+        getFleetDrivers({ institutionId: instId }), getFleetFuelStations({ institutionId: instId }),
+        getFleetBudgetClassifications(instId), getBiddedFuelPricesFromSupabase(instId), getFleetFuelAuditLogsFromSupabase(instId)
       ]);
-      setVehicles(vehList);
-      setOrders(ordList);
-      setDrivers(drvList);
-      setStations(staList);
-      setBudgetClassifications(bclassList);
-      setAuditLogs(remoteLogs);
-      if (bPrices) {
-        setBiddedPrices(bPrices);
-      }
+      const vehList = rVeh.status === 'fulfilled' ? rVeh.value : vehicles;
+      const ordList = rOrd.status === 'fulfilled' ? rOrd.value : orders;
+      setVehicles(vehList); setOrders(ordList);
+      if (rDrv.status === 'fulfilled') setDrivers(rDrv.value);
+      if (rSta.status === 'fulfilled') setStations(rSta.value);
+      if (rBc.status === 'fulfilled') setBudgetClassifications(rBc.value);
+      if (rLog.status === 'fulfilled') setAuditLogs(rLog.value);
+      if (rPr.status === 'fulfilled' && rPr.value) setBiddedPrices(rPr.value);
 
       // Detectar em tempo real quando o abastecimento é feito no posto e recebe as fotos da bomba e odômetro
       ordList.forEach(ord => {
@@ -1201,10 +1196,10 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       )
       .subscribe();
 
-    // 4. Polling seguro em segundo plano a cada 4 segundos
+    // 4. Polling seguro em segundo plano a cada 30 segundos (Realtime + BroadcastChannel cobrem atualizações instantâneas)
     const interval = setInterval(() => {
       loadData(true);
-    }, 4000);
+    }, 30000);
 
     return () => {
       window.removeEventListener('gestao360_fuel_order_updated', handleLocalUpdate);
@@ -1212,7 +1207,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       supabase.removeChannel(channel);
       clearInterval(interval);
     };
-  }, []);
+  }, [resolvedInstitutionId]);
 
   // Veículo selecionado na emissão de ordem
   const selectedVehicleForNewOrder = useMemo(() => {

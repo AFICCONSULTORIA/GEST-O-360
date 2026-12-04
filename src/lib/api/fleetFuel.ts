@@ -757,38 +757,29 @@ export async function getFuelSupplyOrders(filters?: {
   institutionId?: string;
 }): Promise<FuelSupplyOrder[]> {
   try {
-    const buildQuery = (client: any) => {
-      let q = client.from('fuel_supply_orders').select(`
-        *,
-        vehicle:fleet_vehicles(*)
-      `);
-      if (filters?.institutionId) {
-        q = q.eq('institution_id', filters.institutionId);
-      }
-      if (filters?.status && filters.status !== 'all') {
-        q = q.eq('status', filters.status);
-      }
-      if (filters?.onlyAnomalies) {
-        q = q.eq('is_anomaly', true);
-      }
+    const buildQuery = (client: any, selectCols = '*, vehicle:fleet_vehicles(*)') => {
+      let q = client.from('fuel_supply_orders').select(selectCols);
+      if (filters?.institutionId) q = q.eq('institution_id', filters.institutionId);
+      if (filters?.status && filters.status !== 'all') q = q.eq('status', filters.status);
+      if (filters?.onlyAnomalies) q = q.eq('is_anomaly', true);
       return q.order('created_at', { ascending: false }).range(0, 4999);
     };
 
     let { data, error } = await buildQuery(supabase);
     if (error) {
-      console.warn('[FleetFuel] Erro com cliente padrão ao buscar ordens, tentando com supabaseAnon:', error);
-      const retryAnon = await buildQuery(supabaseAnon);
-      if (!retryAnon.error && retryAnon.data) {
-        data = retryAnon.data;
-        error = null;
+      console.warn('[FleetFuel] Erro com cliente padrão ao buscar ordens, tentando fallback:', error);
+      const retryPlain = await buildQuery(supabase, '*');
+      if (!retryPlain.error && retryPlain.data) { data = retryPlain.data; error = null; }
+      else {
+        const retryAnon = await buildQuery(supabaseAnon);
+        if (!retryAnon.error && retryAnon.data) { data = retryAnon.data; error = null; }
       }
     }
 
     if (!error && data) {
-      // Carregar em paralelo mapa de dotações/fichas e o catálogo de fichas orçamentárias da nuvem
       const [remoteBudgetMap, allBudgets] = await Promise.all([
-        getFuelOrderBudgetsFromSupabase(filters?.institutionId || 'inst_1'),
-        getFleetBudgetClassifications(filters?.institutionId || 'inst_1')
+        getFuelOrderBudgetsFromSupabase(filters?.institutionId || 'inst_1').catch(() => ({} as Record<string, string>)),
+        getFleetBudgetClassifications(filters?.institutionId || 'inst_1').catch(() => [] as FleetBudgetClassification[])
       ]);
       const localOrders = getLocalRealOrders();
       const normalized = (data as FuelSupplyOrder[]).map(ord => {
@@ -843,7 +834,7 @@ export async function getFuelSupplyOrders(filters?: {
           receipt_photo_url: ord.receipt_photo_url || ord.receipt_attachment_url || cached?.receipt_photo_url || cached?.receipt_attachment_url
         };
       });
-      saveLocalRealOrders(normalized);
+      if (normalized.length > 0) saveLocalRealOrders(normalized);
       return normalized;
     }
   } catch (err) {

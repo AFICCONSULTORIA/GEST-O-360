@@ -73,8 +73,20 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     storage: safeAuthStorage
   },
   global: {
-    fetch: (url, options) => {
-      return fetch(url, { ...options, cache: 'no-store' });
+    fetch: async (url, options) => {
+      const resp = await fetch(url, { ...options, cache: 'no-store' });
+      if (resp.status === 401) {
+        try {
+          const text = await resp.clone().text();
+          if (text.includes('JWT issued at future')) {
+            await new Promise((r) => setTimeout(r, 2000));
+            return fetch(url, { ...options, cache: 'no-store' });
+          }
+        } catch {
+          // Segue com a resposta original
+        }
+      }
+      return resp;
     }
   }
 });
@@ -92,8 +104,20 @@ export const supabaseAnon = createClient(supabaseUrl, supabaseAnonKey, {
     storageKey: 'gestao360-public-anon-client'
   },
   global: {
-    fetch: (url, options) => {
-      return fetch(url, { ...options, cache: 'no-store' });
+    fetch: async (url, options) => {
+      const resp = await fetch(url, { ...options, cache: 'no-store' });
+      if (resp.status === 401) {
+        try {
+          const text = await resp.clone().text();
+          if (text.includes('JWT issued at future')) {
+            await new Promise((r) => setTimeout(r, 2000));
+            return fetch(url, { ...options, cache: 'no-store' });
+          }
+        } catch {
+          // Segue com a resposta original
+        }
+      }
+      return resp;
     }
   }
 });

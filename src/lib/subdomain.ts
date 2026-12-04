@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabaseAnon } from './supabase';
 import { Institution } from '../types';
 
 const RESERVED_PATH_PREFIXES = new Set([
@@ -224,7 +224,7 @@ export const fetchInstitutionByCustomDomain = async (
   const withWwwHost = cleanHost.startsWith('www.') ? cleanHost : `www.${cleanHost}`;
 
   try {
-    const { data, error } = await supabase.from('institutions').select('*');
+    const { data, error } = await supabaseAnon.from('institutions').select('*');
     if (error || !data) return null;
 
     const matched = (data as Institution[]).find((inst) => {
@@ -262,7 +262,7 @@ export const fetchInstitutionBySubdomain = async (subdomain: string): Promise<In
   const cleanSubdomain = subdomain.toLowerCase().trim();
 
   try {
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAnon
       .from('institutions')
       .select('*')
       .or(`subdomain.ilike.${cleanSubdomain},id.eq.${cleanSubdomain}`)
