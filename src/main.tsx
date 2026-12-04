@@ -22,6 +22,34 @@ window.addEventListener('appinstalled', () => {
   window.__deferredInstallPrompt = undefined;
 });
 
+// Recuperação automática após novo deploy na Vercel quando o browser/PWA ainda aponta para chunks antigos
+const reloadOnceOnStaleChunk = () => {
+  try {
+    const key = 'gestao360_stale_chunk_reload_at';
+    const last = Number(sessionStorage.getItem(key) || '0');
+    if (Date.now() - last < 30_000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    // sessionStorage indisponível — segue com reload único
+  }
+  window.location.reload();
+};
+
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  reloadOnceOnStaleChunk();
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  const msg = String((event.reason as { message?: string } | undefined)?.message || event.reason || '');
+  if (
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed')
+  ) {
+    reloadOnceOnStaleChunk();
+  }
+});
+
 const ModuleFallback = () => (
   <div className="min-h-dvh bg-[#F9F9F8] dark:bg-neutral-950 flex flex-col items-center justify-center p-6 text-center">
     <div className="w-10 h-10 border-4 border-neutral-900/10 dark:border-white/10 border-t-neutral-900 dark:border-t-white rounded-full animate-spin mb-3" />
