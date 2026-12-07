@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { AdminUser, Institution } from '../../types';
 import { showToast } from '../../components/ui/Toast';
 import {
+  createDriveFolder,
   DriveFileRecord,
   DriveFolderRecord,
   updateDriveFile,
@@ -15,7 +16,8 @@ import { MoveItemsModal } from './components/MoveItemsModal';
 import { ArquivoSidebar } from './components/ArquivoSidebar';
 import { ArquivoExplorerView } from './components/ArquivoExplorerView';
 import { ArquivoEditView } from './components/ArquivoEditView';
-import { ArquivoUploadView } from './components/ArquivoUploadView';
+import { ArquivoUploadView, BatchUploadProgress } from './components/ArquivoUploadView';
+import { QueuedUploadFile } from './lib/dropEntries';
 import { ArquivoAuditView } from './components/ArquivoAuditView';
 import { useDriveData } from './hooks/useDriveData';
 import { useDriveActions } from './hooks/useDriveActions';
@@ -90,7 +92,8 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   const [moveKeys, setMoveKeys] = useState<ItemKey[] | null>(null);
   const [deleteFileTarget, setDeleteFileTarget] = useState<DriveFileRecord | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [batchProgress, setBatchProgress] = useState<BatchUploadProgress | null>(null);
+  const [pendingUploadFiles, setPendingUploadFiles] = useState<QueuedUploadFile[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const recordLog = useCallback(
@@ -394,8 +397,37 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
     showToast(`Versão v${versionNumber} restaurada como v${nextVer}.`, 'success');
   };
 
+  const handleOpenUpload = useCallback(
+    (initialFiles?: QueuedUploadFile[], targetFolderId?: string | null) => {
+      if (targetFolderId !== undefined) {
+        setSidebarFilter('home');
+        setCurrentFolderId(targetFolderId);
+      }
+      setPendingUploadFiles(initialFiles && initialFiles.length > 0 ? initialFiles : []);
+      setScreen('upload');
+    },
+    []
+  );
+
+  const handleDropFileOnFolder = useCallback(
+    async (fileId: string, targetFolderId: string | null) => {
+      const targetFile = actions.filesById.get(fileId);
+      if (!targetFile) return;
+      if ((targetFile.folder_id || null) === targetFolderId) return;
+      const ok = await actions.moveItems([fileKey(fileId)], targetFolderId);
+      if (ok) {
+        const destName = targetFolderId
+          ? actions.folderIndex.get(targetFolderId)?.name || 'pasta'
+          : 'Raiz do Arquivo Municipal';
+        const meta = getFileExtendedMeta(institutionId, targetFile, currentFolder?.name);
+        recordLog('Editou', targetFile, meta.protocol, `Movido via arrastar-e-soltar para ${destName}`);
+      }
+    },
+    [actions, currentFolder?.name, institutionId, recordLog]
+  );
+
   const handleSubmitUpload = async (params: {
-    file: File;
+    items: QueuedUploadFile[];
     title: string;
     status: 'Rascunho' | 'Publicado' | 'Em edição' | 'Em revisão' | 'Assinado';
     meta: Omit<FileExtendedMeta, 'lockedBy' | 'lockedAt' | 'versions'>;
@@ -404,46 +436,152 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
       showToast('Configure as credenciais OAuth do Google Drive antes de enviar arquivos.', 'error');
       return;
     }
+    if (params.items.length === 0) return;
+
     setUploading(true);
-    setUploadProgress(10);
+    const folderCache = new Map<string, string>();
+    for (const f of folders) {
+      const key = `${f.parent_id || 'root'}::${f.name.trim().toLowerCase()}`;
+      folderCache.set(key, f.id);
+    }
+
+    const ensureFolderPath = async (
+      baseFolderId: string | null,
+      segments: string[]
+    ): Promise<string | null> => {
+      let parentId = baseFolderId;
+      for (const rawSeg of segments) {
+        const seg = rawSeg.trim();
+        if (!seg) continue;
+        const cacheKey = `${parentId || 'root'}::${seg.toLowerCase()}`;
+        const existingId = folderCache.get(cacheKey);
+        if (existingId) {
+          parentId = existingId;
+          continue;
+        }
+        const created = await createDriveFolder({
+          institutionId,
+          institutionName,
+          name: seg,
+          parentId,
+          color: 'blue',
+          createdByName: userName,
+        });
+        folderCache.set(cacheKey, created.id);
+        setFolders((prev) => [...prev, created]);
+        parentId = created.id;
+      }
+      return parentId;
+    };
+
+    let successCount = 0;
+    let errorCount = 0;
+    let lastUploadedId: string | null = null;
+    const nowTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
     try {
-      const fullMeta: FileExtendedMeta = {
-        ...params.meta,
-        lockedBy: null,
-        lockedAt: null,
-        versions: [
-          {
-            version: 1,
-            author: userName,
-            createdAt: `Hoje, ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
-            reason: 'Envio inicial classificado no Arquivo Municipal',
-          },
-        ],
-      };
-      const uploaded = await uploadDriveFile({
-        file: params.file,
-        institutionId,
-        institutionName,
-        folderId: currentFolderId,
-        description: params.title,
-        tags: buildTagsFromMeta(fullMeta),
-        uploadedByName: userName,
-        onProgress: (loaded, total) => {
-          if (total > 0) setUploadProgress(Math.round((loaded / total) * 100));
-        },
-      });
-      setFiles((prev) => [uploaded, ...prev]);
-      saveFileExtendedMeta(institutionId, uploaded.id, fullMeta);
+      for (let i = 0; i < params.items.length; i += 1) {
+        const item = params.items[i];
+        setBatchProgress({
+          currentIndex: i,
+          total: params.items.length,
+          currentFileName: item.file.name,
+          filePercent: 10,
+        });
+
+        try {
+          const destFolderId =
+            item.folderSegments.length > 0
+              ? await ensureFolderPath(currentFolderId, item.folderSegments)
+              : currentFolderId;
+
+          const itemProtocol =
+            i === 0
+              ? params.meta.protocol
+              : generateProtocolNumber(
+                  `${item.relativePath}-${Date.now()}-${i}`,
+                  item.folderSegments[item.folderSegments.length - 1] || currentFolder?.name
+                );
+
+          const fullMeta: FileExtendedMeta = {
+            ...params.meta,
+            protocol: itemProtocol,
+            lockedBy: null,
+            lockedAt: null,
+            versions: [
+              {
+                version: 1,
+                author: userName,
+                createdAt: `Hoje, ${nowTime}`,
+                reason:
+                  item.folderSegments.length > 0
+                    ? `Envio em lote (pasta ${item.folderSegments.join('/')})`
+                    : 'Envio inicial classificado no Arquivo Municipal',
+              },
+            ],
+          };
+
+          const uploaded = await uploadDriveFile({
+            file: item.file,
+            institutionId,
+            institutionName,
+            folderId: destFolderId,
+            description: params.title || item.file.name.replace(/\.[^.]+$/, ''),
+            tags: buildTagsFromMeta(fullMeta),
+            uploadedByName: userName,
+            onProgress: (loaded, total) => {
+              if (total > 0) {
+                setBatchProgress({
+                  currentIndex: i,
+                  total: params.items.length,
+                  currentFileName: item.file.name,
+                  filePercent: Math.round((loaded / total) * 100),
+                });
+              }
+            },
+          });
+
+          setFiles((prev) => [uploaded, ...prev]);
+          saveFileExtendedMeta(institutionId, uploaded.id, fullMeta);
+          lastUploadedId = uploaded.id;
+          successCount += 1;
+          recordLog(
+            'Criou',
+            uploaded,
+            fullMeta.protocol,
+            `Envio v1 · ${fullMeta.access} (${fullMeta.status})`
+          );
+        } catch (itemErr: unknown) {
+          errorCount += 1;
+          console.warn(`[ArquivoMunicipal] Falha ao enviar ${item.file.name}:`, itemErr);
+        }
+      }
+
       setMetaVersion((v) => v + 1);
-      setSelectedFileId(uploaded.id);
-      recordLog('Criou', uploaded, fullMeta.protocol, `Envio v1 · ${fullMeta.access} (${fullMeta.status})`);
-      showToast(`Arquivo "${uploaded.file_name}" enviado com protocolo ${fullMeta.protocol}.`, 'success');
-      setScreen('explorer');
-    } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Erro ao enviar arquivo.', 'error');
+      if (lastUploadedId) setSelectedFileId(lastUploadedId);
+
+      if (successCount > 0 && errorCount === 0) {
+        showToast(
+          successCount === 1
+            ? 'Arquivo enviado e registrado com sucesso!'
+            : `${successCount} arquivos enviados com sucesso!`,
+          'success'
+        );
+        setPendingUploadFiles([]);
+        setScreen('explorer');
+      } else if (successCount > 0) {
+        showToast(
+          `${successCount} arquivo(s) enviados e ${errorCount} com erro.`,
+          'info'
+        );
+        setPendingUploadFiles([]);
+        setScreen('explorer');
+      } else {
+        showToast('Não foi possível enviar os arquivos selecionados.', 'error');
+      }
     } finally {
       setUploading(false);
-      setUploadProgress(0);
+      setBatchProgress(null);
     }
   };
 
@@ -485,6 +623,12 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             trashCount={trashCount}
             onSelectFilter={handleSelectSidebarFilter}
             onSelectFolder={handleSelectFolder}
+            onDropFileOnFolder={(fileId, targetFolderId) => {
+              void handleDropFileOnFolder(fileId, targetFolderId);
+            }}
+            onDropExternalOnFolder={(items, targetFolderId) => {
+              handleOpenUpload(items, targetFolderId);
+            }}
             onOpenAudit={() => {
               setAuditSearch('');
               setScreen('audit');
@@ -509,7 +653,10 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             onSelectFolder={handleSelectFolder}
             onSelectFile={setSelectedFileId}
             onOpenNewFolder={() => setFolderModalOpen(true)}
-            onOpenUpload={() => setScreen('upload')}
+            onOpenUpload={(initial) => handleOpenUpload(initial)}
+            onDropFileOnFolder={(fileId, targetFolderId) => {
+              void handleDropFileOnFolder(fileId, targetFolderId);
+            }}
             onOpenPreview={handleOpenPreview}
             onDownload={(f) => {
               void handleDownload(f);
@@ -557,9 +704,13 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             folderName={currentFolder?.name || 'Arquivo Municipal'}
             folderPathLabel={drivePathLabel}
             existingFiles={visibleFiles.map((v) => v.file)}
+            initialFiles={pendingUploadFiles}
             uploading={uploading}
-            progressPercent={uploadProgress}
-            onCancel={() => setScreen('explorer')}
+            batchProgress={batchProgress}
+            onCancel={() => {
+              setPendingUploadFiles([]);
+              setScreen('explorer');
+            }}
             onSubmitUpload={handleSubmitUpload}
           />
         </div>

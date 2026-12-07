@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Edit3,
   Folder,
   FolderPlus,
+  FolderUp,
+  GripVertical,
   Lock,
   MoveRight,
   RefreshCw,
@@ -11,6 +13,7 @@ import {
   Star,
   Trash2,
   Upload,
+  UploadCloud,
 } from 'lucide-react';
 import { DriveFileRecord, DriveFolderRecord } from '../../../lib/api/driveFiles';
 import {
@@ -23,6 +26,12 @@ import {
   SidebarFilter,
   STATUS_COLORS,
 } from '../lib/arquivoMunicipalMeta';
+import {
+  extractDroppedFiles,
+  extractInputFiles,
+  INTERNAL_FILE_DRAG_MIME,
+  QueuedUploadFile,
+} from '../lib/dropEntries';
 
 interface EnrichedFile {
   file: DriveFileRecord;
@@ -47,7 +56,8 @@ interface ArquivoExplorerViewProps {
   onSelectFolder: (folderId: string | null) => void;
   onSelectFile: (fileId: string) => void;
   onOpenNewFolder: () => void;
-  onOpenUpload: () => void;
+  onOpenUpload: (initialFiles?: QueuedUploadFile[]) => void;
+  onDropFileOnFolder: (fileId: string, targetFolderId: string | null) => void;
   onOpenPreview: (file: DriveFileRecord) => void;
   onDownload: (file: DriveFileRecord) => void;
   onOpenEdit: (file: DriveFileRecord) => void;
@@ -88,6 +98,7 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   onSelectFile,
   onOpenNewFolder,
   onOpenUpload,
+  onDropFileOnFolder,
   onOpenPreview,
   onDownload,
   onOpenEdit,
@@ -103,6 +114,73 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [accessFilter, setAccessFilter] = useState<string>('all');
   const [ownerFilter, setOwnerFilter] = useState<string>('all');
+  const [externalDragActive, setExternalDragActive] = useState(false);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const dragDepthRef = useRef(0);
+  const quickFolderInputRef = useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (quickFolderInputRef.current) {
+      quickFolderInputRef.current.setAttribute('webkitdirectory', '');
+      quickFolderInputRef.current.setAttribute('directory', '');
+    }
+  }, []);
+
+  const isExternalDragEvent = (dt: DataTransfer | null): boolean => {
+    if (!dt) return false;
+    const types = Array.from(dt.types || []);
+    return types.includes('Files') && !types.includes(INTERNAL_FILE_DRAG_MIME);
+  };
+
+  const handleContainerDragEnter = (e: React.DragEvent) => {
+    if (!isExternalDragEvent(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setExternalDragActive(true);
+  };
+
+  const handleContainerDragOver = (e: React.DragEvent) => {
+    if (!isExternalDragEvent(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleContainerDragLeave = (e: React.DragEvent) => {
+    if (!isExternalDragEvent(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setExternalDragActive(false);
+  };
+
+  const handleContainerDrop = async (e: React.DragEvent) => {
+    if (!isExternalDragEvent(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setExternalDragActive(false);
+    const items = await extractDroppedFiles(e.dataTransfer);
+    if (items.length > 0) {
+      onOpenUpload(items);
+    }
+  };
+
+  const handleSubfolderDragOver = (e: React.DragEvent, folderId: string) => {
+    const types = Array.from(e.dataTransfer.types || []);
+    if (types.includes(INTERNAL_FILE_DRAG_MIME)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'move';
+      if (dragOverFolderId !== folderId) setDragOverFolderId(folderId);
+    }
+  };
+
+  const handleSubfolderDrop = (e: React.DragEvent, folderId: string | null) => {
+    const draggedId = e.dataTransfer.getData(INTERNAL_FILE_DRAG_MIME);
+    if (!draggedId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverFolderId(null);
+    onDropFileOnFolder(draggedId, folderId);
+  };
 
   const owners = useMemo(() => {
     const set = new Set<string>();
@@ -141,7 +219,43 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
     : filteredFiles[0] || null;
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col bg-[#EEF1F4] text-[#14202B]">
+    <div
+      onDragEnter={handleContainerDragEnter}
+      onDragOver={handleContainerDragOver}
+      onDragLeave={handleContainerDragLeave}
+      onDrop={(e) => {
+        void handleContainerDrop(e);
+      }}
+      className="relative flex-1 min-w-0 flex flex-col bg-[#EEF1F4] text-[#14202B]"
+    >
+      {externalDragActive && (
+        <div className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-[#14202B]/55 backdrop-blur-[2px] p-6">
+          <div className="bg-white border-2 border-dashed border-[#1F4E9C] rounded-2xl px-10 py-8 shadow-2xl flex flex-col items-center gap-3 text-center max-w-md">
+            <UploadCloud size={40} className="text-[#1F4E9C]" />
+            <p className="m-0 text-lg font-semibold text-[#14202B]">
+              Solte arquivos ou pastas aqui
+            </p>
+            <p className="m-0 text-sm text-[#5B6773]">
+              Eles serão preparados para envio em{' '}
+              <strong className="text-[#14202B]">{currentFolder?.name || 'Arquivo Municipal'}</strong>, mantendo a estrutura de subpastas.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={quickFolderInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) {
+            const items = extractInputFiles(e.target.files);
+            if (items.length > 0) onOpenUpload(items);
+          }
+          e.target.value = '';
+        }}
+      />
       {/* Top Header */}
       <header className="flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3.5 bg-white border-b border-[#DDE3E8]">
         <label className="flex-1 min-w-[260px] flex items-center gap-2.5 border border-[#C9D2DA] rounded-lg px-3.5 h-11 bg-[#F7F9FA] focus-within:border-[#1F4E9C] focus-within:bg-white transition-colors">
@@ -226,11 +340,20 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onOpenUpload}
+                onClick={() => quickFolderInputRef.current?.click()}
+                className="h-11 px-4 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm text-[#14202B] inline-flex items-center gap-2 cursor-pointer"
+                title="Enviar uma pasta inteira mantendo subpastas"
+              >
+                <FolderUp size={15} />
+                <span>Enviar pasta</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenUpload()}
                 className="h-11 px-[18px] bg-[#1F4E9C] hover:bg-[#163A75] text-white rounded-lg text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <Upload size={15} />
-                <span>Enviar arquivo</span>
+                <span>Enviar arquivos</span>
               </button>
             </div>
           </div>
@@ -249,7 +372,15 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                   key={folder.id}
                   type="button"
                   onClick={() => onSelectFolder(folder.id)}
-                  className="px-3 py-2 bg-white border border-[#DDE3E8] hover:border-[#1F4E9C] rounded-lg text-[13px] font-medium text-[#14202B] inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  onDragOver={(e) => handleSubfolderDragOver(e, folder.id)}
+                  onDragLeave={() => setDragOverFolderId((cur) => (cur === folder.id ? null : cur))}
+                  onDrop={(e) => handleSubfolderDrop(e, folder.id)}
+                  className={`px-3 py-2 border rounded-lg text-[13px] font-medium text-[#14202B] inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                    dragOverFolderId === folder.id
+                      ? 'bg-[#EAF1FB] border-[#1F4E9C] ring-2 ring-[#1F4E9C]/30'
+                      : 'bg-white border-[#DDE3E8] hover:border-[#1F4E9C]'
+                  }`}
+                  title={`Abrir ${folder.name} (ou solte um arquivo aqui para mover)`}
                 >
                   <Folder size={15} className="text-[#1F4E9C]" />
                   <span>{folder.name}</span>
@@ -340,7 +471,7 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                   {sidebarFilter !== 'trash' && (
                     <button
                       type="button"
-                      onClick={onOpenUpload}
+                      onClick={() => onOpenUpload()}
                       className="h-10 px-4 bg-[#1F4E9C] text-white rounded-lg text-sm font-semibold cursor-pointer"
                     >
                       Enviar primeiro arquivo
@@ -357,6 +488,11 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                     <button
                       key={file.id}
                       type="button"
+                      draggable={sidebarFilter !== 'trash'}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(INTERNAL_FILE_DRAG_MIME, file.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                      }}
                       onClick={() => onSelectFile(file.id)}
                       onDoubleClick={() => onOpenPreview(file)}
                       className={`grid w-full grid-cols-[minmax(0,3fr)_150px_140px_120px_60px_140px] gap-3 items-center px-4 py-3 border-0 border-b border-[#EEF1F4] text-left text-sm text-[#14202B] min-h-[56px] cursor-pointer transition-colors ${
@@ -364,6 +500,9 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
+                        {sidebarFilter !== 'trash' && (
+                          <GripVertical size={14} className="text-[#9AA5B1] shrink-0 cursor-grab" />
+                        )}
                         <span
                           className="flex-none w-10 text-center text-[10px] font-bold py-1 rounded text-white"
                           style={{ backgroundColor: ext.bg }}

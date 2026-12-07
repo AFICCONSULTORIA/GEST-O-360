@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ArrowLeft, FolderOpen, ShieldCheck, Trash2 } from 'lucide-react';
 import { DriveFolderRecord } from '../../../lib/api/driveFiles';
 import { ArquivoScreen, SidebarFilter } from '../lib/arquivoMunicipalMeta';
+import { extractDroppedFiles, INTERNAL_FILE_DRAG_MIME, QueuedUploadFile } from '../lib/dropEntries';
 
 interface ArquivoSidebarProps {
   institutionName: string;
@@ -13,6 +14,8 @@ interface ArquivoSidebarProps {
   trashCount: number;
   onSelectFilter: (filter: SidebarFilter) => void;
   onSelectFolder: (folderId: string) => void;
+  onDropFileOnFolder?: (fileId: string, targetFolderId: string | null) => void;
+  onDropExternalOnFolder?: (items: QueuedUploadFile[], targetFolderId: string | null) => void;
   onOpenAudit: () => void;
   onExit?: () => void;
 }
@@ -27,9 +30,35 @@ export const ArquivoSidebar: React.FC<ArquivoSidebarProps> = ({
   trashCount,
   onSelectFilter,
   onSelectFolder,
+  onDropFileOnFolder,
+  onDropExternalOnFolder,
   onOpenAudit,
   onExit,
 }) => {
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+
+  const handleFolderDragOver = (e: React.DragEvent, folderKey: string) => {
+    const types = Array.from(e.dataTransfer.types || []);
+    if (types.includes(INTERNAL_FILE_DRAG_MIME) || types.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = types.includes(INTERNAL_FILE_DRAG_MIME) ? 'move' : 'copy';
+      if (dragOverFolderId !== folderKey) setDragOverFolderId(folderKey);
+    }
+  };
+
+  const handleFolderDrop = async (e: React.DragEvent, targetFolderId: string | null) => {
+    e.preventDefault();
+    setDragOverFolderId(null);
+    const draggedFileId = e.dataTransfer.getData(INTERNAL_FILE_DRAG_MIME);
+    if (draggedFileId) {
+      onDropFileOnFolder?.(draggedFileId, targetFolderId);
+      return;
+    }
+    const items = await extractDroppedFiles(e.dataTransfer);
+    if (items.length > 0) {
+      onDropExternalOnFolder?.(items, targetFolderId);
+    }
+  };
   const navBtnClass = (active: boolean) =>
     `w-full text-left px-3 py-2.5 rounded-md text-sm transition-colors flex items-center justify-between gap-2 cursor-pointer ${
       active
@@ -132,10 +161,15 @@ export const ArquivoSidebar: React.FC<ArquivoSidebarProps> = ({
               key={folder.id}
               type="button"
               onClick={() => onSelectFolder(folder.id)}
-              className={navBtnClass(
+              onDragOver={(e) => handleFolderDragOver(e, folder.id)}
+              onDragLeave={() => setDragOverFolderId((cur) => (cur === folder.id ? null : cur))}
+              onDrop={(e) => {
+                void handleFolderDrop(e, folder.id);
+              }}
+              className={`${navBtnClass(
                 activeScreen === 'explorer' && currentFolderId === folder.id
-              )}
-              title={folder.name}
+              )} ${dragOverFolderId === folder.id ? 'ring-2 ring-[#60A5FA] bg-[#24364A]' : ''}`}
+              title={`${folder.name} (arraste arquivos ou pastas para cá)`}
             >
               <span className="truncate">{folder.name}</span>
             </button>
