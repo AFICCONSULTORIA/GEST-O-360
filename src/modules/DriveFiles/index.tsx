@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminUser, Institution } from '../../types';
 import { showToast } from '../../components/ui/Toast';
 import {
@@ -8,7 +8,7 @@ import {
   updateDriveFile,
   uploadDriveFile,
 } from '../../lib/api/driveFiles';
-import { EditFileModal, FolderFormModal } from './components/DriveModals';
+import { DeleteFolderModal, EditFileModal, FolderFormModal } from './components/DriveModals';
 import { DrivePreviewModal } from './components/preview/DrivePreviewModal';
 import { DriveDownloadProgress } from './components/DriveDownloadProgress';
 import { DeleteItemsModal } from './components/DeleteItemsModal';
@@ -19,6 +19,7 @@ import { ArquivoEditView } from './components/ArquivoEditView';
 import { ArquivoUploadView, BatchUploadProgress } from './components/ArquivoUploadView';
 import { QueuedUploadFile } from './lib/dropEntries';
 import { ArquivoAuditView } from './components/ArquivoAuditView';
+import { ArquivoLoadingScreen } from './components/ArquivoLoadingScreen';
 import { useDriveData } from './hooks/useDriveData';
 import { useDriveActions } from './hooks/useDriveActions';
 import { useDrivePreview } from './hooks/useDrivePreview';
@@ -46,18 +47,31 @@ import {
 interface DriveFilesModuleProps {
   currentUser?: AdminUser | null;
   currentInstitution?: Institution | null;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
   onExit?: () => void;
 }
 
 export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   currentUser,
   currentInstitution,
+  darkMode = false,
+  onToggleDarkMode,
   onExit,
 }) => {
   const institutionId = currentInstitution?.id || currentUser?.institution_id || 'inst_1';
   const institutionName = currentInstitution?.name || 'Prefeitura Municipal';
   const userName = currentUser?.name || currentUser?.email || 'Servidor Público';
   const userRoleLabel = currentUser?.role || 'Servidor Municipal';
+  const canManageFolders = useMemo(() => {
+    const role = (currentUser?.role || '').toLowerCase();
+    const perms = currentUser?.permissions || [];
+    return (
+      role.includes('admin') ||
+      perms.includes('drive_files:admin') ||
+      perms.includes('settings')
+    );
+  }, [currentUser?.role, currentUser?.permissions]);
 
   const { files, setFiles, folders, setFolders, status, loading, reload } = useDriveData(institutionId);
   const actions = useDriveActions({
@@ -87,14 +101,32 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   );
 
   // Modals & async states
+  const [minSplashDone, setMinSplashDone] = useState(false);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<DriveFolderRecord | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState<DriveFolderRecord | null>(null);
   const [metaModalFile, setMetaModalFile] = useState<DriveFileRecord | null>(null);
   const [moveKeys, setMoveKeys] = useState<ItemKey[] | null>(null);
-  const [deleteFileTarget, setDeleteFileTarget] = useState<DriveFileRecord | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    files: DriveFileRecord[];
+    mode: 'trash' | 'permanent';
+  } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [batchProgress, setBatchProgress] = useState<BatchUploadProgress | null>(null);
   const [pendingUploadFiles, setPendingUploadFiles] = useState<QueuedUploadFile[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMinSplashDone(true), 650);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!loading) setHasLoadedOnce(true);
+  }, [loading]);
+
+  const showBootSplash = !hasLoadedOnce || !minSplashDone;
 
   const recordLog = useCallback(
     (
@@ -476,85 +508,105 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
 
     let successCount = 0;
     let errorCount = 0;
+    let completedCount = 0;
     let lastUploadedId: string | null = null;
     const nowTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
     try {
+      // 1. Pré-resolve/cria subpastas únicas antes de paralelizar uploads (evita pastas duplicadas)
+      const destFolderByIndex: Array<string | null> = [];
       for (let i = 0; i < params.items.length; i += 1) {
-        const item = params.items[i];
-        setBatchProgress({
-          currentIndex: i,
-          total: params.items.length,
-          currentFileName: item.file.name,
-          filePercent: 10,
-        });
+        const segs = params.items[i].folderSegments;
+        destFolderByIndex[i] = segs.length > 0 ? await ensureFolderPath(currentFolderId, segs) : currentFolderId;
+      }
 
-        try {
-          const destFolderId =
-            item.folderSegments.length > 0
-              ? await ensureFolderPath(currentFolderId, item.folderSegments)
-              : currentFolderId;
+      // 2. Pool paralelo de até 4 uploads simultâneos para acelerar envio de lotes/pastas
+      const CONCURRENCY = Math.min(4, params.items.length);
+      let nextIdx = 0;
+      const uploadedRecords: DriveFileRecord[] = [];
 
-          const itemProtocol =
-            i === 0
-              ? params.meta.protocol
-              : generateProtocolNumber(
-                  `${item.relativePath}-${Date.now()}-${i}`,
-                  item.folderSegments[item.folderSegments.length - 1] || currentFolder?.name
-                );
-
-          const fullMeta: FileExtendedMeta = {
-            ...params.meta,
-            protocol: itemProtocol,
-            lockedBy: null,
-            lockedAt: null,
-            versions: [
-              {
-                version: 1,
-                author: userName,
-                createdAt: `Hoje, ${nowTime}`,
-                reason:
-                  item.folderSegments.length > 0
-                    ? `Envio em lote (pasta ${item.folderSegments.join('/')})`
-                    : 'Envio inicial classificado no Arquivo Municipal',
-              },
-            ],
-          };
-
-          const uploaded = await uploadDriveFile({
-            file: item.file,
-            institutionId,
-            institutionName,
-            folderId: destFolderId,
-            description: params.title || item.file.name.replace(/\.[^.]+$/, ''),
-            tags: buildTagsFromMeta(fullMeta),
-            uploadedByName: userName,
-            onProgress: (loaded, total) => {
-              if (total > 0) {
-                setBatchProgress({
-                  currentIndex: i,
-                  total: params.items.length,
-                  currentFileName: item.file.name,
-                  filePercent: Math.round((loaded / total) * 100),
-                });
-              }
-            },
+      const worker = async () => {
+        while (nextIdx < params.items.length) {
+          const i = nextIdx;
+          nextIdx += 1;
+          const item = params.items[i];
+          setBatchProgress({
+            currentIndex: completedCount,
+            total: params.items.length,
+            currentFileName: item.file.name,
+            filePercent: 15,
           });
+          try {
+            const destFolderId = destFolderByIndex[i];
+            const itemProtocol =
+              i === 0
+                ? params.meta.protocol
+                : generateProtocolNumber(
+                    `${item.relativePath}-${Date.now()}-${i}`,
+                    item.folderSegments[item.folderSegments.length - 1] || currentFolder?.name
+                  );
 
-          setFiles((prev) => [uploaded, ...prev]);
-          saveFileExtendedMeta(institutionId, uploaded.id, fullMeta);
-          lastUploadedId = uploaded.id;
-          successCount += 1;
-          recordLog(
-            'Criou',
-            uploaded,
-            fullMeta.protocol,
-            `Envio v1 · ${fullMeta.access} (${fullMeta.status})`
-          );
-        } catch (itemErr: unknown) {
-          errorCount += 1;
-          console.warn(`[ArquivoMunicipal] Falha ao enviar ${item.file.name}:`, itemErr);
+            const fullMeta: FileExtendedMeta = {
+              ...params.meta,
+              protocol: itemProtocol,
+              lockedBy: null,
+              lockedAt: null,
+              versions: [
+                {
+                  version: 1,
+                  author: userName,
+                  createdAt: `Hoje, ${nowTime}`,
+                  reason:
+                    item.folderSegments.length > 0
+                      ? `Envio em lote (pasta ${item.folderSegments.join('/')})`
+                      : 'Envio inicial classificado no Arquivo Municipal',
+                },
+              ],
+            };
+
+            const uploaded = await uploadDriveFile({
+              file: item.file,
+              institutionId,
+              institutionName,
+              folderId: destFolderId,
+              description: params.title || item.file.name.replace(/\.[^.]+$/, ''),
+              tags: buildTagsFromMeta(fullMeta),
+              uploadedByName: userName,
+              onProgress: (loaded, total) => {
+                if (total > 0) {
+                  setBatchProgress({
+                    currentIndex: completedCount,
+                    total: params.items.length,
+                    currentFileName: item.file.name,
+                    filePercent: Math.round((loaded / total) * 100),
+                  });
+                }
+              },
+            });
+
+            uploadedRecords.push(uploaded);
+            saveFileExtendedMeta(institutionId, uploaded.id, fullMeta);
+            lastUploadedId = uploaded.id;
+            successCount += 1;
+            recordLog('Criou', uploaded, fullMeta.protocol, `Envio v1 · ${fullMeta.access} (${fullMeta.status})`);
+          } catch (itemErr: unknown) {
+            errorCount += 1;
+            console.warn(`[ArquivoMunicipal] Falha ao enviar ${item.file.name}:`, itemErr);
+          } finally {
+            completedCount += 1;
+            setBatchProgress({
+              currentIndex: Math.min(completedCount, params.items.length - 1),
+              total: params.items.length,
+              currentFileName: item.file.name,
+              filePercent: 100,
+            });
+          }
         }
+      };
+
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+      if (uploadedRecords.length > 0) {
+        setFiles((prev) => [...uploadedRecords, ...prev]);
       }
 
       setMetaVersion((v) => v + 1);
@@ -586,15 +638,35 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   };
 
   const handleSoftOrPermanentDelete = (file: DriveFileRecord) => {
-    const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
-    if (sidebarFilter !== 'trash') {
-      const updated = markSoftDeleted(institutionId, [file.id]);
-      setTrashMap({ ...updated });
-      recordLog('Excluiu', file, meta.protocol, 'Movido para lixeira (30 dias)');
-      showToast(`"${file.file_name}" movido para a lixeira.`, 'info');
+    setDeleteConfirm({
+      files: [file],
+      mode: sidebarFilter === 'trash' ? 'permanent' : 'trash',
+    });
+  };
+
+  const handleOpenCreateFolder = () => {
+    setEditingFolder(null);
+    setFolderModalOpen(true);
+  };
+
+  const handleOpenEditFolder = (folder: DriveFolderRecord) => {
+    setEditingFolder(folder);
+    setFolderModalOpen(true);
+  };
+
+  const handleRequestDeleteFolder = (folder: DriveFolderRecord) => {
+    const blocker = actions.getFolderDeleteBlocker(folder);
+    if (blocker) {
+      showToast(blocker, 'error');
       return;
     }
-    setDeleteFileTarget(file);
+    setDeletingFolder(folder);
+  };
+
+  const handleEmptyTrash = () => {
+    const trashFiles = visibleFiles.map((v) => v.file);
+    if (trashFiles.length === 0) return;
+    setDeleteConfirm({ files: trashFiles, mode: 'permanent' });
   };
 
   const handleRestoreFromTrash = (file: DriveFileRecord) => {
@@ -610,7 +682,8 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
     : 'Arquivo Municipal';
 
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#EEF1F4] font-sans">
+    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#F9F9F8] dark:bg-neutral-950 font-sans">
+      {showBootSplash && <ArquivoLoadingScreen institutionName={institutionName} />}
       {screen === 'explorer' && (
         <>
           <ArquivoSidebar
@@ -621,8 +694,11 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             rootFolders={rootFolders}
             editingCount={editingCount}
             trashCount={trashCount}
+            canManageFolders={canManageFolders}
             onSelectFilter={handleSelectSidebarFilter}
             onSelectFolder={handleSelectFolder}
+            onEditFolder={handleOpenEditFolder}
+            onDeleteFolder={handleRequestDeleteFolder}
             onDropFileOnFolder={(fileId, targetFolderId) => {
               void handleDropFileOnFolder(fileId, targetFolderId);
             }}
@@ -649,10 +725,15 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             selectedFileLogs={selectedFileLogs}
             loading={loading}
             isConfigured={status.isConfigured}
+            canManageFolders={canManageFolders}
+            darkMode={darkMode}
+            onToggleDarkMode={onToggleDarkMode}
             onReload={reload}
             onSelectFolder={handleSelectFolder}
             onSelectFile={setSelectedFileId}
-            onOpenNewFolder={() => setFolderModalOpen(true)}
+            onOpenNewFolder={handleOpenCreateFolder}
+            onEditFolder={handleOpenEditFolder}
+            onDeleteFolder={handleRequestDeleteFolder}
             onOpenUpload={(initial) => handleOpenUpload(initial)}
             onDropFileOnFolder={(fileId, targetFolderId) => {
               void handleDropFileOnFolder(fileId, targetFolderId);
@@ -669,6 +750,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
               void actions.setStarred([f], !f.is_starred);
             }}
             onDeleteFile={handleSoftOrPermanentDelete}
+            onEmptyTrash={handleEmptyTrash}
             onRestoreFromTrash={handleRestoreFromTrash}
             onOpenAudit={() => {
               setAuditSearch('');
@@ -729,13 +811,35 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
       {/* Existing Modals & Previewers */}
       <FolderFormModal
         open={folderModalOpen}
-        editingFolder={null}
-        parentFolderName={currentFolder?.name || null}
+        editingFolder={editingFolder}
+        parentFolderName={editingFolder ? null : currentFolder?.name || null}
         saving={actions.busy}
-        onClose={() => setFolderModalOpen(false)}
+        onClose={() => {
+          setFolderModalOpen(false);
+          setEditingFolder(null);
+        }}
         onSubmit={async (payload) => {
-          const ok = await actions.saveFolder(payload, null, currentFolderId);
-          if (ok) setFolderModalOpen(false);
+          const ok = await actions.saveFolder(payload, editingFolder, currentFolderId);
+          if (ok) {
+            setFolderModalOpen(false);
+            setEditingFolder(null);
+          }
+        }}
+      />
+
+      <DeleteFolderModal
+        folder={deletingFolder}
+        deleting={actions.busy}
+        onClose={() => setDeletingFolder(null)}
+        onConfirm={async () => {
+          if (!deletingFolder) return;
+          const targetId = deletingFolder.id;
+          const parentId = deletingFolder.parent_id || null;
+          const ok = await actions.deleteFolder(deletingFolder);
+          if (ok) {
+            if (currentFolderId === targetId) setCurrentFolderId(parentId);
+            setDeletingFolder(null);
+          }
         }}
       />
 
@@ -766,18 +870,38 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
       />
 
       <DeleteItemsModal
-        files={deleteFileTarget ? [deleteFileTarget] : []}
+        files={deleteConfirm?.files || []}
+        mode={deleteConfirm?.mode || 'trash'}
         deleting={actions.busy}
-        onClose={() => setDeleteFileTarget(null)}
+        onClose={() => setDeleteConfirm(null)}
         onConfirm={async () => {
-          if (!deleteFileTarget) return;
-          const meta = getFileExtendedMeta(institutionId, deleteFileTarget, currentFolder?.name);
-          const ok = await actions.deleteFiles([deleteFileTarget]);
+          if (!deleteConfirm || deleteConfirm.files.length === 0) return;
+          if (deleteConfirm.mode === 'trash') {
+            const ids = deleteConfirm.files.map((f) => f.id);
+            const updated = markSoftDeleted(institutionId, ids);
+            setTrashMap({ ...updated });
+            for (const f of deleteConfirm.files) {
+              const meta = getFileExtendedMeta(institutionId, f, currentFolder?.name);
+              recordLog('Excluiu', f, meta.protocol, 'Movido para lixeira (30 dias)');
+            }
+            showToast(
+              deleteConfirm.files.length === 1
+                ? `"${deleteConfirm.files[0].file_name}" movido para a lixeira.`
+                : `${deleteConfirm.files.length} arquivos movidos para a lixeira.`,
+              'info'
+            );
+            setDeleteConfirm(null);
+            return;
+          }
+          const ok = await actions.deleteFiles(deleteConfirm.files);
           if (ok) {
-            restoreSoftDeleted(institutionId, deleteFileTarget.id);
+            for (const f of deleteConfirm.files) {
+              const meta = getFileExtendedMeta(institutionId, f, currentFolder?.name);
+              restoreSoftDeleted(institutionId, f.id);
+              recordLog('Excluiu', f, meta.protocol, 'Exclusão definitiva da lixeira');
+            }
             setTrashMap({ ...getSoftDeletedIds(institutionId) });
-            recordLog('Excluiu', deleteFileTarget, meta.protocol, 'Exclusão definitiva da lixeira');
-            setDeleteFileTarget(null);
+            setDeleteConfirm(null);
           }
         }}
       />
@@ -797,7 +921,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             loading={preview.loading}
             progress={preview.progress}
             error={preview.error}
-            keyboardSuspended={Boolean(metaModalFile || moveKeys || deleteFileTarget || folderModalOpen)}
+            keyboardSuspended={Boolean(metaModalFile || moveKeys || deleteConfirm || folderModalOpen)}
             onPrev={preview.prev}
             onNext={preview.next}
             onClose={preview.close}

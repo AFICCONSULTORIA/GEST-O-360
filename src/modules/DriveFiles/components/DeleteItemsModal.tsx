@@ -6,14 +6,42 @@ import { formatBytes } from '../lib/fileTypes';
 interface DeleteItemsModalProps {
   files: DriveFileRecord[];
   deleting: boolean;
+  mode?: 'trash' | 'permanent';
   onClose: () => void;
   onConfirm: () => void;
 }
 
-/** Confirmação de exclusão (lixeira do Google Drive) de um ou mais arquivos. */
-export const DeleteItemsModal: React.FC<DeleteItemsModalProps> = ({ files, deleting, onClose, onConfirm }) => {
+/** Confirmação de exclusão (mover para lixeira ou apagar definitivamente). */
+export const DeleteItemsModal: React.FC<DeleteItemsModalProps> = ({
+  files,
+  deleting,
+  mode = 'trash',
+  onClose,
+  onConfirm
+}) => {
   if (files.length === 0) return null;
   const totalBytes = files.reduce((sum, f) => sum + (Number(f.size_bytes) || 0), 0);
+  const isPermanent = mode === 'permanent';
+
+  const heading = isPermanent
+    ? files.length === 1
+      ? 'Excluir definitivamente?'
+      : `Excluir ${files.length} arquivos definitivamente?`
+    : files.length === 1
+    ? 'Mover arquivo para a lixeira?'
+    : `Mover ${files.length} arquivos para a lixeira?`;
+
+  const subtitle = isPermanent
+    ? 'Esta ação apaga permanentemente do sistema e do Google Drive e não pode ser desfeita.'
+    : 'O arquivo ficará na Lixeira (30 dias) e poderá ser restaurado quando necessário.';
+
+  const confirmLabel = isPermanent
+    ? deleting
+      ? 'Excluindo...'
+      : 'Excluir definitivamente'
+    : deleting
+    ? 'Movendo...'
+    : 'Mover para Lixeira';
 
   return (
     <div
@@ -32,10 +60,8 @@ export const DeleteItemsModal: React.FC<DeleteItemsModalProps> = ({ files, delet
             <Trash2 size={20} />
           </div>
           <div>
-            <h3 className="text-base font-black text-neutral-900 dark:text-white">
-              {files.length === 1 ? 'Excluir arquivo?' : `Excluir ${files.length} arquivos?`}
-            </h3>
-            <p className="text-xs text-neutral-500">Será removido do sistema e movido para a lixeira do Google Drive.</p>
+            <h3 className="text-base font-black text-neutral-900 dark:text-white">{heading}</h3>
+            <p className="text-xs text-neutral-500">{subtitle}</p>
           </div>
         </div>
 
@@ -43,7 +69,10 @@ export const DeleteItemsModal: React.FC<DeleteItemsModalProps> = ({ files, delet
           <p className="text-xs font-black text-neutral-900 dark:text-white truncate">
             {files.length === 1 ? files[0].file_name : files.slice(0, 3).map((f) => f.file_name).join(', ') + (files.length > 3 ? '…' : '')}
           </p>
-          <p className="text-[11px] font-semibold text-neutral-500 mt-0.5">{formatBytes(totalBytes)}</p>
+          <p className="text-[11px] font-semibold text-neutral-500 mt-0.5">
+            {files.length > 1 ? `${files.length} itens · ` : ''}
+            {formatBytes(totalBytes)}
+          </p>
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-1">
@@ -62,7 +91,7 @@ export const DeleteItemsModal: React.FC<DeleteItemsModalProps> = ({ files, delet
             className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {deleting && <RefreshCw size={13} className="animate-spin" />}
-            <span>{deleting ? 'Excluindo...' : 'Mover para Lixeira'}</span>
+            <span>{confirmLabel}</span>
           </button>
         </div>
       </div>

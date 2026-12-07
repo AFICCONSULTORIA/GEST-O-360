@@ -79,12 +79,12 @@ export async function fetchDriveFileBlob(
   let next = 0;
   let contentType = options.mimeType || 'application/octet-stream';
 
+  const headers = await getApiAuthHeaders();
   do {
     const url = new URL('/api/drive/files', window.location.origin);
     url.searchParams.set('downloadId', driveFileId);
     url.searchParams.set('inline', '1');
     url.searchParams.set('range', `bytes=${next}-${next + DOWNLOAD_CHUNK_BYTES - 1}`);
-    const headers = await getApiAuthHeaders();
     const resp = await fetch(url.toString(), { method: 'GET', headers, signal: options.signal });
     if (!resp.ok) throw await readError(resp, 'Não foi possível baixar o arquivo do Google Drive.');
 
@@ -131,9 +131,10 @@ export async function uploadDriveFileInChunks<T>(params: {
     throw new Error(`O arquivo "${file.name}" excede o limite de ${MAX_UPLOAD_MB} MB por envio.`);
   }
 
+  const authHeaders = await getApiAuthHeaders();
   const initResp = await fetch('/api/drive/files', {
     method: 'POST',
-    headers: await getApiAuthHeaders(),
+    headers: authHeaders,
     body: JSON.stringify({
       action: 'upload_init',
       ...metadata,
@@ -154,7 +155,7 @@ export async function uploadDriveFileInChunks<T>(params: {
     const base64Data = arrayBufferToBase64(await file.slice(offset, end).arrayBuffer());
     const resp = await fetch('/api/drive/files', {
       method: 'POST',
-      headers: await getApiAuthHeaders(),
+      headers: authHeaders,
       body: JSON.stringify({
         action: 'upload_chunk',
         ...metadata,

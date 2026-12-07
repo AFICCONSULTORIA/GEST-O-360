@@ -60,34 +60,34 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#EEF1F4] text-[#14202B]">
+    <div className="min-h-screen flex flex-col bg-[#F9F9F8] dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100">
       {/* Header */}
-      <header className="flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3.5 bg-white border-b border-[#DDE3E8]">
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3 bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border-b border-neutral-200/80 dark:border-neutral-800">
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1.5 text-sm text-[#1F4E9C] hover:text-[#163A75] min-h-[44px] cursor-pointer font-medium"
+          className="px-3 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200/80 dark:hover:bg-neutral-700 flex items-center gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer"
         >
-          <ChevronLeft size={16} />
+          <ChevronLeft size={15} />
           <span>{folderName || 'Arquivo Municipal'}</span>
         </button>
 
-        <div className="flex-1 min-w-[260px] flex flex-col">
-          <span className="font-semibold text-base text-[#14202B] truncate">{file.file_name}</span>
-          <span className="font-mono text-[12.5px] text-[#3A4652]">
+        <div className="flex-1 min-w-[240px] flex flex-col">
+          <span className="font-black text-base text-neutral-900 dark:text-white truncate">{file.file_name}</span>
+          <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
             {meta.protocol} · editando a partir da v{meta.version}
           </span>
         </div>
 
-        <span className="flex items-center gap-2 text-[13px] text-[#1C5A38]">
-          <span aria-hidden="true" className="w-2 h-2 rounded-full bg-[#1C7A4A]" />
+        <span className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+          <span aria-hidden="true" className="w-2 h-2 rounded-full bg-emerald-500" />
           <span>Rascunho protegido desde {savedTime}</span>
         </span>
       </header>
 
       {/* Lock Banner */}
-      <div className="flex gap-3 items-center flex-wrap bg-[#FDF1DC] text-[#6B3F00] px-5 sm:px-7 py-3 text-sm">
-        <Lock size={18} className="shrink-0" />
+      <div className="flex gap-3 items-center flex-wrap bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200/80 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 px-5 sm:px-7 py-3 text-xs sm:text-sm">
+        <Lock size={17} className="shrink-0 text-amber-600 dark:text-amber-400" />
         <span className="flex-1 min-w-[280px]">
           <strong>Arquivo bloqueado para você desde {savedTime}.</strong> Outras pessoas veem a v{meta.version} em modo
           leitura até você salvar ou descartar. O bloqueio expira após 4 h sem atividade.
@@ -98,17 +98,17 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
       <div className="flex flex-wrap gap-6 p-5 sm:p-7 items-start">
         <section
           aria-label="Editor"
-          className="flex-[999_1_560px] min-w-0 bg-white border border-[#DDE3E8] rounded-[10px] flex flex-col min-h-[580px] overflow-hidden"
+          className="flex-[999_1_560px] min-w-0 bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs flex flex-col min-h-[560px] overflow-hidden"
         >
-          <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-[#EEF1F4] flex-wrap">
-            <span className="text-xs text-[#5B6773] px-2.5 py-1.5 border border-dashed border-[#C9D2DA] rounded-md">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-100 dark:border-neutral-800 flex-wrap">
+            <span className="text-xs font-bold text-neutral-500 dark:text-neutral-400 px-2.5 py-1 border border-dashed border-neutral-300 dark:border-neutral-700 rounded-lg">
               Área de edição controlada · {meta.doctype}
             </span>
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => onOpenPreview(file)}
-                className="px-3 py-1.5 rounded-md border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] text-xs font-medium text-[#14202B] cursor-pointer"
+                className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-xs font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer"
               >
                 Visualizar arquivo atual
               </button>
@@ -117,7 +117,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
                   href={file.web_view_link}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-md border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] text-xs font-medium text-[#1F4E9C] inline-flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-xs font-bold text-blue-600 dark:text-blue-400 inline-flex items-center gap-1.5"
                 >
                   <span>Abrir no Google Drive</span>
                   <ExternalLink size={12} />
@@ -126,41 +126,41 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 flex justify-center p-6 sm:p-8 bg-[#F7F9FA]">
-            <div className="w-full max-w-[680px] bg-white shadow-sm border border-[#E5E9EE] p-7 sm:p-10 flex flex-col gap-5 text-sm leading-relaxed">
-              <div className="flex flex-col gap-1 border-b border-[#EEF1F4] pb-4">
-                <span className="text-xs text-[#5B6773] uppercase tracking-[0.06em]">
+          <div className="flex-1 flex justify-center p-6 sm:p-8 bg-neutral-50/70 dark:bg-neutral-950/50">
+            <div className="w-full max-w-[680px] bg-white dark:bg-neutral-900 shadow-xs border border-neutral-200/80 dark:border-neutral-800 rounded-2xl p-6 sm:p-8 flex flex-col gap-5 text-sm leading-relaxed">
+              <div className="flex flex-col gap-1 border-b border-neutral-100 dark:border-neutral-800 pb-4">
+                <span className="text-[11px] font-black text-neutral-400 uppercase tracking-wider">
                   Documento em edição ({meta.access})
                 </span>
-                <span className="font-bold text-base text-[#14202B]">{file.file_name}</span>
-                <span className="font-mono text-xs text-[#5B6773]">
+                <span className="font-black text-base text-neutral-900 dark:text-white">{file.file_name}</span>
+                <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
                   Protocolo {meta.protocol} · Versão base v{meta.version}
                 </span>
               </div>
 
-              <label className="flex flex-col gap-2 text-[13px] font-semibold text-[#14202B]">
+              <label className="flex flex-col gap-2 text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 <span>Anotações da revisão / Despacho técnico</span>
                 <textarea
                   rows={8}
                   value={draftNote}
                   onChange={(e) => setDraftNote(e.target.value)}
                   placeholder="Descreva as alterações realizadas no documento, despachos ou observações desta versão..."
-                  className="w-full text-sm font-normal border border-[#C9D2DA] rounded-lg p-3 resize-y outline-none focus:border-[#1F4E9C]"
+                  className="w-full text-sm font-normal border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white rounded-xl p-3 resize-y outline-none focus:border-blue-500"
                 />
               </label>
 
-              <div className="border border-dashed border-[#9FB3CC] bg-[#F5F8FC] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[13px] font-semibold text-[#14202B]">
+                  <span className="text-xs font-bold text-neutral-900 dark:text-white">
                     {replacementFile ? replacementFile.name : 'Anexar arquivo revisado (opcional)'}
                   </span>
-                  <span className="text-xs text-[#5B6773]">
+                  <span className="text-xs text-neutral-500 dark:text-neutral-400">
                     {replacementFile
                       ? `${(replacementFile.size / 1024).toFixed(1)} KB · será enviado ao salvar`
                       : 'Se editou localmente ou no Drive, anexe aqui para registrar o novo binário'}
                   </span>
                 </div>
-                <label className="h-10 px-4 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-xs font-semibold text-[#14202B] inline-flex items-center gap-2 cursor-pointer">
+                <label className="h-9 px-3.5 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 rounded-xl text-xs font-bold text-neutral-700 dark:text-neutral-200 inline-flex items-center gap-2 cursor-pointer">
                   <FileUp size={14} />
                   <span>{replacementFile ? 'Trocar arquivo' : 'Selecionar arquivo'}</span>
                   <input
@@ -181,18 +181,18 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
               e.preventDefault();
               void handleSubmit();
             }}
-            className="bg-white border border-[#DDE3E8] rounded-[10px] p-5 flex flex-col gap-4"
+            className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs p-5 flex flex-col gap-4"
           >
-            <h2 className="m-0 text-[17px] font-semibold text-[#14202B]">Salvar alterações</h2>
+            <h2 className="m-0 text-base font-black text-neutral-900 dark:text-white">Salvar alterações</h2>
 
             <fieldset className="border-0 m-0 p-0 flex flex-col gap-2">
-              <legend className="text-[13px] font-semibold mb-2">Tipo de alteração</legend>
+              <legend className="text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-2">Tipo de alteração</legend>
 
               <label
-                className={`flex gap-2.5 items-start rounded-lg p-3 text-sm cursor-pointer ${
+                className={`flex gap-2.5 items-start rounded-xl p-3 text-sm cursor-pointer ${
                   saveMode === 'new_version'
-                    ? 'border-2 border-[#1F4E9C] bg-[#F3F7FD]'
-                    : 'border border-[#C9D2DA] bg-white'
+                    ? 'border-2 border-blue-600 bg-blue-50/70 dark:bg-blue-950/40'
+                    : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800/50'
                 }`}
               >
                 <input
@@ -203,19 +203,19 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
                   className="mt-1"
                 />
                 <span>
-                  <strong>Nova versão (v{nextVersion})</strong>
+                  <strong className="text-neutral-900 dark:text-white">Nova versão (v{nextVersion})</strong>
                   <br />
-                  <span className="text-[13px] text-[#5B6773]">
+                  <span className="text-xs text-neutral-500 dark:text-neutral-400">
                     Mantém a v{meta.version} intacta no histórico
                   </span>
                 </span>
               </label>
 
               <label
-                className={`flex gap-2.5 items-start rounded-lg p-3 text-sm cursor-pointer ${
+                className={`flex gap-2.5 items-start rounded-xl p-3 text-sm cursor-pointer ${
                   saveMode === 'new_file'
-                    ? 'border-2 border-[#1F4E9C] bg-[#F3F7FD]'
-                    : 'border border-[#C9D2DA] bg-white'
+                    ? 'border-2 border-blue-600 bg-blue-50/70 dark:bg-blue-950/40'
+                    : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800/50'
                 }`}
               >
                 <input
@@ -226,18 +226,18 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
                   className="mt-1"
                 />
                 <span>
-                  <strong>Salvar como novo arquivo</strong>
+                  <strong className="text-neutral-900 dark:text-white">Salvar como novo arquivo</strong>
                   <br />
-                  <span className="text-[13px] text-[#5B6773]">
+                  <span className="text-xs text-neutral-500 dark:text-neutral-400">
                     Gera outro protocolo, sem alterar este
                   </span>
                 </span>
               </label>
             </fieldset>
 
-            <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
+            <label className="flex flex-col gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-300">
               <span>Motivo da alteração</span>
-              <span className="font-normal text-[#5B6773]">
+              <span className="font-normal text-neutral-500 dark:text-neutral-400">
                 Obrigatório. Fica gravado no log e no histórico.
               </span>
               <textarea
@@ -245,17 +245,17 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Ex.: Inclusão de fiança bancária no item 7.2 conforme parecer jurídico..."
-                className="text-sm font-normal border border-[#C9D2DA] rounded-lg p-2.5 resize-y outline-none focus:border-[#1F4E9C]"
+                className="text-sm font-normal border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white rounded-xl p-2.5 resize-y outline-none focus:border-blue-500"
               />
             </label>
 
             {errorMsg && (
-              <p className="m-0 text-xs font-medium text-[#A21C10] bg-[#FBE3E1] rounded-md px-3 py-2">
+              <p className="m-0 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 rounded-xl px-3 py-2">
                 {errorMsg}
               </p>
             )}
 
-            <label className="flex gap-2.5 items-center text-sm min-h-[40px] cursor-pointer">
+            <label className="flex gap-2.5 items-center text-xs font-semibold text-neutral-700 dark:text-neutral-200 min-h-[36px] cursor-pointer">
               <input
                 type="checkbox"
                 checked={notifyOwner}
@@ -268,7 +268,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
               <button
                 type="submit"
                 disabled={saving}
-                className="h-11 bg-[#1F4E9C] hover:bg-[#163A75] text-white border-0 rounded-lg text-sm font-semibold cursor-pointer disabled:opacity-50"
+                className="h-11 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white border-0 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 shadow-sm"
               >
                 {saving
                   ? 'Salvando...'
@@ -280,7 +280,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={onDiscardLock}
-                className="h-11 bg-white hover:bg-[#FBE3E1]/40 text-[#A21C10] border border-[#E3B4AE] rounded-lg text-sm cursor-pointer disabled:opacity-50"
+                className="h-10 bg-white dark:bg-neutral-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-900/70 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Descartar rascunho e liberar
               </button>
@@ -288,13 +288,13 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
           </form>
 
           {/* Version History */}
-          <section className="bg-white border border-[#DDE3E8] rounded-[10px] p-5 flex flex-col gap-3.5">
+          <section className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs p-5 flex flex-col gap-3.5">
             <div className="flex justify-between items-baseline">
-              <h2 className="m-0 text-[15px] font-semibold text-[#14202B]">Histórico de versões</h2>
+              <h2 className="m-0 text-sm font-black text-neutral-900 dark:text-white">Histórico de versões</h2>
               <button
                 type="button"
                 onClick={() => onOpenAuditForFile(meta.protocol)}
-                className="text-[13px] text-[#1F4E9C] hover:underline cursor-pointer"
+                className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
               >
                 Log do arquivo
               </button>
@@ -304,25 +304,25 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
               {meta.versions.map((ver, idx) => (
                 <li
                   key={ver.version}
-                  className="grid grid-cols-[36px_minmax(0,1fr)] gap-2.5 text-[13px] leading-snug"
+                  className="grid grid-cols-[36px_minmax(0,1fr)] gap-2.5 text-xs leading-snug"
                 >
                   <span
-                    className={`font-mono font-medium ${
-                      idx === 0 ? 'text-[#1F4E9C]' : 'text-[#3A4652]'
+                    className={`font-mono font-bold ${
+                      idx === 0 ? 'text-blue-600 dark:text-blue-400' : 'text-neutral-500 dark:text-neutral-400'
                     }`}
                   >
                     v{ver.version}
                   </span>
-                  <span>
-                    <strong>{ver.author}</strong> · {ver.createdAt}
+                  <span className="text-neutral-700 dark:text-neutral-200">
+                    <strong className="text-neutral-900 dark:text-white">{ver.author}</strong> · {ver.createdAt}
                     <br />
-                    <span className="text-[#3A4652]">{ver.reason}</span>
+                    <span className="text-neutral-500 dark:text-neutral-400">{ver.reason}</span>
                     {idx > 0 && (
                       <span className="flex gap-3 mt-1">
                         <button
                           type="button"
                           onClick={() => onRestoreVersion(ver.version)}
-                          className="text-xs text-[#1F4E9C] hover:underline cursor-pointer"
+                          className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           Restaurar como v{nextVersion}
                         </button>

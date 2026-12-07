@@ -1,21 +1,26 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Edit3,
+  FileText,
   Folder,
   FolderPlus,
   FolderUp,
   GripVertical,
+  LayoutGrid,
+  LayoutList,
   Lock,
-  MoveRight,
+  Moon,
+  Pencil,
   RefreshCw,
-  RotateCcw,
   Search,
   Star,
+  Sun,
   Trash2,
   Upload,
   UploadCloud,
 } from 'lucide-react';
 import { DriveFileRecord, DriveFolderRecord } from '../../../lib/api/driveFiles';
+import { ArquivoDetailsPanel } from './ArquivoDetailsPanel';
+import { getFolderColorStyle } from './DriveModals';
 import {
   AccessLevel,
   AuditLogEntry,
@@ -52,10 +57,15 @@ interface ArquivoExplorerViewProps {
   selectedFileLogs: AuditLogEntry[];
   loading: boolean;
   isConfigured: boolean;
+  canManageFolders?: boolean;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
   onReload: () => void;
   onSelectFolder: (folderId: string | null) => void;
   onSelectFile: (fileId: string) => void;
   onOpenNewFolder: () => void;
+  onEditFolder: (folder: DriveFolderRecord) => void;
+  onDeleteFolder: (folder: DriveFolderRecord) => void;
   onOpenUpload: (initialFiles?: QueuedUploadFile[]) => void;
   onDropFileOnFolder: (fileId: string, targetFolderId: string | null) => void;
   onOpenPreview: (file: DriveFileRecord) => void;
@@ -66,6 +76,7 @@ interface ArquivoExplorerViewProps {
   onMoveFile: (file: DriveFileRecord) => void;
   onToggleStar: (file: DriveFileRecord) => void;
   onDeleteFile: (file: DriveFileRecord) => void;
+  onEmptyTrash: () => void;
   onRestoreFromTrash: (file: DriveFileRecord) => void;
   onOpenAudit: () => void;
 }
@@ -78,6 +89,17 @@ const FILTER_TITLES: Record<SidebarFilter, string> = {
   editing: 'Em edição por mim',
   trash: 'Lixeira (30 dias)',
 };
+
+const VIEW_MODE_KEY = 'gestao360_arquivo_view_mode';
+
+function readInitialViewMode(): 'list' | 'grid' {
+  if (typeof window === 'undefined' || !window.localStorage) return 'list';
+  try {
+    return window.localStorage.getItem(VIEW_MODE_KEY) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
+}
 
 export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   userName,
@@ -93,10 +115,15 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   selectedFileLogs,
   loading,
   isConfigured,
+  canManageFolders = false,
+  darkMode = false,
+  onToggleDarkMode,
   onReload,
   onSelectFolder,
   onSelectFile,
   onOpenNewFolder,
+  onEditFolder,
+  onDeleteFolder,
   onOpenUpload,
   onDropFileOnFolder,
   onOpenPreview,
@@ -107,9 +134,11 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   onMoveFile,
   onToggleStar,
   onDeleteFile,
+  onEmptyTrash,
   onRestoreFromTrash,
   onOpenAudit,
 }) => {
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>(readInitialViewMode);
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [accessFilter, setAccessFilter] = useState<string>('all');
@@ -118,6 +147,15 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const dragDepthRef = useRef(0);
   const quickFolderInputRef = useRef<HTMLInputElement>(null);
+
+  const changeViewMode = (mode: 'list' | 'grid') => {
+    setViewMode(mode);
+    try {
+      window.localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {
+      // ignora erro de storage
+    }
+  };
 
   React.useEffect(() => {
     if (quickFolderInputRef.current) {
@@ -210,13 +248,16 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   }, [userName]);
 
   const pageTitle = currentFolder ? currentFolder.name : FILTER_TITLES[sidebarFilter];
-  const drivePathLabel = breadcrumb.length > 0
-    ? breadcrumb.map((b) => b.name).join(' / ')
-    : 'Raiz do Arquivo Municipal';
+  const drivePathLabel =
+    breadcrumb.length > 0 ? breadcrumb.map((b) => b.name).join(' / ') : 'Raiz do Arquivo Municipal';
 
-  const activeSel = selectedFile && filteredFiles.some((f) => f.file.id === selectedFile.file.id)
-    ? selectedFile
-    : filteredFiles[0] || null;
+  const activeSel =
+    selectedFile && filteredFiles.some((f) => f.file.id === selectedFile.file.id)
+      ? selectedFile
+      : filteredFiles[0] || null;
+
+  const filterSelectClass =
+    'h-9 px-3 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 rounded-xl text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer outline-none focus:border-blue-500';
 
   return (
     <div
@@ -226,18 +267,21 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
       onDrop={(e) => {
         void handleContainerDrop(e);
       }}
-      className="relative flex-1 min-w-0 flex flex-col bg-[#EEF1F4] text-[#14202B]"
+      className="relative flex-1 min-w-0 flex flex-col bg-[#F9F9F8] dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100"
     >
       {externalDragActive && (
-        <div className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-[#14202B]/55 backdrop-blur-[2px] p-6">
-          <div className="bg-white border-2 border-dashed border-[#1F4E9C] rounded-2xl px-10 py-8 shadow-2xl flex flex-col items-center gap-3 text-center max-w-md">
-            <UploadCloud size={40} className="text-[#1F4E9C]" />
-            <p className="m-0 text-lg font-semibold text-[#14202B]">
+        <div className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center bg-neutral-950/60 backdrop-blur-xs p-6">
+          <div className="bg-white dark:bg-neutral-900 border-2 border-dashed border-blue-600 rounded-3xl px-10 py-8 shadow-2xl flex flex-col items-center gap-3 text-center max-w-md">
+            <UploadCloud size={40} className="text-blue-600 dark:text-blue-400" />
+            <p className="m-0 text-lg font-black text-neutral-900 dark:text-white">
               Solte arquivos ou pastas aqui
             </p>
-            <p className="m-0 text-sm text-[#5B6773]">
+            <p className="m-0 text-sm text-neutral-500 dark:text-neutral-400">
               Eles serão preparados para envio em{' '}
-              <strong className="text-[#14202B]">{currentFolder?.name || 'Arquivo Municipal'}</strong>, mantendo a estrutura de subpastas.
+              <strong className="text-neutral-900 dark:text-white">
+                {currentFolder?.name || 'Arquivo Municipal'}
+              </strong>
+              , mantendo a estrutura de subpastas.
             </p>
           </div>
         </div>
@@ -256,39 +300,50 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
           e.target.value = '';
         }}
       />
+
       {/* Top Header */}
-      <header className="flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3.5 bg-white border-b border-[#DDE3E8]">
-        <label className="flex-1 min-w-[260px] flex items-center gap-2.5 border border-[#C9D2DA] rounded-lg px-3.5 h-11 bg-[#F7F9FA] focus-within:border-[#1F4E9C] focus-within:bg-white transition-colors">
-          <Search size={17} className="text-[#5B6773] shrink-0" />
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3 bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border-b border-neutral-200/80 dark:border-neutral-800">
+        <label className="flex-1 min-w-[240px] flex items-center gap-2.5 border border-neutral-200 dark:border-neutral-700 rounded-xl px-3.5 h-10 bg-neutral-50 dark:bg-neutral-800/80 focus-within:border-blue-500 focus-within:bg-white dark:focus-within:bg-neutral-900 transition-colors">
+          <Search size={16} className="text-neutral-400 shrink-0" />
           <span className="sr-only">Buscar</span>
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Buscar por nome, nº de protocolo, conteúdo ou responsável"
-            className="border-0 bg-transparent flex-1 text-sm text-[#14202B] placeholder:text-[#5B6773] outline-none min-w-0"
+            className="border-0 bg-transparent flex-1 text-sm text-neutral-900 dark:text-white placeholder:text-neutral-400 outline-none min-w-0"
           />
         </label>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {onToggleDarkMode && (
+            <button
+              type="button"
+              onClick={onToggleDarkMode}
+              className="h-10 w-10 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 flex items-center justify-center text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors"
+              title={darkMode ? 'Mudar para modo claro' : 'Mudar para modo noturno'}
+            >
+              {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          )}
           <button
             type="button"
             onClick={onReload}
             disabled={loading}
-            className="h-10 w-10 rounded-lg border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] flex items-center justify-center text-[#3A4652] cursor-pointer disabled:opacity-50"
+            className="h-10 w-10 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 flex items-center justify-center text-neutral-600 dark:text-neutral-300 cursor-pointer disabled:opacity-50"
             title="Atualizar lista"
           >
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
           </button>
           <div
             aria-hidden="true"
-            className="w-9 h-9 rounded-full bg-[#D6E2F3] text-[#1F4E9C] flex items-center justify-center font-semibold text-[13px]"
+            className="w-9 h-9 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 flex items-center justify-center font-black text-xs"
           >
             {initials}
           </div>
-          <div className="hidden sm:flex flex-col text-[13px] leading-tight">
-            <span className="font-semibold text-[#14202B]">{userName}</span>
-            <span className="text-[#5B6773]">{userRoleLabel}</span>
+          <div className="hidden sm:flex flex-col text-xs leading-tight">
+            <span className="font-bold text-neutral-900 dark:text-white">{userName}</span>
+            <span className="text-neutral-500 dark:text-neutral-400">{userRoleLabel}</span>
           </div>
         </div>
       </header>
@@ -298,12 +353,12 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
         <section className="flex-[999_1_560px] min-w-0 flex flex-col gap-4">
           {/* Breadcrumb + Title + Primary Actions */}
           <div className="flex flex-wrap justify-between items-end gap-4">
-            <div className="flex flex-col gap-1.5 min-w-0">
-              <nav aria-label="Caminho" className="flex items-center gap-1.5 text-[13px] text-[#5B6773] flex-wrap">
+            <div className="flex flex-col gap-1 min-w-0">
+              <nav aria-label="Caminho" className="flex items-center gap-1.5 text-xs font-semibold text-neutral-500 dark:text-neutral-400 flex-wrap">
                 <button
                   type="button"
                   onClick={() => onSelectFolder(null)}
-                  className="text-[#1F4E9C] hover:underline cursor-pointer"
+                  className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                 >
                   Prefeitura
                 </button>
@@ -311,12 +366,12 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                   <React.Fragment key={folder.id}>
                     <span>/</span>
                     {idx === breadcrumb.length - 1 ? (
-                      <span className="text-[#14202B] font-medium">{folder.name}</span>
+                      <span className="text-neutral-900 dark:text-white">{folder.name}</span>
                     ) : (
                       <button
                         type="button"
                         onClick={() => onSelectFolder(folder.id)}
-                        className="text-[#1F4E9C] hover:underline cursor-pointer"
+                        className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                       >
                         {folder.name}
                       </button>
@@ -324,42 +379,79 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                   </React.Fragment>
                 ))}
               </nav>
-              <h1 className="m-0 text-[26px] sm:text-[28px] font-semibold tracking-tight text-[#14202B] truncate">
-                {pageTitle}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="m-0 text-2xl sm:text-[26px] font-black tracking-tight text-neutral-900 dark:text-white truncate">
+                  {pageTitle}
+                </h1>
+                {canManageFolders && currentFolder && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onEditFolder(currentFolder)}
+                      className="p-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                      title={`Editar pasta "${currentFolder.name}"`}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteFolder(currentFolder)}
+                      className="p-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-neutral-600 dark:text-neutral-300 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                      title={`Excluir pasta "${currentFolder.name}"`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="flex gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={onOpenNewFolder}
-                className="h-11 px-4 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm text-[#14202B] inline-flex items-center gap-2 cursor-pointer"
-              >
-                <FolderPlus size={15} />
-                <span>Nova pasta</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => quickFolderInputRef.current?.click()}
-                className="h-11 px-4 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm text-[#14202B] inline-flex items-center gap-2 cursor-pointer"
-                title="Enviar uma pasta inteira mantendo subpastas"
-              >
-                <FolderUp size={15} />
-                <span>Enviar pasta</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenUpload()}
-                className="h-11 px-[18px] bg-[#1F4E9C] hover:bg-[#163A75] text-white rounded-lg text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Upload size={15} />
-                <span>Enviar arquivos</span>
-              </button>
+              {sidebarFilter === 'trash' ? (
+                files.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onEmptyTrash}
+                    className="h-10 px-4 border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Trash2 size={14} />
+                    <span>Esvaziar lixeira ({files.length})</span>
+                  </button>
+                )
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenNewFolder}
+                    className="h-10 px-3.5 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-xl text-xs font-bold text-neutral-700 dark:text-neutral-200 inline-flex items-center gap-2 cursor-pointer shadow-2xs"
+                  >
+                    <FolderPlus size={14} />
+                    <span>Nova pasta</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => quickFolderInputRef.current?.click()}
+                    className="h-10 px-3.5 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-xl text-xs font-bold text-neutral-700 dark:text-neutral-200 inline-flex items-center gap-2 cursor-pointer shadow-2xs"
+                    title="Enviar uma pasta inteira mantendo subpastas"
+                  >
+                    <FolderUp size={14} />
+                    <span>Enviar pasta</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenUpload()}
+                    className="h-10 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all shadow-sm"
+                  >
+                    <Upload size={14} />
+                    <span>Enviar arquivos</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
           {!isConfigured && (
-            <div className="rounded-lg border border-amber-200 bg-[#FDF1DC] text-[#6B3F00] px-4 py-3 text-xs font-medium">
+            <div className="rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 px-4 py-3 text-xs font-medium">
               Integração Google Drive em modo de contingência local ou aguardando configuração de credenciais no servidor.
             </div>
           )}
@@ -367,119 +459,249 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
           {/* Subfolders Strip */}
           {subfolders.length > 0 && sidebarFilter !== 'trash' && (
             <div className="flex flex-wrap gap-2">
-              {subfolders.map((folder) => (
-                <button
-                  key={folder.id}
-                  type="button"
-                  onClick={() => onSelectFolder(folder.id)}
-                  onDragOver={(e) => handleSubfolderDragOver(e, folder.id)}
-                  onDragLeave={() => setDragOverFolderId((cur) => (cur === folder.id ? null : cur))}
-                  onDrop={(e) => handleSubfolderDrop(e, folder.id)}
-                  className={`px-3 py-2 border rounded-lg text-[13px] font-medium text-[#14202B] inline-flex items-center gap-2 cursor-pointer transition-colors ${
-                    dragOverFolderId === folder.id
-                      ? 'bg-[#EAF1FB] border-[#1F4E9C] ring-2 ring-[#1F4E9C]/30'
-                      : 'bg-white border-[#DDE3E8] hover:border-[#1F4E9C]'
-                  }`}
-                  title={`Abrir ${folder.name} (ou solte um arquivo aqui para mover)`}
-                >
-                  <Folder size={15} className="text-[#1F4E9C]" />
-                  <span>{folder.name}</span>
-                </button>
-              ))}
+              {subfolders.map((folder) => {
+                const colorStyle = getFolderColorStyle(folder.color);
+                return (
+                  <div
+                    key={folder.id}
+                    onDragOver={(e) => handleSubfolderDragOver(e, folder.id)}
+                    onDragLeave={() => setDragOverFolderId((cur) => (cur === folder.id ? null : cur))}
+                    onDrop={(e) => handleSubfolderDrop(e, folder.id)}
+                    className={`group border rounded-xl text-xs font-bold text-neutral-800 dark:text-neutral-100 inline-flex items-center transition-all shadow-2xs ${
+                      dragOverFolderId === folder.id
+                        ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 ring-2 ring-blue-500/30'
+                        : 'bg-white dark:bg-neutral-900 border-neutral-200/80 dark:border-neutral-800 hover:border-blue-400 dark:hover:border-blue-600'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectFolder(folder.id)}
+                      className="px-3.5 py-2.5 inline-flex items-center gap-2 cursor-pointer"
+                      title={`Abrir ${folder.name} (ou solte um arquivo aqui para mover)`}
+                    >
+                      <Folder size={15} className={colorStyle.text} />
+                      <span>{folder.name}</span>
+                    </button>
+                    {canManageFolders && (
+                      <div className="flex items-center gap-0.5 pr-1.5 border-l border-neutral-100 dark:border-neutral-800 pl-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditFolder(folder)}
+                          className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                          title={`Editar pasta ${folder.name}`}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteFolder(folder)}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                          title={`Excluir pasta ${folder.name}`}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          {/* Filter Pills */}
-          <div className="flex flex-wrap gap-2">
-            <select
-              aria-label="Filtrar por tipo"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="h-9 px-3 border border-[#C9D2DA] bg-white rounded-full text-[13px] text-[#14202B] cursor-pointer outline-none"
-            >
-              <option value="all">Tipo: todos</option>
-              <option value="PDF">Tipo: PDF</option>
-              <option value="DOCX">Tipo: DOCX</option>
-              <option value="XLSX">Tipo: XLSX</option>
-              <option value="IMG">Tipo: Imagem</option>
-            </select>
+          {/* Filter Pills + View Mode Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2">
+              <select
+                aria-label="Filtrar por tipo"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                className={filterSelectClass}
+              >
+                <option value="all">Tipo: todos</option>
+                <option value="PDF">Tipo: PDF</option>
+                <option value="DOCX">Tipo: DOCX</option>
+                <option value="XLSX">Tipo: XLSX</option>
+                <option value="IMG">Tipo: Imagem</option>
+              </select>
 
-            <select
-              aria-label="Filtrar por status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-9 px-3 border border-[#C9D2DA] bg-white rounded-full text-[13px] text-[#14202B] cursor-pointer outline-none"
-            >
-              <option value="all">Status: todos</option>
-              {(['Em edição', 'Publicado', 'Assinado', 'Rascunho', 'Em revisão'] as DocumentStatus[]).map((st) => (
-                <option key={st} value={st}>
-                  Status: {st}
-                </option>
-              ))}
-            </select>
+              <select
+                aria-label="Filtrar por status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className={filterSelectClass}
+              >
+                <option value="all">Status: todos</option>
+                {(['Em edição', 'Publicado', 'Assinado', 'Rascunho', 'Em revisão'] as DocumentStatus[]).map((st) => (
+                  <option key={st} value={st}>
+                    Status: {st}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              aria-label="Filtrar por nível de acesso"
-              value={accessFilter}
-              onChange={(e) => setAccessFilter(e.target.value)}
-              className="h-9 px-3 border border-[#C9D2DA] bg-white rounded-full text-[13px] text-[#14202B] cursor-pointer outline-none"
-            >
-              <option value="all">Nível de acesso: todos</option>
-              {(['Público', 'Restrito', 'Sigiloso'] as AccessLevel[]).map((acc) => (
-                <option key={acc} value={acc}>
-                  Acesso: {acc}
-                </option>
-              ))}
-            </select>
+              <select
+                aria-label="Filtrar por nível de acesso"
+                value={accessFilter}
+                onChange={(e) => setAccessFilter(e.target.value)}
+                className={filterSelectClass}
+              >
+                <option value="all">Acesso: todos</option>
+                {(['Público', 'Restrito', 'Sigiloso'] as AccessLevel[]).map((acc) => (
+                  <option key={acc} value={acc}>
+                    Acesso: {acc}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              aria-label="Filtrar por responsável"
-              value={ownerFilter}
-              onChange={(e) => setOwnerFilter(e.target.value)}
-              className="h-9 px-3 border border-[#C9D2DA] bg-white rounded-full text-[13px] text-[#14202B] cursor-pointer outline-none"
+              <select
+                aria-label="Filtrar por responsável"
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value)}
+                className={filterSelectClass}
+              >
+                <option value="all">Responsável: todos</option>
+                {owners.map((owner) => (
+                  <option key={owner} value={owner}>
+                    {owner}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* List / Grid Switcher */}
+            <div
+              role="group"
+              aria-label="Modo de visualização"
+              className="inline-flex items-center p-1 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 shadow-2xs"
             >
-              <option value="all">Responsável: todos</option>
-              {owners.map((owner) => (
-                <option key={owner} value={owner}>
-                  {owner}
-                </option>
-              ))}
-            </select>
+              <button
+                type="button"
+                onClick={() => changeViewMode('list')}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  viewMode === 'list'
+                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
+                }`}
+                title="Visualização em lista"
+              >
+                <LayoutList size={14} />
+                <span className="hidden sm:inline">Lista</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => changeViewMode('grid')}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
+                }`}
+                title="Visualização em grade"
+              >
+                <LayoutGrid size={14} />
+                <span className="hidden sm:inline">Grade</span>
+              </button>
+            </div>
           </div>
 
-          {/* 6-Column Document Table */}
-          <div className="bg-white border border-[#DDE3E8] rounded-[10px] overflow-x-auto">
-            <div className="min-w-[760px]">
-              <div className="grid grid-cols-[minmax(0,3fr)_150px_140px_120px_60px_140px] gap-3 px-4 py-3 text-xs font-semibold text-[#5B6773] uppercase tracking-[0.04em] border-b border-[#DDE3E8]">
-                <span>Nome</span>
-                <span>Protocolo</span>
-                <span>Responsável</span>
-                <span>Modificado</span>
-                <span>Versão</span>
-                <span>Status</span>
-              </div>
+          {/* Empty / Loading / List / Grid */}
+          {loading && filteredFiles.length === 0 ? (
+            <div className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl p-12 text-center text-sm text-neutral-500 dark:text-neutral-400">
+              Carregando documentos do Arquivo Municipal...
+            </div>
+          ) : filteredFiles.length === 0 ? (
+            <div className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl p-12 text-center flex flex-col items-center gap-3">
+              <FileText size={32} className="text-neutral-300 dark:text-neutral-700" />
+              <p className="m-0 text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                Nenhum documento encontrado com os filtros atuais.
+              </p>
+              {sidebarFilter !== 'trash' && (
+                <button
+                  type="button"
+                  onClick={() => onOpenUpload()}
+                  className="h-10 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer shadow-xs"
+                >
+                  Enviar primeiro arquivo
+                </button>
+              )}
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              {filteredFiles.map(({ file, meta }) => {
+                const ext = deriveShortExt(file.file_name, file.mime_type);
+                const statusTone = STATUS_COLORS[meta.status] || STATUS_COLORS.Publicado;
+                const isSelected = activeSel?.file.id === file.id;
 
-              {loading && filteredFiles.length === 0 ? (
-                <div className="p-10 text-center text-sm text-[#5B6773]">
-                  Carregando documentos do Arquivo Municipal...
+                return (
+                  <button
+                    key={file.id}
+                    type="button"
+                    draggable={sidebarFilter !== 'trash'}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(INTERNAL_FILE_DRAG_MIME, file.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onClick={() => onSelectFile(file.id)}
+                    onDoubleClick={() => onOpenPreview(file)}
+                    className={`group text-left rounded-2xl border p-4 flex flex-col gap-3 transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-500 ring-2 ring-blue-500/20 shadow-sm'
+                        : 'bg-white dark:bg-neutral-900 border-neutral-200/80 dark:border-neutral-800 hover:border-blue-300 dark:hover:border-blue-700 hover:shadow-sm'
+                    }`}
+                  >
+                    <div className="w-full h-24 rounded-xl bg-neutral-50 dark:bg-neutral-800/70 border border-neutral-100 dark:border-neutral-800 flex flex-col items-center justify-center relative overflow-hidden">
+                      <span
+                        className="px-3 py-1.5 rounded-xl text-xs font-black text-white shadow-xs tracking-wide"
+                        style={{ backgroundColor: ext.bg }}
+                      >
+                        {ext.label}
+                      </span>
+                      <span className="mt-1.5 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                        v{meta.version} · {meta.access}
+                      </span>
+                      {file.is_starred && (
+                        <Star size={14} className="absolute top-2.5 right-2.5 fill-amber-400 text-amber-500" />
+                      )}
+                      {meta.lockedBy && (
+                        <Lock size={13} className="absolute top-2.5 left-2.5 text-amber-600 dark:text-amber-400" />
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <span className="text-sm font-bold text-neutral-900 dark:text-white line-clamp-2 leading-snug">
+                        {file.file_name}
+                      </span>
+                      <span className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                        {meta.protocol}
+                      </span>
+                    </div>
+
+                    <div className="mt-auto pt-2.5 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                        {formatShortDateTime(file.updated_at || file.created_at)}
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0"
+                        style={{ backgroundColor: statusTone.bg, color: statusTone.fg }}
+                      >
+                        {meta.status}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs overflow-x-auto">
+              <div className="min-w-[740px]">
+                <div className="grid grid-cols-[minmax(0,3fr)_145px_135px_115px_56px_130px] gap-3 px-4 py-3 text-[11px] font-black text-neutral-400 dark:text-neutral-500 uppercase tracking-wider border-b border-neutral-100 dark:border-neutral-800">
+                  <span>Nome</span>
+                  <span>Protocolo</span>
+                  <span>Responsável</span>
+                  <span>Modificado</span>
+                  <span>Versão</span>
+                  <span>Status</span>
                 </div>
-              ) : filteredFiles.length === 0 ? (
-                <div className="p-10 text-center flex flex-col items-center gap-3">
-                  <p className="text-sm text-[#5B6773]">
-                    Nenhum documento encontrado com os filtros atuais.
-                  </p>
-                  {sidebarFilter !== 'trash' && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenUpload()}
-                      className="h-10 px-4 bg-[#1F4E9C] text-white rounded-lg text-sm font-semibold cursor-pointer"
-                    >
-                      Enviar primeiro arquivo
-                    </button>
-                  )}
-                </div>
-              ) : (
-                filteredFiles.map(({ file, meta }) => {
+
+                {filteredFiles.map(({ file, meta }) => {
                   const ext = deriveShortExt(file.file_name, file.mime_type);
                   const statusTone = STATUS_COLORS[meta.status] || STATUS_COLORS.Publicado;
                   const isSelected = activeSel?.file.id === file.id;
@@ -495,250 +717,82 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                       }}
                       onClick={() => onSelectFile(file.id)}
                       onDoubleClick={() => onOpenPreview(file)}
-                      className={`grid w-full grid-cols-[minmax(0,3fr)_150px_140px_120px_60px_140px] gap-3 items-center px-4 py-3 border-0 border-b border-[#EEF1F4] text-left text-sm text-[#14202B] min-h-[56px] cursor-pointer transition-colors ${
-                        isSelected ? 'bg-[#EAF1FB]' : 'bg-white hover:bg-[#F7F9FA]'
+                      className={`grid w-full grid-cols-[minmax(0,3fr)_145px_135px_115px_56px_130px] gap-3 items-center px-4 py-3 border-0 border-b border-neutral-100 dark:border-neutral-800/80 text-left text-sm min-h-[56px] cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-blue-50/80 dark:bg-blue-950/40'
+                          : 'bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800/60'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         {sidebarFilter !== 'trash' && (
-                          <GripVertical size={14} className="text-[#9AA5B1] shrink-0 cursor-grab" />
+                          <GripVertical size={14} className="text-neutral-300 dark:text-neutral-600 shrink-0 cursor-grab" />
                         )}
                         <span
-                          className="flex-none w-10 text-center text-[10px] font-bold py-1 rounded text-white"
+                          className="flex-none w-10 text-center text-[10px] font-black py-1 rounded-lg text-white"
                           style={{ backgroundColor: ext.bg }}
                         >
                           {ext.label}
                         </span>
                         <span className="flex flex-col min-w-0">
-                          <span className="font-medium truncate">{file.file_name}</span>
-                          <span className="text-xs text-[#5B6773]">{meta.access}</span>
+                          <span className="font-bold text-neutral-900 dark:text-white truncate">{file.file_name}</span>
+                          <span className="text-xs text-neutral-500 dark:text-neutral-400">{meta.access}</span>
                         </span>
                       </span>
 
-                      <span className="font-mono text-[12.5px] text-[#3A4652] truncate">
+                      <span className="font-mono text-xs text-neutral-600 dark:text-neutral-300 truncate">
                         {meta.protocol}
                       </span>
 
-                      <span className="text-[13px] truncate">{file.uploaded_by_name || 'Servidor'}</span>
+                      <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 truncate">
+                        {file.uploaded_by_name || 'Servidor'}
+                      </span>
 
-                      <span className="text-[13px] text-[#3A4652] truncate">
+                      <span className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                         {formatShortDateTime(file.updated_at || file.created_at)}
                       </span>
 
-                      <span className="font-mono text-[12.5px]">v{meta.version}</span>
+                      <span className="font-mono text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                        v{meta.version}
+                      </span>
 
                       <span
-                        className="justify-self-start px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                        className="justify-self-start px-2.5 py-0.5 rounded-full text-[11px] font-bold"
                         style={{ backgroundColor: statusTone.bg, color: statusTone.fg }}
                       >
                         {meta.status}
                       </span>
                     </button>
                   );
-                })
-              )}
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
-          <p className="m-0 text-[12.5px] text-[#5B6773]">
-            Pasta espelhada no Drive compartilhado <strong className="text-[#14202B]">{drivePathLabel}</strong>.
-            Toda abertura, download, edição e exclusão fica registrada na auditoria.
+          <p className="m-0 text-xs text-neutral-500 dark:text-neutral-400">
+            Pasta espelhada no Drive compartilhado{' '}
+            <strong className="text-neutral-800 dark:text-neutral-200">{drivePathLabel}</strong>. Toda
+            abertura, download, edição e exclusão fica registrada na auditoria.
           </p>
         </section>
 
         {/* Right Details Panel */}
-        <aside
-          aria-label="Detalhes do arquivo"
-          className="flex-[1_1_320px] max-w-full lg:max-w-[380px] w-full bg-white border border-[#DDE3E8] rounded-[10px] p-5 flex flex-col gap-[18px]"
-        >
-          {!activeSel ? (
-            <div className="py-8 text-center text-sm text-[#5B6773]">
-              Selecione um arquivo da lista para visualizar detalhes, bloqueio e histórico.
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className="text-[10px] font-bold px-2 py-1 rounded text-white"
-                    style={{ backgroundColor: deriveShortExt(activeSel.file.file_name, activeSel.file.mime_type).bg }}
-                  >
-                    {deriveShortExt(activeSel.file.file_name, activeSel.file.mime_type).label}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onToggleStar(activeSel.file)}
-                    className="p-1.5 rounded-lg hover:bg-[#EEF1F4] cursor-pointer"
-                    title={activeSel.file.is_starred ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
-                  >
-                    <Star
-                      size={16}
-                      className={activeSel.file.is_starred ? 'fill-amber-400 text-amber-500' : 'text-[#5B6773]'}
-                    />
-                  </button>
-                </div>
-                <h2 className="m-0 text-[17px] font-semibold leading-snug text-[#14202B] break-words">
-                  {activeSel.file.file_name}
-                </h2>
-                <span className="font-mono text-[12.5px] text-[#3A4652]">
-                  {activeSel.meta.protocol} · v{activeSel.meta.version}
-                </span>
-              </div>
-
-              {activeSel.meta.lockedBy && (
-                <div className="flex gap-2.5 bg-[#FDF1DC] text-[#6B3F00] rounded-lg p-3 text-[13px] leading-relaxed">
-                  <Lock size={18} className="shrink-0 mt-0.5" />
-                  <span>
-                    <strong>Bloqueado para edição</strong> por {activeSel.meta.lockedBy} desde{' '}
-                    {activeSel.meta.lockedAt || 'agora'}. Você pode abrir em modo leitura ou pedir a liberação.
-                  </span>
-                </div>
-              )}
-
-              {sidebarFilter === 'trash' ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onRestoreFromTrash(activeSel.file)}
-                    className="col-span-2 h-11 bg-[#1F4E9C] hover:bg-[#163A75] text-white rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <RotateCcw size={15} />
-                    <span>Restaurar arquivo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteFile(activeSel.file)}
-                    className="col-span-2 h-11 border border-[#E3B4AE] bg-white hover:bg-[#FBE3E1] text-[#A21C10] rounded-lg text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Trash2 size={15} />
-                    <span>Excluir definitivamente</span>
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenPreview(activeSel.file)}
-                      className="h-11 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm text-[#14202B] cursor-pointer"
-                    >
-                      Visualizar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDownload(activeSel.file)}
-                      className="h-11 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm text-[#14202B] cursor-pointer"
-                    >
-                      Baixar
-                    </button>
-                    {activeSel.meta.lockedBy && activeSel.meta.lockedBy !== userName ? (
-                      <button
-                        type="button"
-                        onClick={() => onRequestRelease(activeSel.file)}
-                        className="col-span-2 h-11 bg-[#1F4E9C] hover:bg-[#163A75] text-white rounded-lg text-sm font-semibold flex items-center justify-center cursor-pointer"
-                      >
-                        Solicitar liberação da edição
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onOpenEdit(activeSel.file)}
-                        className="col-span-2 h-11 bg-[#1F4E9C] hover:bg-[#163A75] text-white rounded-lg text-sm font-semibold flex items-center justify-center cursor-pointer"
-                      >
-                        {activeSel.meta.status === 'Assinado'
-                          ? 'Criar nova versão a partir desta'
-                          : 'Editar (bloqueia para outros)'}
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#EEF1F4]">
-                    <button
-                      type="button"
-                      onClick={() => onOpenMetaEdit(activeSel.file)}
-                      className="text-xs font-medium text-[#1F4E9C] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Edit3 size={13} />
-                      <span>Metadados</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onMoveFile(activeSel.file)}
-                      className="text-xs font-medium text-[#3A4652] hover:text-[#1F4E9C] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <MoveRight size={13} />
-                      <span>Mover</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteFile(activeSel.file)}
-                      className="text-xs font-medium text-[#A21C10] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 size={13} />
-                      <span>Lixeira</span>
-                    </button>
-                  </div>
-                </>
-              )}
-
-              <dl className="m-0 grid grid-cols-[120px_minmax(0,1fr)] gap-x-3 gap-y-2 text-[13px]">
-                <dt className="text-[#5B6773]">Responsável</dt>
-                <dd className="m-0 font-medium">{activeSel.file.uploaded_by_name || 'Servidor'}</dd>
-                <dt className="text-[#5B6773]">Tipo documental</dt>
-                <dd className="m-0">{activeSel.meta.doctype}</dd>
-                <dt className="text-[#5B6773]">Nível de acesso</dt>
-                <dd className="m-0">{activeSel.meta.access}</dd>
-                <dt className="text-[#5B6773]">Prazo de guarda</dt>
-                <dd className="m-0">{activeSel.meta.retention}</dd>
-                <dt className="text-[#5B6773]">Pasta no Drive</dt>
-                <dd className="m-0 font-mono text-xs break-words">{drivePathLabel}</dd>
-              </dl>
-
-              <div className="flex flex-col gap-2.5 border-t border-[#EEF1F4] pt-4">
-                <div className="flex justify-between items-baseline">
-                  <h3 className="m-0 text-sm font-semibold text-[#14202B]">Atividade recente</h3>
-                  <button
-                    type="button"
-                    onClick={onOpenAudit}
-                    className="text-[13px] text-[#1F4E9C] hover:underline cursor-pointer"
-                  >
-                    Ver log completo
-                  </button>
-                </div>
-
-                {selectedFileLogs.length === 0 ? (
-                  <p className="text-xs text-[#5B6773] m-0">
-                    Nenhuma ação recente registrada para este arquivo nesta sessão.
-                  </p>
-                ) : (
-                  selectedFileLogs.slice(0, 3).map((act) => (
-                    <div key={act.id} className="grid grid-cols-[8px_minmax(0,1fr)] gap-2.5 text-[13px] leading-snug">
-                      <span
-                        aria-hidden="true"
-                        className="w-2 h-2 rounded-full mt-1.5"
-                        style={{
-                          backgroundColor:
-                            act.action === 'Bloqueou'
-                              ? '#C77700'
-                              : act.action === 'Criou'
-                              ? '#1C7A4A'
-                              : act.action === 'Editou'
-                              ? '#1F4E9C'
-                              : '#7A8691',
-                        }}
-                      />
-                      <span>
-                        <strong className="font-semibold">{act.who}</strong> {act.detail}
-                        <br />
-                        <span className="text-[#5B6773] text-xs">{act.when}</span>
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </>
-          )}
-        </aside>
+        <ArquivoDetailsPanel
+          activeSel={activeSel}
+          userName={userName}
+          sidebarFilter={sidebarFilter}
+          drivePathLabel={drivePathLabel}
+          selectedFileLogs={selectedFileLogs}
+          onToggleStar={onToggleStar}
+          onRestoreFromTrash={onRestoreFromTrash}
+          onDeleteFile={onDeleteFile}
+          onOpenPreview={onOpenPreview}
+          onDownload={onDownload}
+          onRequestRelease={onRequestRelease}
+          onOpenEdit={onOpenEdit}
+          onOpenMetaEdit={onOpenMetaEdit}
+          onMoveFile={onMoveFile}
+          onOpenAudit={onOpenAudit}
+        />
       </div>
     </div>
   );

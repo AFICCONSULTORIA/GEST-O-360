@@ -77,32 +77,34 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
   }, [logs, periodFilter, userFilter, actionFilter, onlyDenied, query]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#EEF1F4] text-[#14202B]">
+    <div className="min-h-screen flex flex-col bg-[#F9F9F8] dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100">
       {/* Header */}
-      <header className="flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3.5 bg-white border-b border-[#DDE3E8]">
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3 bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border-b border-neutral-200/80 dark:border-neutral-800">
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1.5 text-sm text-[#1F4E9C] hover:text-[#163A75] min-h-[44px] cursor-pointer font-medium"
+          className="px-3 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200/80 dark:hover:bg-neutral-700 flex items-center gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer"
         >
-          <ChevronLeft size={16} />
+          <ChevronLeft size={15} />
           <span>Arquivos</span>
         </button>
 
-        <h1 className="m-0 text-xl font-semibold flex-1 min-w-[200px]">Auditoria e logs</h1>
+        <h1 className="m-0 text-lg font-black flex-1 min-w-[200px] text-neutral-900 dark:text-white">
+          Auditoria e logs
+        </h1>
 
         <div className="flex gap-2 flex-wrap">
           <button
             type="button"
             onClick={() => exportAuditCsv(filteredLogs)}
-            className="h-11 px-4 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm cursor-pointer"
+            className="h-10 px-4 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-xl text-xs font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer"
           >
             Exportar CSV
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="h-11 px-4 border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm cursor-pointer"
+            className="h-10 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer shadow-xs"
           >
             Relatório PDF assinado
           </button>
@@ -111,15 +113,15 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
 
       <div className="p-5 sm:p-7 flex flex-col gap-4">
         {anomaly && (
-          <div className="flex gap-3 items-start bg-[#FBE3E1] text-[#7A1E14] rounded-[10px] px-4 py-3.5 text-sm leading-relaxed flex-wrap">
-            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+          <div className="flex gap-3 items-start bg-rose-50 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-900 text-rose-800 dark:text-rose-200 rounded-2xl px-4 py-3.5 text-xs sm:text-sm leading-relaxed flex-wrap">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0 text-rose-600 dark:text-rose-400" />
             <span className="flex-1 min-w-[280px]">
               <strong>Alerta automático:</strong> {anomaly.message}
             </span>
             <button
               type="button"
               onClick={() => setUserFilter(anomaly.who)}
-              className="text-[#7A1E14] font-semibold underline cursor-pointer"
+              className="text-rose-700 dark:text-rose-300 font-bold underline cursor-pointer"
             >
               Analisar
             </button>
@@ -132,10 +134,10 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
             aria-label="Período"
             value={periodFilter}
             onChange={(e) => setPeriodFilter(e.target.value as 'today' | '7d' | 'all')}
-            className={`h-9 px-3 rounded-full text-[13px] cursor-pointer outline-none ${
+            className={`h-9 px-3 rounded-xl text-xs font-semibold cursor-pointer outline-none ${
               periodFilter !== 'all'
-                ? 'border border-[#1F4E9C] bg-[#EAF1FB] text-[#163A75] font-semibold'
-                : 'border border-[#C9D2DA] bg-white text-[#14202B]'
+                ? 'border border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200'
             }`}
           >
             <option value="all">Período: todo histórico</option>
@@ -147,7 +149,7 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
             aria-label="Usuário"
             value={userFilter}
             onChange={(e) => setUserFilter(e.target.value)}
-            className="h-9 px-3 border border-[#C9D2DA] bg-white rounded-full text-[13px] cursor-pointer outline-none"
+            className="h-9 px-3 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 rounded-xl text-xs font-semibold cursor-pointer outline-none"
           >
             <option value="all">Usuário: todos</option>
             {users.map((u) => (
@@ -161,7 +163,7 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
             aria-label="Ação"
             value={actionFilter}
             onChange={(e) => setActionFilter(e.target.value)}
-            className="h-9 px-3 border border-[#C9D2DA] bg-white rounded-full text-[13px] cursor-pointer outline-none"
+            className="h-9 px-3 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 rounded-xl text-xs font-semibold cursor-pointer outline-none"
           >
             <option value="all">Ação: todas</option>
             {(Object.keys(AUDIT_ACTION_COLORS) as AuditActionType[]).map((act) => (
@@ -176,16 +178,16 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filtrar por arquivo ou protocolo..."
-            className="h-9 px-3 border border-[#C9D2DA] bg-white rounded-full text-[13px] outline-none focus:border-[#1F4E9C] min-w-[220px]"
+            className="h-9 px-3 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white rounded-xl text-xs outline-none focus:border-blue-500 min-w-[220px]"
           />
 
           <button
             type="button"
             onClick={() => setOnlyDenied((prev) => !prev)}
-            className={`h-9 px-3 rounded-full text-[13px] cursor-pointer ${
+            className={`h-9 px-3 rounded-xl text-xs font-bold cursor-pointer ${
               onlyDenied
-                ? 'border border-[#7A1E14] bg-[#FBE3E1] text-[#7A1E14] font-semibold'
-                : 'border border-[#C9D2DA] bg-white text-[#14202B]'
+                ? 'border border-rose-500 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200'
             }`}
           >
             Só acessos negados
@@ -193,9 +195,9 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
         </div>
 
         {/* Table */}
-        <div className="bg-white border border-[#DDE3E8] rounded-[10px] overflow-x-auto">
+        <div className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs overflow-x-auto">
           <div className="min-w-[960px]">
-            <div className="grid grid-cols-[135px_180px_130px_minmax(0,2fr)_minmax(0,2fr)_140px] gap-3 px-4 py-3 text-xs font-semibold text-[#5B6773] uppercase tracking-[0.04em] border-b border-[#DDE3E8]">
+            <div className="grid grid-cols-[135px_180px_130px_minmax(0,2fr)_minmax(0,2fr)_140px] gap-3 px-4 py-3 text-[11px] font-black text-neutral-400 dark:text-neutral-500 uppercase tracking-wider border-b border-neutral-100 dark:border-neutral-800">
               <span>Data e hora</span>
               <span>Usuário</span>
               <span>Ação</span>
@@ -205,7 +207,7 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
             </div>
 
             {filteredLogs.length === 0 ? (
-              <div className="p-10 text-center text-sm text-[#5B6773]">
+              <div className="p-10 text-center text-sm text-neutral-500 dark:text-neutral-400">
                 Nenhum registro de auditoria encontrado para os filtros selecionados.
               </div>
             ) : (
@@ -214,25 +216,25 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
                 return (
                   <div
                     key={row.id}
-                    className="grid grid-cols-[135px_180px_130px_minmax(0,2fr)_minmax(0,2fr)_140px] gap-3 items-center px-4 py-3 border-b border-[#EEF1F4] text-[13.5px] min-h-[52px]"
+                    className="grid grid-cols-[135px_180px_130px_minmax(0,2fr)_minmax(0,2fr)_140px] gap-3 items-center px-4 py-3 border-b border-neutral-100 dark:border-neutral-800/80 text-xs sm:text-[13px] min-h-[52px]"
                   >
-                    <span className="font-mono text-[12.5px] text-[#3A4652]">{row.when}</span>
+                    <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">{row.when}</span>
                     <span className="flex flex-col min-w-0">
-                      <span className="font-medium truncate">{row.who}</span>
-                      <span className="text-xs text-[#5B6773] truncate">{row.dept}</span>
+                      <span className="font-bold text-neutral-900 dark:text-white truncate">{row.who}</span>
+                      <span className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">{row.dept}</span>
                     </span>
                     <span
-                      className="justify-self-start px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                      className="justify-self-start px-2.5 py-0.5 rounded-full text-[11px] font-bold"
                       style={{ backgroundColor: tone.bg, color: tone.fg }}
                     >
                       {row.action}
                     </span>
                     <span className="flex flex-col min-w-0">
-                      <span className="truncate">{row.file}</span>
-                      <span className="font-mono text-xs text-[#5B6773] truncate">{row.protocol}</span>
+                      <span className="font-medium text-neutral-800 dark:text-neutral-100 truncate">{row.file}</span>
+                      <span className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400 truncate">{row.protocol}</span>
                     </span>
-                    <span className="text-[#3A4652]">{row.detail}</span>
-                    <span className="font-mono text-xs text-[#3A4652] truncate">{row.origin}</span>
+                    <span className="text-neutral-600 dark:text-neutral-300">{row.detail}</span>
+                    <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400 truncate">{row.origin}</span>
                   </div>
                 );
               })
@@ -240,7 +242,7 @@ export const ArquivoAuditView: React.FC<ArquivoAuditViewProps> = ({
           </div>
         </div>
 
-        <p className="m-0 text-[12.5px] text-[#5B6773]">
+        <p className="m-0 text-xs text-neutral-500 dark:text-neutral-400">
           Registros somente leitura: nem administradores podem alterar ou apagar. Cada ação de abertura,
           download, envio, bloqueio, edição ou exclusão fica gravada cronologicamente.
         </p>

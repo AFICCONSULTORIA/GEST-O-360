@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { FleetLoadingScreen } from './fleet/FleetLoadingScreen';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Truck,
@@ -198,6 +199,8 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
   const [attachmentViewMode, setAttachmentViewMode] = useState<'side_by_side' | 'grid'>('side_by_side');
   const [selectedAttachmentPhoto, setSelectedAttachmentPhoto] = useState<'pump' | 'odometer' | 'receipt' | 'invoice'>('pump');
   const [loading, setLoading] = useState(true);
+  const [showSplash, setShowSplash] = useState(true); const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  useEffect(() => { if (!loading) setHasLoadedOnce(true); }, [loading]);
 
   // Notificações Minimalistas da Frota (focadas exclusivamente em abastecimentos no posto com fotos da bomba/odômetro)
   const [notifications, setNotifications] = useState<FleetNotification[]>(() => {
@@ -2971,6 +2974,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
     }
   };
 
+  if (showSplash) return <FleetLoadingScreen institutionName={currentInstitution?.name} isDone={hasLoadedOnce} onComplete={() => setShowSplash(false)} />;
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* 1. Header do Módulo com Abas de Navegação */}

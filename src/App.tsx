@@ -1519,6 +1519,8 @@ export default function App() {
             <DriveFilesModule
               currentUser={currentUser}
               currentInstitution={currentInstitution}
+              darkMode={darkMode}
+              onToggleDarkMode={() => setDarkMode(!darkMode)}
               onExit={() => setActiveView('home')}
             />
           </React.Suspense>

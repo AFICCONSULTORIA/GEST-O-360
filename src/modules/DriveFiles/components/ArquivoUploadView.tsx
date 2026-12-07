@@ -185,19 +185,19 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
     : 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#EEF1F4] text-[#14202B]">
+    <div className="min-h-screen flex flex-col bg-[#F9F9F8] dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100">
       {/* Header */}
-      <header className="flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3.5 bg-white border-b border-[#DDE3E8]">
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3 bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border-b border-neutral-200/80 dark:border-neutral-800">
         <button
           type="button"
           disabled={uploading}
           onClick={onCancel}
-          className="flex items-center gap-1.5 text-sm text-[#1F4E9C] hover:text-[#163A75] min-h-[44px] cursor-pointer font-medium disabled:opacity-50"
+          className="px-3 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200/80 dark:hover:bg-neutral-700 flex items-center gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer disabled:opacity-50"
         >
-          <ChevronLeft size={16} />
+          <ChevronLeft size={15} />
           <span>Cancelar</span>
         </button>
-        <h1 className="m-0 text-lg font-semibold text-[#14202B]">
+        <h1 className="m-0 text-base sm:text-lg font-black text-neutral-900 dark:text-white">
           Enviar arquivos para {folderName || 'Arquivo Municipal'}
         </h1>
       </header>
@@ -220,8 +220,10 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
             onDrop={(e) => {
               void handleDrop(e);
             }}
-            className={`border-2 border-dashed rounded-[10px] p-6 flex flex-col gap-4 transition-colors ${
-              dragOver ? 'border-[#1F4E9C] bg-[#EAF1FB]' : 'border-[#9FB3CC] bg-[#F5F8FC]'
+            className={`border-2 border-dashed rounded-2xl p-6 flex flex-col gap-4 transition-colors ${
+              dragOver
+                ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/40'
+                : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900'
             }`}
           >
             <input
@@ -397,17 +399,17 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
           </div>
 
           {/* Identificação */}
-          <section className="bg-white border border-[#DDE3E8] rounded-[10px] p-6 flex flex-col gap-4">
+          <section className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs p-6 flex flex-col gap-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="m-0 text-base font-semibold text-[#14202B]">Identificação</h2>
+              <h2 className="m-0 text-base font-black text-neutral-900 dark:text-white">Identificação</h2>
               {isBatch && (
-                <span className="text-xs text-[#1F4E9C] font-medium">
+                <span className="text-xs text-blue-600 dark:text-blue-400 font-bold">
                   Classificação em lote aplicada aos {selectedFiles.length} arquivos
                 </span>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
+              <label className="flex flex-col gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 <span>{isBatch ? 'Descrição comum do lote (opcional)' : 'Título'}</span>
                 <input
                   value={title}
@@ -417,11 +419,11 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
                       ? 'Cada arquivo manterá seu próprio nome original'
                       : 'Ex.: Termo de referência – Recapeamento Av. Central'
                   }
-                  className="h-11 border border-[#C9D2DA] rounded-lg px-3 text-sm font-normal outline-none focus:border-[#1F4E9C]"
+                  className="h-11 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 rounded-xl px-3 text-sm font-normal text-neutral-900 dark:text-white outline-none focus:border-blue-500"
                 />
               </label>
 
-              <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
+              <label className="flex flex-col gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 <span>Nº de protocolo</span>
                 <input
                   value={
@@ -430,16 +432,16 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
                       : `${protocol} (gerado automaticamente)`
                   }
                   readOnly
-                  className="h-11 border border-[#DDE3E8] bg-[#F4F6F8] rounded-lg px-3 text-sm font-normal font-mono text-[#3A4652] outline-none"
+                  className="h-11 border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/60 rounded-xl px-3 text-sm font-normal font-mono text-neutral-500 dark:text-neutral-400 outline-none"
                 />
               </label>
 
-              <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
+              <label className="flex flex-col gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 <span>Tipo documental</span>
                 <select
                   value={doctype}
                   onChange={(e) => setDoctype(e.target.value)}
-                  className="h-11 border border-[#C9D2DA] rounded-lg px-2.5 text-sm font-normal bg-white outline-none focus:border-[#1F4E9C]"
+                  className="h-11 border border-neutral-200 dark:border-neutral-700 rounded-xl px-2.5 text-sm font-normal bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white outline-none focus:border-blue-500"
                 >
                   {DOCTYPE_OPTIONS.map((opt) => (
                     <option key={opt.label} value={opt.label}>
@@ -449,24 +451,24 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
                 </select>
               </label>
 
-              <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
+              <label className="flex flex-col gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 <span>Processo vinculado (opcional)</span>
                 <input
                   value={linkedProcess}
                   onChange={(e) => setLinkedProcess(e.target.value)}
                   placeholder="Ex.: PA 2026/1187"
-                  className="h-11 border border-[#C9D2DA] rounded-lg px-3 text-sm font-normal outline-none focus:border-[#1F4E9C]"
+                  className="h-11 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 rounded-xl px-3 text-sm font-normal text-neutral-900 dark:text-white outline-none focus:border-blue-500"
                 />
               </label>
             </div>
           </section>
 
           {/* Acesso e proteção de dados */}
-          <section className="bg-white border border-[#DDE3E8] rounded-[10px] p-6 flex flex-col gap-4">
-            <h2 className="m-0 text-base font-semibold text-[#14202B]">Acesso e proteção de dados</h2>
+          <section className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs p-6 flex flex-col gap-4">
+            <h2 className="m-0 text-base font-black text-neutral-900 dark:text-white">Acesso e proteção de dados</h2>
 
             <fieldset className="border-0 m-0 p-0">
-              <legend className="text-[13px] font-semibold mb-2.5">Nível de acesso (LAI)</legend>
+              <legend className="text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-2.5">Nível de acesso (LAI)</legend>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {(
                   [
@@ -477,10 +479,10 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
                 ).map((item) => (
                   <label
                     key={item.value}
-                    className={`flex gap-2.5 items-start rounded-lg p-3 text-sm cursor-pointer ${
+                    className={`flex gap-2.5 items-start rounded-xl p-3 text-sm cursor-pointer transition-colors ${
                       access === item.value
-                        ? 'border-2 border-[#1F4E9C] bg-[#F3F7FD]'
-                        : 'border border-[#C9D2DA] bg-white'
+                        ? 'border-2 border-blue-600 bg-blue-50/70 dark:bg-blue-950/40'
+                        : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800/50'
                     }`}
                   >
                     <input
@@ -491,9 +493,9 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
                       className="mt-1"
                     />
                     <span>
-                      <strong>{item.value}</strong>
+                      <strong className="text-neutral-900 dark:text-white">{item.value}</strong>
                       <br />
-                      <span className="text-[12.5px] text-[#5B6773]">{item.desc}</span>
+                      <span className="text-xs text-neutral-500 dark:text-neutral-400">{item.desc}</span>
                     </span>
                   </label>
                 ))}
@@ -501,7 +503,7 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
             </fieldset>
 
             <fieldset className="border-0 m-0 p-0 flex flex-wrap gap-4 items-center">
-              <legend className="text-[13px] font-semibold mb-2">Contém dados pessoais (LGPD)?</legend>
+              <legend className="text-xs font-bold text-neutral-700 dark:text-neutral-300 mb-2">Contém dados pessoais (LGPD)?</legend>
               <label className="flex gap-2 items-center text-sm min-h-[40px] cursor-pointer">
                 <input
                   type="radio"
@@ -523,29 +525,29 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
             </fieldset>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
+              <label className="flex flex-col gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 <span>Prazo de guarda</span>
                 <input
                   value={retention}
                   readOnly
-                  className="h-11 border border-[#DDE3E8] bg-[#F4F6F8] rounded-lg px-3 text-sm font-normal text-[#3A4652] outline-none"
+                  className="h-11 border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/60 rounded-xl px-3 text-sm font-normal text-neutral-500 dark:text-neutral-400 outline-none"
                 />
               </label>
 
-              <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
+              <label className="flex flex-col gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-300">
                 <span>Palavras-chave</span>
                 <input
                   value={keywords}
                   onChange={(e) => setKeywords(e.target.value)}
                   placeholder="Ex.: pavimentação, recapeamento, Av. Central"
-                  className="h-11 border border-[#C9D2DA] rounded-lg px-3 text-sm font-normal outline-none focus:border-[#1F4E9C]"
+                  className="h-11 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 rounded-xl px-3 text-sm font-normal text-neutral-900 dark:text-white outline-none focus:border-blue-500"
                 />
               </label>
             </div>
           </section>
 
           {errorMsg && (
-            <p className="m-0 text-xs font-medium text-[#A21C10] bg-[#FBE3E1] rounded-lg px-4 py-3">
+            <p className="m-0 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-xl px-4 py-3">
               {errorMsg}
             </p>
           )}
@@ -555,14 +557,14 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
               type="button"
               disabled={uploading}
               onClick={() => void handleSubmit('Rascunho')}
-              className="h-11 px-[18px] border border-[#C9D2DA] bg-white hover:bg-[#F7F9FA] rounded-lg text-sm cursor-pointer disabled:opacity-50"
+              className="h-11 px-4 border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 rounded-xl text-xs font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer disabled:opacity-50"
             >
               Salvar como rascunho
             </button>
             <button
               type="submit"
               disabled={uploading}
-              className="h-11 px-[22px] border-0 bg-[#1F4E9C] hover:bg-[#163A75] text-white rounded-lg text-sm font-semibold cursor-pointer disabled:opacity-50"
+              className="h-11 px-5 border-0 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 shadow-sm"
             >
               {uploading
                 ? 'Enviando...'
@@ -574,12 +576,12 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
         </form>
 
         {/* Right Info Card */}
-        <aside className="flex-[1_1_300px] max-w-full lg:max-w-[360px] w-full bg-white border border-[#DDE3E8] rounded-[10px] p-5 flex flex-col gap-3.5">
-          <h2 className="m-0 text-[15px] font-semibold text-[#14202B]">Ao enviar, o sistema vai</h2>
-          <ol className="m-0 pl-5 flex flex-col gap-2.5 text-[13.5px] leading-relaxed list-decimal">
+        <aside className="flex-[1_1_300px] max-w-full lg:max-w-[360px] w-full bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs p-5 flex flex-col gap-3.5">
+          <h2 className="m-0 text-sm font-black text-neutral-900 dark:text-white">Ao enviar, o sistema vai</h2>
+          <ol className="m-0 pl-5 flex flex-col gap-2.5 text-xs leading-relaxed list-decimal text-neutral-600 dark:text-neutral-300">
             <li>
               Salvar os arquivos no Drive em{' '}
-              <span className="font-mono text-xs">{folderPathLabel || 'Arquivo Municipal'}</span>
+              <span className="font-mono text-[11px] font-semibold text-neutral-900 dark:text-white">{folderPathLabel || 'Arquivo Municipal'}</span>
               {uniqueFolderPaths.length > 0 && ' (recriando automaticamente as subpastas enviadas)'}
             </li>
             <li>Aplicar as permissões da pasta e do nível de acesso escolhido</li>
@@ -587,7 +589,7 @@ export const ArquivoUploadView: React.FC<ArquivoUploadViewProps> = ({
             <li>Registrar cada envio no log de auditoria</li>
             <li>Disponibilizar para transparência (quando classificado como Público)</li>
           </ol>
-          <p className="m-0 text-[12.5px] text-[#5B6773] border-t border-[#EEF1F4] pt-3">
+          <p className="m-0 text-xs text-neutral-500 dark:text-neutral-400 border-t border-neutral-100 dark:border-neutral-800 pt-3">
             Você também pode arrastar arquivos ou pastas diretamente sobre a tela do Explorador para iniciar o envio.
           </p>
         </aside>
