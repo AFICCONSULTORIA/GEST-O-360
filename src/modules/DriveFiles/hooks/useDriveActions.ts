@@ -171,10 +171,9 @@ export function useDriveActions({
     [setFiles]
   );
 
-  /** Regra: secretarias não podem ser excluídas e só pastas vazias podem ser excluídas. */
+  /** Regra: só pastas vazias podem ser excluídas. */
   const getFolderDeleteBlocker = useCallback(
     (folder: DriveFolderRecord): string | null => {
-      if (isDefaultRootFolder(folder)) return 'As pastas das secretarias não podem ser excluídas.';
       if (!isFolderEmpty(folder.id, folders, files)) {
         return 'A pasta não está vazia. Mova ou exclua os arquivos e subpastas antes de excluí-la.';
       }

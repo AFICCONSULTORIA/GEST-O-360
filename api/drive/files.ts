@@ -459,9 +459,6 @@ async function handleDelete(ctx: HandlerContext) {
     if (!folder) {
       return res.status(404).json({ error: 'Pasta não encontrada.' });
     }
-    if (isDefaultRootFolder(folder)) {
-      return res.status(403).json({ error: 'As pastas das secretarias não podem ser excluídas.' });
-    }
     if (!(await isFolderEmpty(ctx.rest, folder.id))) {
       return res.status(409).json({
         error: 'A pasta não está vazia. Mova ou exclua os arquivos e subpastas antes de excluí-la.',
