@@ -11,6 +11,7 @@ import { TwoWayFuelOrder } from '../../../lib/api/fleetFuelAudit';
 import { FleetVehicle, formatExactLiters, getLocalBudgetClassifications, toBudgetUUID } from '../../../lib/api/fleetFuel';
 import { BRASAO_BASE64 } from '../../../utils/brasaoBase64';
 import { generateQrSvgSync } from '../../../utils/qrCodeGenerator';
+import { extractOrderDestination } from './fleet/FleetDestinationField';
 
 export interface FuelVoucherOptions {
   municipioNome?: string;
@@ -154,6 +155,7 @@ export function gerarCanhotoDuasViasHtml(
             <span class="data-value font-bold">${order.driver_name} ${order.driver_document ? `(CPF: ${order.driver_document})` : ''}</span>
           </td>
         </tr>
+        ${extractOrderDestination(order as { destination?: string; notes?: string }) ? `<tr><td colspan="2"><span class="data-label">DESTINO / ITINERÁRIO:</span><span class="data-value font-bold">${extractOrderDestination(order as { destination?: string; notes?: string }).replace(/[<>&"]/g, '')}</span></td></tr>` : ''}
       </table>
 
       <!-- QUADRO FINANCEIRO E VOLUMÉTRICO TRAVADO (SEM CAMPOS EM BRANCO) -->

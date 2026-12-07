@@ -192,7 +192,7 @@ export interface TwoWayFuelOrder {
   emergency_call_reason?: string;
   is_legacy_voucher?: boolean;
   voucher_number?: string;
-  notes?: string;
+  destination?: string; notes?: string;
   authorized_by_name: string;
   authorized_by_role: string;
   budget_classification_id?: string;
@@ -234,7 +234,7 @@ export interface IssueOrderPayload {
   current_odometer?: number;
   supply_mode?: 'litragem_fixa' | 'encher_tanque';
   is_full_tank_order?: boolean;
-  emergency_call_reason?: string;
+  emergency_call_reason?: string; destination?: string;
   pump_photo_url?: string;
   authorized_by_name?: string;
   authorized_by_role?: string;
@@ -687,11 +687,9 @@ export async function issueFuelAuthorization(payload: IssueOrderPayload): Promis
       : undefined,
     supply_mode: supply_mode,
     is_full_tank_order: !isGalao && (!!payload.is_full_tank_order || supply_mode === 'encher_tanque'),
-    emergency_call_reason: payload.emergency_call_reason,
+    emergency_call_reason: [payload.emergency_call_reason?.trim() || '', payload.destination?.trim() ? `Destino: ${payload.destination.trim()}` : ''].filter(Boolean).join(' | ') || undefined,
     pump_photo_url: payload.pump_photo_url || undefined,
-    notes: isGalao
-      ? `[Abastecimento de Galão] ${payload.galao_label?.trim() || 'Galão / Bombona de Combustível'}`
-      : undefined,
+    notes: [isGalao ? `[Abastecimento de Galão] ${payload.galao_label?.trim() || 'Galão / Bombona de Combustível'}` : '', payload.destination?.trim() ? `Destino: ${payload.destination.trim()}` : ''].filter(Boolean).join(' | ') || undefined, destination: payload.destination?.trim() || undefined,
     authorized_by_name: payload.authorized_by_name || 'Gestor de Frotas',
     authorized_by_role: payload.authorized_by_role || 'Gestor de Frotas',
     budget_classification_id: resolvedBudgetId,
@@ -754,8 +752,7 @@ export async function issueFuelAuthorization(payload: IssueOrderPayload): Promis
     supply_mode: newOrder.supply_mode,
     pump_photo_url: newOrder.pump_photo_url,
     authorized_by_name: newOrder.authorized_by_name,
-    authorized_by_role: newOrder.authorized_by_role,
-    status: 'autorizado_pendente',
+    authorized_by_role: newOrder.authorized_by_role, ...(newOrder.emergency_call_reason ? { emergency_call_reason: newOrder.emergency_call_reason } : {}), status: 'autorizado_pendente',
     created_at: newOrder.created_at
   };
 

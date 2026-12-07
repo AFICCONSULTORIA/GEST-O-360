@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { FleetLoadingScreen } from './fleet/FleetLoadingScreen';
+import { FleetDestinationField } from './fleet/FleetDestinationField';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Truck,
@@ -315,7 +316,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
     authorized_by_name: initialAuthorizedIssuer.name,
     authorized_by_role: initialAuthorizedIssuer.role,
     is_full_tank_order: false,
-    emergency_call_reason: ''
+    emergency_call_reason: '', destination: ''
   });
 
   useEffect(() => {
@@ -2295,7 +2296,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
           budgetClassifications.find(b => b.id === newOrderForm.budget_classification_id) || (!isGalao ? selectedVehicleForNewOrder?.budget_classification : undefined),
         custom_order_number: newOrderForm.custom_order_number?.trim() ? formatOrderNumber7Digits(newOrderForm.custom_order_number.trim()) : undefined,
         ignore_fraud_risk: ignoreFraudRisk,
-        fraud_risk_justification: fraudJustification || undefined
+        fraud_risk_justification: fraudJustification || undefined, destination: newOrderForm.destination?.trim() || undefined
       });
 
       if (ignoreFraudRisk && fraudJustification.trim()) {
@@ -2332,7 +2333,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
         custom_order_number: nextNum, target_type: 'veiculo', galao_label: '', vehicle_id: '', driver_name: '', driver_document: '',
         station_name: 'Auto Posto Central Municipal Ltda', fuel_type: 'diesel_s10', liters_authorized: 50, current_odometer: 0,
         supply_mode: 'litragem_fixa', authorized_by_name: issuer.name, authorized_by_role: issuer.role, is_full_tank_order: false,
-        emergency_call_reason: '', budget_classification_id: ''
+        emergency_call_reason: '', destination: '', budget_classification_id: ''
       });
       loadData();
 
@@ -5000,10 +5001,9 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
                               </option>
                             ))}
                           </select>
-                          <p className="text-[11px] text-neutral-500 mt-1">
-                            * Esta classificação oficial sairá impressa com destaque na 1ª e 2ª vias do canhoto de abastecimento.
-                          </p>
+                          <p className="text-[11px] text-neutral-500 mt-1">* Esta classificação oficial sairá impressa com destaque na 1ª e 2ª vias do canhoto de abastecimento.</p>
                         </div>
+                        <FleetDestinationField value={newOrderForm.destination} onChange={destination => setNewOrderForm(prev => ({ ...prev, destination }))} />
 
                         {newOrderForm.driver_name && (
                           <div className="pt-2 border-t border-amber-200/60 dark:border-amber-900/40 flex items-center justify-between text-xs">
