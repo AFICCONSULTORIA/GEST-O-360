@@ -150,10 +150,14 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
     [institutionId, userName, userRoleLabel]
   );
 
-  const rootFolders = useMemo(
-    () => folders.filter((f) => !f.parent_id).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
-    [folders]
-  );
+  const fileCountsByFolder = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of files) {
+      if (trashMap[f.id] || !f.folder_id) continue;
+      counts.set(f.folder_id, (counts.get(f.folder_id) || 0) + 1);
+    }
+    return counts;
+  }, [files, trashMap]);
 
   const currentFolder = useMemo(
     () => (currentFolderId ? actions.folderIndex.get(currentFolderId) || null : null),
@@ -691,7 +695,8 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             activeScreen={screen}
             sidebarFilter={sidebarFilter}
             currentFolderId={currentFolderId}
-            rootFolders={rootFolders}
+            allFolders={folders}
+            fileCountsByFolder={fileCountsByFolder}
             editingCount={editingCount}
             trashCount={trashCount}
             canManageFolders={canManageFolders}
@@ -719,7 +724,9 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             sidebarFilter={sidebarFilter}
             breadcrumb={breadcrumb}
             currentFolder={currentFolder}
+            allFolders={folders}
             subfolders={subfolders}
+            fileCountsByFolder={fileCountsByFolder}
             files={visibleFiles}
             selectedFile={selectedEntry}
             selectedFileLogs={selectedFileLogs}
@@ -746,10 +753,20 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             onRequestRelease={handleRequestRelease}
             onOpenMetaEdit={setMetaModalFile}
             onMoveFile={(f) => setMoveKeys([fileKey(f.id)])}
+            onMoveMultipleFiles={(list) => setMoveKeys(list.map((f) => fileKey(f.id)))}
             onToggleStar={(f) => {
               void actions.setStarred([f], !f.is_starred);
             }}
+            onToggleStarMultiple={(list, starred) => {
+              void actions.setStarred(list, starred);
+            }}
             onDeleteFile={handleSoftOrPermanentDelete}
+            onDeleteMultipleFiles={(list) =>
+              setDeleteConfirm({
+                files: list,
+                mode: sidebarFilter === 'trash' ? 'permanent' : 'trash',
+              })
+            }
             onEmptyTrash={handleEmptyTrash}
             onRestoreFromTrash={handleRestoreFromTrash}
             onOpenAudit={() => {
