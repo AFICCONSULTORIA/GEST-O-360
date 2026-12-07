@@ -1124,13 +1124,15 @@ export async function registerFuelExecution(
   executionData: FuelExecutionPayload
 ): Promise<FuelSupplyOrder> {
   const orders = getLocalRealOrders();
-  const orderIndex = orders.findIndex(o => o.id === orderId);
-
-  if (orderIndex === -1) {
+  const orderIndex = orders.findIndex(o => o.id === orderId || o.order_number === orderId);
+  let order: FuelSupplyOrder | undefined = orderIndex !== -1 ? orders[orderIndex] : undefined;
+  if (!order) {
+    const { data } = await supabase.from('fuel_supply_orders').select('*, vehicle:fleet_vehicles(*)').or(`id.eq.${orderId},order_number.eq.${orderId}`).maybeSingle();
+    if (data) order = data as FuelSupplyOrder;
+  }
+  if (!order) {
     throw new Error('Ordem de abastecimento não encontrada.');
   }
-
-  const order = orders[orderIndex];
   const vehicles = await getFleetVehicles(undefined, order.institution_id);
   const vehicle = vehicles.find(v => v.id === order.vehicle_id) || order.vehicle;
 
@@ -1276,7 +1278,7 @@ export async function registerFuelExecution(
     console.warn('[FleetFuel] Erro ao atualizar execução no Supabase:', err);
   }
 
-  orders[orderIndex] = updatedOrder;
+  if (orderIndex !== -1) orders[orderIndex] = updatedOrder; else orders.unshift(updatedOrder);
   saveLocalRealOrders(orders);
   return updatedOrder;
 }
@@ -1377,13 +1379,18 @@ export async function auditFuelOrder(
   auditorId?: string
 ): Promise<FuelSupplyOrder> {
   const orders = getLocalRealOrders();
-  const index = orders.findIndex(o => o.id === orderId);
-
-  if (index === -1) {
-    throw new Error('Ordem de abastecimento não encontrada.');
+  const index = orders.findIndex(o => o.id === orderId || o.order_number === orderId);
+  let order: FuelSupplyOrder | undefined = index !== -1 ? orders[index] : undefined;
+  if (!order) {
+    const res = await supabase.from('fuel_supply_orders').select('*, vehicle:fleet_vehicles(*)').or(`id.eq.${orderId},order_number.eq.${orderId}`).maybeSingle();
+    if (res.data) order = res.data as FuelSupplyOrder;
+    else {
+      const anonRes = await supabaseAnon.from('fuel_supply_orders').select('*, vehicle:fleet_vehicles(*)').or(`id.eq.${orderId},order_number.eq.${orderId}`).maybeSingle();
+      if (anonRes.data) order = anonRes.data as FuelSupplyOrder;
+    }
   }
+  if (!order) throw new Error('Ordem de abastecimento não encontrada.');
 
-  const order = orders[index];
   const updatedOrder: FuelSupplyOrder = {
     ...order,
     status: status,
@@ -1392,18 +1399,15 @@ export async function auditFuelOrder(
     updated_at: new Date().toISOString()
   };
 
-  try {
-    await supabase.from('fuel_supply_orders').update({
-      status: updatedOrder.status,
-      audit_justification: updatedOrder.audit_justification,
-      audited_by: updatedOrder.audited_by,
-      updated_at: updatedOrder.updated_at
-    }).eq('id', orderId);
-  } catch (err) {
-    console.warn('[FleetFuel] Erro ao auditar ordem no Supabase:', err);
+  const payload = { status: updatedOrder.status, audit_justification: updatedOrder.audit_justification, audited_by: updatedOrder.audited_by, updated_at: updatedOrder.updated_at };
+  const { error: updErr } = await supabase.from('fuel_supply_orders').update(payload).eq('id', order.id);
+  if (updErr) {
+    console.warn('[FleetFuel] Erro ao auditar ordem no Supabase, tentando fallback:', updErr);
+    await supabaseAnon.from('fuel_supply_orders').update(payload).eq('id', order.id);
   }
 
-  orders[index] = updatedOrder;
+  if (index !== -1) orders[index] = updatedOrder;
+  else orders.unshift(updatedOrder);
   saveLocalRealOrders(orders);
   return updatedOrder;
 }
