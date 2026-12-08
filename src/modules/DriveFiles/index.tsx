@@ -101,7 +101,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   );
 
   // Modals & async states
-  const [minSplashDone, setMinSplashDone] = useState(false);
+  const [showBootSplash, setShowBootSplash] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [editingFolder, setEditingFolder] = useState<DriveFolderRecord | null>(null);
@@ -118,15 +118,8 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setMinSplashDone(true), 650);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
     if (!loading) setHasLoadedOnce(true);
   }, [loading]);
-
-  const showBootSplash = !hasLoadedOnce || !minSplashDone;
 
   const recordLog = useCallback(
     (
@@ -687,7 +680,13 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
 
   return (
     <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#F9F9F8] dark:bg-neutral-950 font-sans">
-      {showBootSplash && <ArquivoLoadingScreen institutionName={institutionName} />}
+      {showBootSplash && (
+        <ArquivoLoadingScreen
+          institutionName={institutionName}
+          isDone={hasLoadedOnce}
+          onComplete={() => setShowBootSplash(false)}
+        />
+      )}
       {screen === 'explorer' && (
         <>
           <ArquivoSidebar
