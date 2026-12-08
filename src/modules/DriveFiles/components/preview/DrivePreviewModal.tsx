@@ -35,6 +35,7 @@ interface DrivePreviewModalProps {
   onRename: () => void;
   onMove: () => void;
   onToggleStar: () => void;
+  canDelete?: boolean;
   onDelete: () => void;
 }
 
@@ -212,6 +213,7 @@ export const DrivePreviewModal: React.FC<DrivePreviewModalProps> = (props) => {
               onRename={props.onRename}
               onMove={props.onMove}
               onToggleStar={props.onToggleStar}
+              canDelete={props.canDelete}
               onDelete={props.onDelete}
             />
           )}

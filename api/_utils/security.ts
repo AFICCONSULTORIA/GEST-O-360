@@ -161,7 +161,7 @@ export function isPayloadTooLarge(value: unknown, maxBytes: number): boolean {
 
 export async function verifySupabaseAuthHeader(
   authHeader?: string | null
-): Promise<{ ok: boolean; userId?: string; status?: number; error?: string }> {
+): Promise<{ ok: boolean; userId?: string; email?: string; status?: number; error?: string }> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return { ok: false, status: 401, error: 'Autenticação obrigatória (token Bearer ausente).' };
   }
@@ -191,12 +191,12 @@ export async function verifySupabaseAuthHeader(
       return { ok: false, status: 401, error: 'Sessão inválida ou expirada. Faça login novamente.' };
     }
 
-    const user = (await resp.json()) as { id?: string };
+    const user = (await resp.json()) as { id?: string; email?: string };
     if (!user?.id) {
       return { ok: false, status: 401, error: 'Usuário não identificado no token.' };
     }
 
-    return { ok: true, userId: user.id };
+    return { ok: true, userId: user.id, email: user.email };
   } catch {
     return { ok: false, status: 503, error: 'Falha ao validar sessão no servidor de autenticação.' };
   }

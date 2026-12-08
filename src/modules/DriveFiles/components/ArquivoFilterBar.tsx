@@ -32,6 +32,7 @@ interface ArquivoFilterBarProps {
   onChangeViewMode: (mode: 'list' | 'grid') => void;
   onMoveMultiple: (files: DriveFileRecord[]) => void;
   onToggleStarMultiple: (files: DriveFileRecord[], starred: boolean) => void;
+  canDeleteFiles?: boolean;
   onDeleteMultiple: (files: DriveFileRecord[]) => void;
   onClearChecked: () => void;
 }
@@ -56,6 +57,7 @@ export const ArquivoFilterBar: React.FC<ArquivoFilterBarProps> = ({
   onChangeViewMode,
   onMoveMultiple,
   onToggleStarMultiple,
+  canDeleteFiles = false,
   onDeleteMultiple,
   onClearChecked,
 }) => {
@@ -97,17 +99,19 @@ export const ArquivoFilterBar: React.FC<ArquivoFilterBarProps> = ({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                onDeleteMultiple(checkedFiles);
-                onClearChecked();
-              }}
-              className="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Trash2 size={13} />
-              <span>{sidebarFilter === 'trash' ? 'Excluir definitivamente' : 'Lixeira'}</span>
-            </button>
+            {canDeleteFiles && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteMultiple(checkedFiles);
+                  onClearChecked();
+                }}
+                className="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 size={13} />
+                <span>{sidebarFilter === 'trash' ? 'Excluir definitivamente' : 'Lixeira'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClearChecked}

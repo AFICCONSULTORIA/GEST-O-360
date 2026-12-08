@@ -72,12 +72,14 @@ interface ArquivoExplorerViewProps {
   loading: boolean;
   isConfigured: boolean;
   canManageFolders?: boolean;
+  canDeleteFiles?: boolean;
   darkMode?: boolean;
   onToggleDarkMode?: () => void;
   onReload: () => void;
   onSelectFolder: (folderId: string | null) => void;
   onSelectFile: (fileId: string) => void;
   onOpenNewFolder: () => void;
+  onOpenNewGoogleDoc: () => void;
   onEditFolder: (folder: DriveFolderRecord) => void;
   onDeleteFolder: (folder: DriveFolderRecord) => void;
   onOpenUpload: (initialFiles?: QueuedUploadFile[]) => void;
@@ -135,12 +137,14 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   loading,
   isConfigured,
   canManageFolders = false,
+  canDeleteFiles = false,
   darkMode = false,
   onToggleDarkMode,
   onReload,
   onSelectFolder,
   onSelectFile,
   onOpenNewFolder,
+  onOpenNewGoogleDoc,
   onEditFolder,
   onDeleteFolder,
   onOpenUpload,
@@ -575,7 +579,7 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
 
             <div className="flex gap-2 flex-wrap">
               {sidebarFilter === 'trash' ? (
-                files.length > 0 && (
+                canDeleteFiles && files.length > 0 && (
                   <button
                     type="button"
                     onClick={onEmptyTrash}
@@ -587,6 +591,15 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
                 )
               ) : (
                 <>
+                  <button
+                    type="button"
+                    onClick={onOpenNewGoogleDoc}
+                    className="h-10 px-3.5 border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/80 dark:hover:bg-blue-950/70 rounded-xl text-xs font-bold text-blue-700 dark:text-blue-300 inline-flex items-center gap-2 cursor-pointer shadow-2xs"
+                    title="Criar novo Google Docs ou Google Planilhas"
+                  >
+                    <FileText size={14} />
+                    <span>Novo Docs / Planilha</span>
+                  </button>
                   <button
                     type="button"
                     onClick={onOpenNewFolder}
@@ -661,6 +674,7 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
             onChangeViewMode={changeViewMode}
             onMoveMultiple={onMoveMultipleFiles}
             onToggleStarMultiple={onToggleStarMultiple}
+            canDeleteFiles={canDeleteFiles}
             onDeleteMultiple={onDeleteMultipleFiles}
             onClearChecked={() => setCheckedIds(new Set())}
           />
@@ -745,6 +759,7 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
             selectedFileLogs={selectedFileLogs}
             onToggleStar={onToggleStar}
             onRestoreFromTrash={onRestoreFromTrash}
+            canDeleteFiles={canDeleteFiles}
             onDeleteFile={onDeleteFile}
             onOpenPreview={onOpenPreview}
             onDownload={onDownload}

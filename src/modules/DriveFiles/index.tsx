@@ -3,6 +3,7 @@ import { AdminUser, Institution } from '../../types';
 import { showToast } from '../../components/ui/Toast';
 import {
   createDriveFolder,
+  createGoogleDriveFile,
   DriveFileRecord,
   DriveFolderRecord,
   updateDriveFile,
@@ -20,6 +21,7 @@ import { ArquivoUploadView, BatchUploadProgress } from './components/ArquivoUplo
 import { QueuedUploadFile } from './lib/dropEntries';
 import { ArquivoAuditView } from './components/ArquivoAuditView';
 import { ArquivoLoadingScreen } from './components/ArquivoLoadingScreen';
+import { NewGoogleDocModal } from './components/NewGoogleDocModal';
 import { useDriveData } from './hooks/useDriveData';
 import { useDriveActions } from './hooks/useDriveActions';
 import { useDrivePreview } from './hooks/useDrivePreview';
@@ -63,6 +65,11 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   const institutionName = currentInstitution?.name || 'Prefeitura Municipal';
   const userName = currentUser?.name || currentUser?.email || 'Servidor Público';
   const userRoleLabel = currentUser?.role || 'Servidor Municipal';
+  const canDeleteFiles = useMemo(() => {
+    const role = (currentUser?.role || '').trim().toLowerCase();
+    return role === 'admin' || role === 'super admin' || role === 'super_admin' || role === 'superadmin';
+  }, [currentUser?.role]);
+
   const canManageFolders = useMemo(() => {
     const role = (currentUser?.role || '').toLowerCase();
     const perms = currentUser?.permissions || [];
@@ -104,6 +111,8 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   const [showBootSplash, setShowBootSplash] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [newDocModalOpen, setNewDocModalOpen] = useState(false);
+  const [creatingDoc, setCreatingDoc] = useState(false);
   const [editingFolder, setEditingFolder] = useState<DriveFolderRecord | null>(null);
   const [deletingFolder, setDeletingFolder] = useState<DriveFolderRecord | null>(null);
   const [metaModalFile, setMetaModalFile] = useState<DriveFileRecord | null>(null);
@@ -635,10 +644,74 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   };
 
   const handleSoftOrPermanentDelete = (file: DriveFileRecord) => {
+    if (!canDeleteFiles) {
+      showToast('Apenas administradores podem excluir arquivos.', 'error');
+      return;
+    }
     setDeleteConfirm({
       files: [file],
       mode: sidebarFilter === 'trash' ? 'permanent' : 'trash',
     });
+  };
+
+  const handleCreateGoogleDoc = async (payload: {
+    docKind: 'document' | 'spreadsheet';
+    name: string;
+    access: 'Público' | 'Restrito' | 'Sigiloso';
+  }) => {
+    if (!status.isConfigured) {
+      showToast('Configure as credenciais OAuth do Google Drive antes de criar documentos online.', 'error');
+      return;
+    }
+    setCreatingDoc(true);
+    try {
+      const protocol = generateProtocolNumber(`${payload.name}-${Date.now()}`, currentFolder?.name);
+      const doctype = payload.docKind === 'spreadsheet' ? 'Planilha orçamentária' : 'Documento administrativo';
+      const nowTime = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const meta: FileExtendedMeta = {
+        protocol,
+        doctype,
+        access: payload.access,
+        hasLgpd: false,
+        retention: '5 anos',
+        status: 'Em edição',
+        version: 1,
+        linkedProcess: '',
+        keywords: '',
+        lockedBy: userName,
+        lockedAt: `hoje, ${nowTime}`,
+        versions: [
+          {
+            version: 1,
+            author: userName,
+            createdAt: `Hoje, ${nowTime}`,
+            reason: `Criado online (${payload.docKind === 'spreadsheet' ? 'Google Planilhas' : 'Google Docs'})`,
+          },
+        ],
+      };
+      const created = await createGoogleDriveFile({
+        docKind: payload.docKind,
+        name: payload.name,
+        institutionId,
+        institutionName,
+        folderId: currentFolderId,
+        description: payload.name,
+        tags: buildTagsFromMeta(meta),
+        uploadedByName: userName,
+      });
+      setFiles((prev) => [created, ...prev]);
+      saveFileExtendedMeta(institutionId, created.id, meta);
+      setMetaVersion((v) => v + 1);
+      setSelectedFileId(created.id);
+      recordLog('Criou', created, protocol, `Criado no ${payload.docKind === 'spreadsheet' ? 'Google Planilhas' : 'Google Docs'}`);
+      setNewDocModalOpen(false);
+      setEditingFileId(created.id);
+      setScreen('edit');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Erro ao criar documento no Google Drive.', 'error');
+    } finally {
+      setCreatingDoc(false);
+    }
   };
 
   const handleOpenCreateFolder = () => {
@@ -661,6 +734,10 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   };
 
   const handleEmptyTrash = () => {
+    if (!canDeleteFiles) {
+      showToast('Apenas administradores podem excluir arquivos.', 'error');
+      return;
+    }
     const trashFiles = visibleFiles.map((v) => v.file);
     if (trashFiles.length === 0) return;
     setDeleteConfirm({ files: trashFiles, mode: 'permanent' });
@@ -699,6 +776,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             editingCount={editingCount}
             trashCount={trashCount}
             canManageFolders={canManageFolders}
+            canDeleteFiles={canDeleteFiles}
             onSelectFilter={handleSelectSidebarFilter}
             onSelectFolder={handleSelectFolder}
             onEditFolder={handleOpenEditFolder}
@@ -732,12 +810,14 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             loading={loading}
             isConfigured={status.isConfigured}
             canManageFolders={canManageFolders}
+            canDeleteFiles={canDeleteFiles}
             darkMode={darkMode}
             onToggleDarkMode={onToggleDarkMode}
             onReload={reload}
             onSelectFolder={handleSelectFolder}
             onSelectFile={setSelectedFileId}
             onOpenNewFolder={handleOpenCreateFolder}
+            onOpenNewGoogleDoc={() => setNewDocModalOpen(true)}
             onEditFolder={handleOpenEditFolder}
             onDeleteFolder={handleRequestDeleteFolder}
             onOpenUpload={(initial) => handleOpenUpload(initial)}
@@ -760,12 +840,16 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
               void actions.setStarred(list, starred);
             }}
             onDeleteFile={handleSoftOrPermanentDelete}
-            onDeleteMultipleFiles={(list) =>
+            onDeleteMultipleFiles={(list) => {
+              if (!canDeleteFiles) {
+                showToast('Apenas administradores podem excluir arquivos.', 'error');
+                return;
+              }
               setDeleteConfirm({
                 files: list,
                 mode: sidebarFilter === 'trash' ? 'permanent' : 'trash',
-              })
-            }
+              });
+            }}
             onEmptyTrash={handleEmptyTrash}
             onRestoreFromTrash={handleRestoreFromTrash}
             onOpenAudit={() => {
@@ -825,6 +909,14 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
       )}
 
       {/* Existing Modals & Previewers */}
+      <NewGoogleDocModal
+        open={newDocModalOpen}
+        folderName={currentFolder?.name || null}
+        saving={creatingDoc}
+        onClose={() => setNewDocModalOpen(false)}
+        onSubmit={handleCreateGoogleDoc}
+      />
+
       <FolderFormModal
         open={folderModalOpen}
         editingFolder={editingFolder}
@@ -891,6 +983,11 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
         deleting={actions.busy}
         onClose={() => setDeleteConfirm(null)}
         onConfirm={async () => {
+          if (!canDeleteFiles) {
+            showToast('Apenas administradores podem excluir arquivos.', 'error');
+            setDeleteConfirm(null);
+            return;
+          }
           if (!deleteConfirm || deleteConfirm.files.length === 0) return;
           if (deleteConfirm.mode === 'trash') {
             const ids = deleteConfirm.files.map((f) => f.id);
@@ -956,6 +1053,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             onToggleStar={() => {
               void actions.setStarred([previewFile], !previewFile.is_starred);
             }}
+            canDelete={canDeleteFiles}
             onDelete={() => {
               preview.close();
               handleSoftOrPermanentDelete(previewFile);

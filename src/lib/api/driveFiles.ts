@@ -292,3 +292,59 @@ export async function deleteDriveFile(id: string, driveFileId: string): Promise<
     throw new Error(json?.error || 'Não foi possível excluir o arquivo.');
   }
 }
+
+export async function createGoogleDriveFile(params: {
+  docKind: 'document' | 'spreadsheet';
+  name: string;
+  institutionId: string;
+  institutionName: string;
+  folderId?: string | null;
+  tags?: string[];
+  description?: string;
+  uploadedByName?: string;
+}): Promise<DriveFileRecord> {
+  const headers = await getApiAuthHeaders();
+  const resp = await fetch('/api/drive/files', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'create_google_file',
+      docKind: params.docKind,
+      name: params.name.trim(),
+      institutionId: params.institutionId || 'inst_1',
+      institutionName: params.institutionName || 'Prefeitura Municipal',
+      folderId: params.folderId || null,
+      tags: params.tags || [],
+      description: params.description || '',
+      uploadedByName: params.uploadedByName || 'Servidor Público',
+    }),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json?.file) {
+    throw new Error(json?.error || `Não foi possível criar o documento no Google Drive (${resp.status}).`);
+  }
+  return json.file as DriveFileRecord;
+}
+
+export async function manageDriveEditSession(params: {
+  mode: 'start' | 'end';
+  driveFileId: string;
+  permissionId?: string | null;
+}): Promise<{ permissionId?: string; embedUrl?: string; revoked?: boolean }> {
+  const headers = await getApiAuthHeaders();
+  const resp = await fetch('/api/drive/files', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'edit_session',
+      mode: params.mode,
+      driveFileId: params.driveFileId,
+      ...(params.permissionId ? { permissionId: params.permissionId } : {}),
+    }),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(json?.error || 'Não foi possível gerenciar a sessão de edição no Google Drive.');
+  }
+  return json as { permissionId?: string; embedUrl?: string; revoked?: boolean };
+}

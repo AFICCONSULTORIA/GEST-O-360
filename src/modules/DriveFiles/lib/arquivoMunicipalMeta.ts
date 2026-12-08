@@ -108,6 +108,8 @@ export function getRetentionForDocType(doctype: string): string {
 
 export function deriveShortExt(fileName: string, mimeType?: string | null): { label: string; bg: string } {
   const lower = (fileName || '').toLowerCase();
+  if (mimeType === 'application/vnd.google-apps.document') return { label: 'DOCS', bg: '#1A73E8' };
+  if (mimeType === 'application/vnd.google-apps.spreadsheet') return { label: 'SHEETS', bg: '#188038' };
   if (lower.endsWith('.pdf') || mimeType?.includes('pdf')) return { label: 'PDF', bg: '#B42318' };
   if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv') || mimeType?.includes('spreadsheet')) {
     return { label: 'XLSX', bg: '#1C7A4A' };

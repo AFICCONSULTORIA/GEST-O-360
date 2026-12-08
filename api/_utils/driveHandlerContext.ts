@@ -34,8 +34,50 @@ export interface HandlerContext {
   req: NodeRequest;
   res: NodeResponse;
   userId: string;
+  userEmail?: string;
   accessToken: string;
   rest: SupabaseRestContext;
+}
+
+const ADMIN_ROLES = new Set(['admin', 'super admin', 'super_admin', 'superadmin']);
+
+/**
+ * Verifica no servidor (tabela `admin_users`) se o usuário autenticado tem perfil
+ * de administrador ativo (`Admin` ou `Super Admin`).
+ */
+export async function isDriveAdminUser(ctx: HandlerContext): Promise<boolean> {
+  const { supabaseUrl } = ctx.rest;
+  if (!supabaseUrl) return false;
+
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const headers: Record<string, string> = serviceRoleKey
+    ? { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` }
+    : restHeaders(ctx);
+
+  const filters: string[] = [];
+  if (ctx.userId) filters.push(`id.eq.${ctx.userId}`);
+  const cleanEmail = (ctx.userEmail || '').trim().toLowerCase();
+  if (cleanEmail) filters.push(`email.ilike.${cleanEmail}`);
+  if (filters.length === 0) return false;
+
+  try {
+    const url = new URL(`${supabaseUrl}/rest/v1/admin_users`);
+    url.searchParams.set('select', 'role,status');
+    url.searchParams.set('or', `(${filters.join(',')})`);
+    url.searchParams.set('limit', '5');
+    const resp = await fetch(url.toString(), { headers });
+    if (!resp.ok) return false;
+    const rows = (await resp.json().catch(() => [])) as Array<{ role?: string; status?: string }>;
+    if (!Array.isArray(rows)) return false;
+    return rows.some((row) => {
+      const status = (row.status || 'Ativo').trim().toLowerCase();
+      if (status !== 'ativo' && status !== 'active') return false;
+      const role = (row.role || '').trim().toLowerCase();
+      return ADMIN_ROLES.has(role);
+    });
+  } catch {
+    return false;
+  }
 }
 
 export function restHeaders(ctx: HandlerContext, extra: Record<string, string> = {}): Record<string, string> {

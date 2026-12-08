@@ -29,6 +29,7 @@ interface ArquivoSidebarProps {
   editingCount: number;
   trashCount: number;
   canManageFolders?: boolean;
+  canDeleteFiles?: boolean;
   onSelectFilter: (filter: SidebarFilter) => void;
   onSelectFolder: (folderId: string) => void;
   onEditFolder?: (folder: DriveFolderRecord) => void;
@@ -49,6 +50,7 @@ export const ArquivoSidebar: React.FC<ArquivoSidebarProps> = ({
   editingCount,
   trashCount,
   canManageFolders = false,
+  canDeleteFiles = false,
   onSelectFilter,
   onSelectFolder,
   onEditFolder,
@@ -347,21 +349,23 @@ export const ArquivoSidebar: React.FC<ArquivoSidebarProps> = ({
             <span>Auditoria e logs</span>
           </span>
         </button>
-        <button
-          type="button"
-          onClick={() => onSelectFilter('trash')}
-          className={navBtnClass(activeScreen === 'explorer' && sidebarFilter === 'trash')}
-        >
-          <span className="flex items-center gap-2.5">
-            <Trash2 size={15} />
-            <span>Lixeira (30 dias)</span>
-          </span>
-          {trashCount > 0 && (
-            <span className="bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 rounded-full px-2 py-0.5 text-[11px] font-black leading-none">
-              {trashCount}
+        {canDeleteFiles && (
+          <button
+            type="button"
+            onClick={() => onSelectFilter('trash')}
+            className={navBtnClass(activeScreen === 'explorer' && sidebarFilter === 'trash')}
+          >
+            <span className="flex items-center gap-2.5">
+              <Trash2 size={15} />
+              <span>Lixeira (30 dias)</span>
             </span>
-          )}
-        </button>
+            {trashCount > 0 && (
+              <span className="bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 rounded-full px-2 py-0.5 text-[11px] font-black leading-none">
+                {trashCount}
+              </span>
+            )}
+          </button>
+        )}
       </div>
     </nav>
   );

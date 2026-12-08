@@ -44,7 +44,7 @@ export function getPreviewKind(mime?: string | null, name?: string | null): Prev
   if (EXT_KIND[ext]) return EXT_KIND[ext];
   if (ext === 'xls' || ext === 'doc') return 'none'; // formatos binários legados
   const m = String(mime || '').toLowerCase();
-  if (m === 'application/pdf') return 'pdf';
+  if (m === 'application/pdf' || m === 'application/vnd.google-apps.document' || m === 'application/vnd.google-apps.spreadsheet') return 'pdf';
   if (m.startsWith('image/')) return 'image';
   if (m.startsWith('video/')) return 'video';
   if (m.startsWith('audio/')) return 'audio';

@@ -30,6 +30,7 @@ interface ArquivoDetailsPanelProps {
   selectedFileLogs: AuditLogEntry[];
   onToggleStar: (file: DriveFileRecord) => void;
   onRestoreFromTrash: (file: DriveFileRecord) => void;
+  canDeleteFiles?: boolean;
   onDeleteFile: (file: DriveFileRecord) => void;
   onOpenPreview: (file: DriveFileRecord) => void;
   onDownload: (file: DriveFileRecord) => void;
@@ -48,6 +49,7 @@ export const ArquivoDetailsPanel: React.FC<ArquivoDetailsPanelProps> = ({
   selectedFileLogs,
   onToggleStar,
   onRestoreFromTrash,
+  canDeleteFiles = false,
   onDeleteFile,
   onOpenPreview,
   onDownload,
@@ -120,14 +122,16 @@ export const ArquivoDetailsPanel: React.FC<ArquivoDetailsPanelProps> = ({
                 <RotateCcw size={14} />
                 <span>Restaurar arquivo</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onDeleteFile(activeSel.file)}
-                className="col-span-2 h-10 border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Trash2 size={14} />
-                <span>Excluir definitivamente</span>
-              </button>
+              {canDeleteFiles && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteFile(activeSel.file)}
+                  className="col-span-2 h-10 border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Trash2 size={14} />
+                  <span>Excluir definitivamente</span>
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -186,14 +190,16 @@ export const ArquivoDetailsPanel: React.FC<ArquivoDetailsPanelProps> = ({
                   <MoveRight size={13} />
                   <span>Mover</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteFile(activeSel.file)}
-                  className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 size={13} />
-                  <span>Lixeira</span>
-                </button>
+                {canDeleteFiles && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteFile(activeSel.file)}
+                    className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 size={13} />
+                    <span>Lixeira</span>
+                  </button>
+                )}
               </div>
             </>
           )}

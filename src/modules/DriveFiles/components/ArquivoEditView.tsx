@@ -1,7 +1,20 @@
-import React, { useState } from 'react';
-import { ChevronLeft, ExternalLink, FileUp, Lock } from 'lucide-react';
-import { DriveFileRecord } from '../../../lib/api/driveFiles';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ExternalLink, FileUp, Lock, RefreshCw, ShieldAlert } from 'lucide-react';
+import { DriveFileRecord, manageDriveEditSession } from '../../../lib/api/driveFiles';
 import { FileExtendedMeta } from '../lib/arquivoMunicipalMeta';
+
+function isGoogleEditableFile(file: DriveFileRecord): boolean {
+  const mime = (file.mime_type || '').toLowerCase();
+  const name = (file.file_name || '').toLowerCase();
+  return (
+    mime === 'application/vnd.google-apps.document' ||
+    mime === 'application/vnd.google-apps.spreadsheet' ||
+    mime.includes('wordprocessingml') ||
+    mime.includes('spreadsheetml') ||
+    name.endsWith('.docx') ||
+    name.endsWith('.xlsx')
+  );
+}
 
 interface ArquivoEditViewProps {
   file: DriveFileRecord;
@@ -40,6 +53,68 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
   const [notifyOwner, setNotifyOwner] = useState(true);
   const [replacementFile, setReplacementFile] = useState<File | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editorTab, setEditorTab] = useState<'google' | 'notes'>(() =>
+    isGoogleEditableFile(file) && meta.access !== 'Sigiloso' ? 'google' : 'notes'
+  );
+  const [embedUrl, setEmbedUrl] = useState<string | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const permissionIdRef = useRef<string | null>(null);
+
+  const canUseGoogleEmbed = isGoogleEditableFile(file) && meta.access !== 'Sigiloso';
+
+  const endEditSession = async () => {
+    const permId = permissionIdRef.current;
+    if (!permId || !file.drive_file_id) return;
+    permissionIdRef.current = null;
+    try {
+      await manageDriveEditSession({
+        mode: 'end',
+        driveFileId: file.drive_file_id,
+        permissionId: permId,
+      });
+    } catch {
+      // Melhor esforço ao encerrar sessão temporária
+    }
+  };
+
+  useEffect(() => {
+    if (!canUseGoogleEmbed || !file.drive_file_id) return;
+    let cancelled = false;
+    setSessionLoading(true);
+    setSessionError(null);
+
+    manageDriveEditSession({ mode: 'start', driveFileId: file.drive_file_id })
+      .then((res) => {
+        if (cancelled) {
+          if (res.permissionId) {
+            void manageDriveEditSession({
+              mode: 'end',
+              driveFileId: file.drive_file_id,
+              permissionId: res.permissionId,
+            });
+          }
+          return;
+        }
+        permissionIdRef.current = res.permissionId || null;
+        setEmbedUrl(res.embedUrl || null);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setSessionError(
+            err instanceof Error ? err.message : 'Não foi possível abrir o editor embutido do Google.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSessionLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      void endEditSession();
+    };
+  }, [canUseGoogleEmbed, file.drive_file_id]);
 
   const nextVersion = meta.version + 1;
   const savedTime = meta.lockedAt || new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -50,6 +125,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
       return;
     }
     setErrorMsg(null);
+    await endEditSession();
     await onSaveVersion({
       mode: saveMode,
       reason: reason.trim(),
@@ -59,13 +135,25 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
     });
   };
 
+  const handleDiscard = async () => {
+    await endEditSession();
+    onDiscardLock();
+  };
+
+  const handleBackClick = async () => {
+    await endEditSession();
+    onBack();
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F9F9F8] dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100">
       {/* Header */}
       <header className="sticky top-0 z-20 flex flex-wrap items-center gap-4 px-5 sm:px-7 py-3 bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border-b border-neutral-200/80 dark:border-neutral-800">
         <button
           type="button"
-          onClick={onBack}
+          onClick={() => {
+            void handleBackClick();
+          }}
           className="px-3 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200/80 dark:hover:bg-neutral-700 flex items-center gap-1.5 text-xs font-bold text-neutral-700 dark:text-neutral-200 cursor-pointer"
         >
           <ChevronLeft size={15} />
@@ -101,9 +189,39 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
           className="flex-[999_1_560px] min-w-0 bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs flex flex-col min-h-[560px] overflow-hidden"
         >
           <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-neutral-100 dark:border-neutral-800 flex-wrap">
-            <span className="text-xs font-bold text-neutral-500 dark:text-neutral-400 px-2.5 py-1 border border-dashed border-neutral-300 dark:border-neutral-700 rounded-lg">
-              Área de edição controlada · {meta.doctype}
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              {canUseGoogleEmbed && (
+                <div className="inline-flex p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
+                  <button
+                    type="button"
+                    onClick={() => setEditorTab('google')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      editorTab === 'google'
+                        ? 'bg-white dark:bg-neutral-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                        : 'text-neutral-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    Editor Google Docs / Planilhas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorTab('notes')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      editorTab === 'notes'
+                        ? 'bg-white dark:bg-neutral-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                        : 'text-neutral-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    Anotações & Anexo
+                  </button>
+                </div>
+              )}
+              {!canUseGoogleEmbed && (
+                <span className="text-xs font-bold text-neutral-500 dark:text-neutral-400 px-2.5 py-1 border border-dashed border-neutral-300 dark:border-neutral-700 rounded-lg">
+                  Área de edição controlada · {meta.doctype}
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
@@ -119,16 +237,63 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
                   rel="noopener noreferrer"
                   className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-xs font-bold text-blue-600 dark:text-blue-400 inline-flex items-center gap-1.5"
                 >
-                  <span>Abrir no Google Drive</span>
+                  <span>Abrir em nova aba</span>
                   <ExternalLink size={12} />
                 </a>
               )}
             </div>
           </div>
 
-          <div className="flex-1 flex justify-center p-6 sm:p-8 bg-neutral-50/70 dark:bg-neutral-950/50">
-            <div className="w-full max-w-[680px] bg-white dark:bg-neutral-900 shadow-xs border border-neutral-200/80 dark:border-neutral-800 rounded-2xl p-6 sm:p-8 flex flex-col gap-5 text-sm leading-relaxed">
-              <div className="flex flex-col gap-1 border-b border-neutral-100 dark:border-neutral-800 pb-4">
+          {canUseGoogleEmbed && editorTab === 'google' ? (
+            <div className="flex-1 flex flex-col bg-neutral-50 dark:bg-neutral-950 min-h-[640px]">
+              {sessionLoading ? (
+                <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-sm text-neutral-500 dark:text-neutral-400">
+                  <RefreshCw size={22} className="animate-spin text-blue-600" />
+                  <span>Habilitando sessão temporária de edição no Google Drive...</span>
+                </div>
+              ) : sessionError || !embedUrl ? (
+                <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-center max-w-md mx-auto">
+                  <ShieldAlert size={28} className="text-amber-600" />
+                  <p className="m-0 text-sm font-bold text-neutral-800 dark:text-neutral-100">
+                    {sessionError || 'Editor embutido indisponível para este arquivo.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setEditorTab('notes')}
+                    className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Usar anotações e anexo revisado
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="px-4 py-2 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200/70 dark:border-emerald-900/60 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
+                    <span>
+                      Sessão temporária ativa: edite diretamente abaixo. A permissão é revogada automaticamente ao salvar ou sair.
+                    </span>
+                  </div>
+                  <iframe
+                    src={embedUrl}
+                    title={`Editor online: ${file.file_name}`}
+                    className="w-full flex-1 min-h-[620px] border-0 bg-white"
+                    allow="clipboard-read; clipboard-write"
+                  />
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 flex justify-center p-6 sm:p-8 bg-neutral-50/70 dark:bg-neutral-950/50">
+              <div className="w-full max-w-[680px] bg-white dark:bg-neutral-900 shadow-xs border border-neutral-200/80 dark:border-neutral-800 rounded-2xl p-6 sm:p-8 flex flex-col gap-5 text-sm leading-relaxed">
+                {meta.access === 'Sigiloso' && isGoogleEditableFile(file) && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200">
+                    <ShieldAlert size={16} className="shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                      <strong>Proteção LGPD/LAI:</strong> documentos classificados como <strong>Sigilosos</strong> não
+                      liberam link temporário de edição embutida. Edite localmente e anexe a nova versão abaixo.
+                    </span>
+                  </div>
+                )}
+                <div className="flex flex-col gap-1 border-b border-neutral-100 dark:border-neutral-800 pb-4">
                 <span className="text-[11px] font-black text-neutral-400 uppercase tracking-wider">
                   Documento em edição ({meta.access})
                 </span>
@@ -172,6 +337,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
               </div>
             </div>
           </div>
+          )}
         </section>
 
         {/* Right Aside: Save + Version History */}
@@ -279,7 +445,9 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
               <button
                 type="button"
                 disabled={saving}
-                onClick={onDiscardLock}
+                onClick={() => {
+                  void handleDiscard();
+                }}
                 className="h-10 bg-white dark:bg-neutral-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-900/70 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Descartar rascunho e liberar

@@ -25,10 +25,16 @@ import {
   NodeResponse,
   bodyString,
   cleanTagList,
+  isDriveAdminUser,
   resolveDestination,
   restHeaders,
 } from '../_utils/driveHandlerContext.js';
 import { handleUpload, handleUploadChunk, handleUploadInit } from '../_utils/driveUploadHandlers.js';
+import {
+  handleCreateGoogleFile,
+  handleEditSession,
+  isGoogleWorkspaceMime,
+} from '../_utils/driveGoogleDocs.js';
 
 export const config = {
   maxDuration: 60,
@@ -171,6 +177,24 @@ async function handleDownloadChunk(ctx: HandlerContext, downloadId: string) {
     return res.status(403).json({ error: 'Arquivo não encontrado ou sem permissão para esta instituição.' });
   }
   const row = rows[0];
+
+  // Google Docs / Planilhas nativos precisam ser exportados (não suportam ?alt=media)
+  if (isGoogleWorkspaceMime(row.mime_type)) {
+    const exportResp = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(downloadId)}/export?mimeType=application%2Fpdf`,
+      { headers: { Authorization: `Bearer ${ctx.accessToken}` } }
+    );
+    if (!exportResp.ok) {
+      return res.status(502).json({ error: 'Não foi possível exportar o documento do Google Drive.' });
+    }
+    const pdfBuf = await readBodyLimited(exportResp, 4 * 1024 * 1024);
+    const safePdfName = `${(row.file_name || 'documento').replace(/[^\w.\-() ]+/g, '_')}.pdf`;
+    const isInline = String(req.query?.inline || '') === '1';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${safePdfName}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).send(pdfBuf);
+  }
 
   const fileResp = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(downloadId)}?alt=media`, {
     headers: { Authorization: `Bearer ${ctx.accessToken}`, Range: `bytes=${range.start}-${range.end}` },
@@ -483,6 +507,10 @@ async function handleDelete(ctx: HandlerContext) {
     return res.status(400).json({ error: 'Parâmetros id e driveFileId são obrigatórios.' });
   }
 
+  if (!(await isDriveAdminUser(ctx))) {
+    return res.status(403).json({ error: 'Apenas administradores podem excluir arquivos.' });
+  }
+
   const delDbResp = await fetch(
     `${supabaseUrl}/rest/v1/institutional_drive_files?id=eq.${encodeURIComponent(id)}&drive_file_id=eq.${encodeURIComponent(driveFileId)}`,
     { method: 'DELETE', headers: restHeaders(ctx, { Prefer: 'return=representation' }) }
@@ -534,6 +562,7 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
     req,
     res,
     userId: auth.userId,
+    userEmail: auth.email,
     accessToken: tokenRes.token,
     rest: {
       supabaseUrl: (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, ''),
@@ -546,6 +575,8 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
     if (req.method === 'GET') return await handleGet(ctx);
     if (req.method === 'POST') {
       if (action === 'create_folder') return await handleCreateFolder(ctx);
+      if (action === 'create_google_file') return await handleCreateGoogleFile(ctx);
+      if (action === 'edit_session') return await handleEditSession(ctx);
       if (action === 'upload_init') return await handleUploadInit(ctx);
       if (action === 'upload_chunk') return await handleUploadChunk(ctx);
       return await handleUpload(ctx);
