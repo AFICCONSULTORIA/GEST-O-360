@@ -348,6 +348,7 @@ export async function createGoogleDriveFile(params: {
   description?: string;
   uploadedByName?: string;
   htmlContent?: string;
+  docxBase64?: string;
 }): Promise<DriveFileRecord> {
   const headers = await getApiAuthHeaders();
   const resp = await fetch('/api/drive/files', {
@@ -363,6 +364,7 @@ export async function createGoogleDriveFile(params: {
       tags: params.tags || [],
       description: params.description || '',
       uploadedByName: params.uploadedByName || 'Servidor Público',
+      ...(params.docxBase64 ? { docxBase64: params.docxBase64 } : {}),
       ...(params.htmlContent ? { htmlContent: params.htmlContent } : {}),
     }),
   });

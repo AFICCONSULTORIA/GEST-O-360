@@ -50,6 +50,10 @@ export async function handleCreateGoogleFile(ctx: HandlerContext) {
     typeof req.body?.htmlContent === 'string' && req.body.htmlContent.trim().length > 0
       ? req.body.htmlContent.slice(0, 1_500_000)
       : '';
+  const docxBase64 =
+    typeof req.body?.docxBase64 === 'string' && req.body.docxBase64.trim().length > 0
+      ? req.body.docxBase64.trim().slice(0, 3_500_000)
+      : '';
 
   const rawFolderId = typeof req.body?.folderId === 'string' ? req.body.folderId.trim() : '';
   if (rawFolderId && !isUuid(rawFolderId)) {
@@ -63,7 +67,43 @@ export async function handleCreateGoogleFile(ctx: HandlerContext) {
   }
 
   let createResp: Response;
-  if (htmlContent && mimeType === GOOGLE_DOC_MIME) {
+  if (docxBase64 && mimeType === GOOGLE_DOC_MIME) {
+    // Upload multipart DOCX -> Google Docs nativo: preserva Cabeçalho e Rodapé reais em todas as páginas
+    const boundary = `g360_docx_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const metadataPart = JSON.stringify({
+      name: fileName,
+      mimeType: GOOGLE_DOC_MIME,
+      parents: [dest.driveFolderId],
+    });
+    const docxBuffer = Buffer.from(docxBase64, 'base64');
+    const preamble = Buffer.from(
+      [
+        `--${boundary}`,
+        'Content-Type: application/json; charset=UTF-8',
+        '',
+        metadataPart,
+        `--${boundary}`,
+        'Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '',
+        '',
+      ].join('\r\n'),
+      'utf-8'
+    );
+    const epilogue = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf-8');
+    const multipartBody = Buffer.concat([preamble, docxBuffer, epilogue]);
+
+    createResp = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink,webContentLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ctx.accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      }
+    );
+  } else if (htmlContent && mimeType === GOOGLE_DOC_MIME) {
     // Upload multipart: o Google Drive converte automaticamente o HTML (com papel timbrado)
     // em um documento nativo Google Docs editável.
     const boundary = `g360_doc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;

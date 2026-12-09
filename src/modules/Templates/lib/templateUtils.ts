@@ -153,7 +153,7 @@ export function buildLetterheadDocumentHtml(params: {
   <meta charset="UTF-8" />
   <title>${safeTitle}</title>
   <style>
-    @page { size: A4; margin: 2.5cm 2cm 2cm 2.5cm; }
+    @page { size: A4; margin: 1.4cm 2cm 1.6cm 2cm; }
     body {
       font-family: 'Times New Roman', Times, serif;
       font-size: 12pt;
@@ -164,13 +164,13 @@ export function buildLetterheadDocumentHtml(params: {
     }
     p { margin: 0 0 10pt 0; }
     table { border-collapse: collapse; width: 100%; }
-    img { max-width: 100%; height: auto; }
+    img { max-width: 620px; height: auto; }
   </style>
 </head>
 <body>
-  ${header ? `<div style="margin-bottom: 18pt;">${header}</div>` : ''}
+  ${header ? `<div style="margin: 0 0 16pt 0;">${header}</div>` : ''}
   <div>${params.bodyHtml || '<p><br></p>'}</div>
-  ${footer ? `<div style="margin-top: 28pt;">${footer}</div>` : ''}
+  ${footer ? `<div style="margin: 24pt 0 0 0;">${footer}</div>` : ''}
 </body>
 </html>`;
 }

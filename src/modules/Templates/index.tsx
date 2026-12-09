@@ -32,6 +32,7 @@ import {
   fillTemplateVariables,
   normalizeTimbresList,
 } from './lib/templateUtils';
+import { buildLetterheadDocxBase64 } from './lib/docxBuilder';
 import { TimbreData, WebDocument } from './types';
 
 interface ConfirmState {
@@ -402,13 +403,20 @@ export const TemplatesModule: React.FC<{
         timbre: chosenTimbre,
       });
 
+      const includeTimbre = template ? template.applyTimbre !== false : true;
+      const docxBase64 = await buildLetterheadDocxBase64({
+        timbre: chosenTimbre,
+        bodyHtml: filledBody,
+        includeTimbre,
+      });
+
       const htmlContent = buildLetterheadDocumentHtml({
         title: docTitle,
         timbre: chosenTimbre,
         bodyHtml: filledBody,
         headerHtml: legacyDocToConvert?.header || template?.header,
         footerHtml: legacyDocToConvert?.footer || template?.footer,
-        includeTimbre: template ? template.applyTimbre !== false : true,
+        includeTimbre,
       });
 
       const created = await createGoogleDriveFile({
@@ -421,6 +429,7 @@ export const TemplatesModule: React.FC<{
           : `Documento oficial com timbre "${chosenTimbre.name}"`,
         tags: ['modelo', 'timbrado', chosenTimbre.name.slice(0, 28)],
         uploadedByName: currentUser?.name || 'Servidor Público',
+        docxBase64,
         htmlContent,
       });
 

@@ -117,8 +117,8 @@ export const generateHeaderHtml = (timbre: TimbreData): string => {
   if (timbre.style === 'imagem_cabecalho') {
     const safeHeaderImg = safeImageSrc(timbre.headerImageUrl);
     if (safeHeaderImg) {
-      return `<div style="text-align: center; margin-bottom: 12px;" data-timbre-header="true">
-        <img src="${safeHeaderImg}" alt="Cabeçalho Oficial" style="width: 100%; max-height: 140px; object-fit: contain;" />
+      return `<div style="text-align: center; margin: 0 0 14px 0;" data-timbre-header="true">
+        <img src="${safeHeaderImg}" alt="Cabeçalho Oficial" width="620" style="width: 620px; max-width: 100%; height: auto; display: block; margin: 0 auto;" />
       </div>`;
     }
     // Fallback se ainda não tiver imagem
@@ -208,8 +208,8 @@ export const generateFooterHtml = (timbre: TimbreData): string => {
   if (timbre.style === 'imagem_cabecalho') {
     const safeFooterImg = safeImageSrc(timbre.footerImageUrl);
     if (safeFooterImg) {
-      return `<div style="text-align: center; margin-top: 10px;" data-timbre-footer="true">
-        <img src="${safeFooterImg}" alt="Rodapé Oficial" style="width: 100%; max-height: 80px; object-fit: contain;" />
+      return `<div style="text-align: center; margin: 16px 0 0 0;" data-timbre-footer="true">
+        <img src="${safeFooterImg}" alt="Rodapé Oficial" width="620" style="width: 620px; max-width: 100%; height: auto; display: block; margin: 0 auto;" />
       </div>`;
     }
   }
