@@ -62,6 +62,7 @@ export interface WebDocument {
   content: string;
   footer?: string;
   timbreConfig?: TimbreData;
+  timbreName?: string;
   watermarkConfig?: WatermarkConfig;
   margins?: MarginPreset;
   createdAt: string;

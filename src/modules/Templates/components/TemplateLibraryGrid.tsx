@@ -15,6 +15,7 @@ import { TimbreData } from '../types';
 
 interface TemplateLibraryGridProps {
   templates: ExtendedTemplate[];
+  viewMode: 'grid' | 'list';
   timbresById: Map<string, TimbreData>;
   activeTimbre: TimbreData;
   creatingGoogleDocId: string | null;
@@ -28,6 +29,7 @@ interface TemplateLibraryGridProps {
 
 export const TemplateLibraryGrid: React.FC<TemplateLibraryGridProps> = ({
   templates,
+  viewMode,
   timbresById,
   activeTimbre,
   creatingGoogleDocId,
@@ -62,8 +64,100 @@ export const TemplateLibraryGrid: React.FC<TemplateLibraryGridProps> = ({
     );
   }
 
+  if (viewMode === 'list') {
+    return (
+      <div className="bg-white dark:bg-neutral-900 border border-neutral-200/80 dark:border-neutral-800 rounded-2xl shadow-xs overflow-x-auto">
+        <div className="min-w-[700px]">
+          <div className="grid grid-cols-[minmax(0,3fr)_120px_165px_210px] gap-3 items-center px-4 py-3 text-[11px] font-black text-neutral-400 uppercase tracking-wider border-b border-neutral-100 dark:border-neutral-800">
+            <span>Modelo</span>
+            <span>Categoria</span>
+            <span>Papel Timbrado</span>
+            <span className="text-right">Ações</span>
+          </div>
+          {templates.map((template) => {
+            const isCreating = creatingGoogleDocId === template.id;
+            const usesTimbre = template.applyTimbre !== false;
+            const resolvedTimbre =
+              (template.defaultTimbreId ? timbresById.get(template.defaultTimbreId) : null) || activeTimbre;
+
+            return (
+              <div
+                key={template.id}
+                className="group grid grid-cols-[minmax(0,3fr)_120px_165px_210px] gap-3 items-center px-4 py-3 border-b border-neutral-100 dark:border-neutral-800/80 hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(template.id)}
+                    className={`p-1 rounded-lg cursor-pointer shrink-0 ${
+                      template.favorite ? 'text-amber-500' : 'text-neutral-300 dark:text-neutral-600 hover:text-amber-500'
+                    }`}
+                    title={template.favorite ? 'Remover dos fixados' : 'Fixar no topo'}
+                  >
+                    <Star size={14} className={template.favorite ? 'fill-amber-400' : ''} />
+                  </button>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-neutral-900 dark:text-white truncate m-0">
+                      {template.title}
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate m-0">
+                      {template.description}
+                    </p>
+                  </div>
+                </div>
+
+                <span className="justify-self-start px-2.5 py-0.5 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 rounded-full text-[10px] font-black uppercase tracking-wider">
+                  {template.category}
+                </span>
+
+                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 truncate inline-flex items-center gap-1">
+                  {usesTimbre ? (
+                    <>
+                      <Shield size={11} className="shrink-0" />
+                      <span className="truncate">{resolvedTimbre.name}</span>
+                    </>
+                  ) : (
+                    <span className="text-neutral-400">Sem timbre</span>
+                  )}
+                </span>
+
+                <div className="flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(creatingGoogleDocId)}
+                    onClick={() => onUseInGoogleDocs(template)}
+                    className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {isCreating ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                    <span>{isCreating ? 'Abrindo...' : 'Google Docs'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEditTemplate(template)}
+                    className="p-1.5 rounded-lg text-neutral-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer"
+                    title="Editar modelo"
+                  >
+                    <Edit2 size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteTemplate(template.id)}
+                    className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    title="Excluir modelo"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
       {templates.map((template) => {
         const isCreating = creatingGoogleDocId === template.id;
         const usesTimbre = template.applyTimbre !== false;

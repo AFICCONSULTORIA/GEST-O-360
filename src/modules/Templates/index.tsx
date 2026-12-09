@@ -1,26 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
-  Clock,
-  Download,
-  Edit2,
   FileBadge,
   FileText,
   FileUp,
+  LayoutGrid,
+  LayoutList,
   Loader2,
+  RefreshCw,
   Search,
   Shield,
   Sparkles,
-  Trash2,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { AdminUser, Institution } from '../../types';
-import { createGoogleDriveFile, downloadDriveFile } from '../../lib/api/driveFiles';
+import {
+  createGoogleDriveFile,
+  downloadDriveFile,
+  DriveFileRecord,
+  listDriveFiles,
+} from '../../lib/api/driveFiles';
 import { showToast } from '../../components/ui/Toast';
 import { isDemoEnvironment } from '../../lib/demoManager';
 import { bestEffort } from '../../lib/logger';
 import { TimbreModal } from './TimbreModal';
 import { AttachTemplateModal } from './components/AttachTemplateModal';
+import { MyDocumentsView } from './components/MyDocumentsView';
 import { TemplateGoogleDocsModal } from './components/TemplateGoogleDocsModal';
 import { TemplateLibraryGrid } from './components/TemplateLibraryGrid';
 import { TimbresManagerView } from './components/TimbresManagerView';
@@ -55,18 +60,55 @@ interface CertLinksShape {
   [key: string]: unknown;
 }
 
+const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document';
+
 const safeSetLocalStorage = (key: string, value: unknown): void => {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (err) {
     console.warn(`[Templates] Limite do localStorage ao salvar ${key}:`, err);
-    try {
-      localStorage.removeItem(key);
-    } catch (cleanupErr) {
-      console.warn('[Templates] Falha ao limpar cache local:', cleanupErr);
-    }
   }
 };
+
+/** Remove campos pesados (ex.: timbreConfig com base64) antes de persistir a lista de documentos. */
+function sanitizeDocsForStorage(list: WebDocument[]): WebDocument[] {
+  return list.slice(0, 150).map((doc) => ({
+    id: doc.id,
+    title: doc.title,
+    content: (doc.content || '').slice(0, 600),
+    timbreName: doc.timbreName || doc.timbreConfig?.name,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    status: doc.status,
+    templateId: doc.templateId,
+    authorName: doc.authorName,
+    editorMode: doc.editorMode || 'google_docs',
+    driveFileId: doc.driveFileId,
+    driveRecordId: doc.driveRecordId,
+    webViewLink: doc.webViewLink,
+  }));
+}
+
+function mapDriveFileToDoc(file: DriveFileRecord): WebDocument {
+  const tags = Array.isArray(file.tags) ? file.tags : [];
+  const timbreTag = tags.find(
+    (t) => t && !['modelo', 'timbrado'].includes(t.toLowerCase()) && !t.includes(':')
+  );
+  return {
+    id: `drive-${file.id}`,
+    title: file.file_name,
+    content: file.description || '',
+    timbreName: timbreTag || 'Timbre Oficial',
+    createdAt: file.created_at,
+    updatedAt: file.updated_at || file.created_at,
+    status: 'Rascunho',
+    authorName: file.uploaded_by_name || 'Servidor Público',
+    editorMode: 'google_docs',
+    driveFileId: file.drive_file_id,
+    driveRecordId: file.id,
+    webViewLink: file.web_view_link || undefined,
+  };
+}
 
 const ConfirmDialog: React.FC<{ state: ConfirmState | null; onCancel: () => void }> = ({
   state,
@@ -111,6 +153,7 @@ export const TemplatesModule: React.FC<{
   currentInstitution?: Institution | null;
 }> = ({ currentUser, currentInstitution }) => {
   const [activeTab, setActiveTab] = useState<'Oficiais' | 'Meus' | 'Timbres'>('Oficiais');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todos');
   const [statusFilter, setStatusFilter] = useState<'Todos' | 'Rascunho' | 'Finalizado'>('Todos');
@@ -150,19 +193,18 @@ export const TemplatesModule: React.FC<{
     return normalizeTimbresList(undefined, legacySingle, fallback);
   });
 
-  const [activeTimbreId, setActiveTimbreId] = useState<string>(() => {
-    const savedActive = localStorage.getItem(`@gestao360:active_timbre:${instKey}`);
-    return savedActive || '';
-  });
+  const [activeTimbreId, setActiveTimbreId] = useState<string>(
+    () => localStorage.getItem(`@gestao360:active_timbre:${instKey}`) || ''
+  );
 
-  const activeTimbre = useMemo(() => {
-    return (
+  const activeTimbre = useMemo(
+    () =>
       timbres.find((t) => t.id === activeTimbreId) ||
       timbres.find((t) => t.isDefault) ||
       timbres[0] ||
-      createDefaultTimbreData(currentInstitution)
-    );
-  }, [timbres, activeTimbreId, currentInstitution]);
+      createDefaultTimbreData(currentInstitution),
+    [timbres, activeTimbreId, currentInstitution]
+  );
 
   const timbresById = useMemo(() => new Map(timbres.map((t) => [t.id, t])), [timbres]);
 
@@ -184,16 +226,27 @@ export const TemplatesModule: React.FC<{
 
   const [webDocs, setWebDocs] = useState<WebDocument[]>(() => {
     const cl = currentInstitution?.cert_links as CertLinksShape | undefined;
-    if (Array.isArray(cl?.__web_documents)) return cl.__web_documents;
+    if (Array.isArray(cl?.__web_documents)) return sanitizeDocsForStorage(cl.__web_documents);
     const saved = localStorage.getItem(`@gestao360:web_documents:${instKey}`);
     if (saved) {
       try {
-        return JSON.parse(saved) as WebDocument[];
+        return sanitizeDocsForStorage(JSON.parse(saved) as WebDocument[]);
       } catch (err) {
         bestEffort('documentos locais inválidos', err);
       }
     }
     return [];
+  });
+
+  const [cloudDriveDocs, setCloudDriveDocs] = useState<WebDocument[]>([]);
+  const [loadingCloudDocs, setLoadingCloudDocs] = useState(false);
+  const [hiddenDriveIds, setHiddenDriveIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(`@gestao360:hidden_gdocs:${instKey}`);
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      return new Set();
+    }
   });
 
   const [editingTimbre, setEditingTimbre] = useState<TimbreData | null>(null);
@@ -203,7 +256,28 @@ export const TemplatesModule: React.FC<{
   const [creatingGoogleDocId, setCreatingGoogleDocId] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
 
-  // Sincronização com Supabase (cert_links da prefeitura)
+  // Carrega Google Docs reais criados na nuvem (Drive) para Meus Documentos
+  const loadCloudGoogleDocs = useCallback(async () => {
+    if (isDemo) return;
+    setLoadingCloudDocs(true);
+    try {
+      const res = await listDriveFiles({ institutionId, limit: 200, offset: 0 });
+      const driveGdocs = (res.files || [])
+        .filter((f) => !f.deleted_at && f.mime_type === GOOGLE_DOC_MIME)
+        .map(mapDriveFileToDoc);
+      setCloudDriveDocs(driveGdocs);
+    } catch (err) {
+      console.warn('[Templates] Falha ao carregar documentos do Google Drive:', err);
+    } finally {
+      setLoadingCloudDocs(false);
+    }
+  }, [institutionId, isDemo]);
+
+  useEffect(() => {
+    void loadCloudGoogleDocs();
+  }, [loadCloudGoogleDocs]);
+
+  // Sincronização de timbres, modelos e status de documentos com Supabase
   useEffect(() => {
     let isMounted = true;
     const loadFromSupabase = async () => {
@@ -230,8 +304,9 @@ export const TemplatesModule: React.FC<{
             safeSetLocalStorage(`@gestao360:official_templates:${instKey}`, cl.__official_templates);
           }
           if (Array.isArray(cl.__web_documents)) {
-            setWebDocs(cl.__web_documents);
-            safeSetLocalStorage(`@gestao360:web_documents:${instKey}`, cl.__web_documents);
+            const cleanDocs = sanitizeDocsForStorage(cl.__web_documents);
+            setWebDocs(cleanDocs);
+            safeSetLocalStorage(`@gestao360:web_documents:${instKey}`, cleanDocs);
           }
         }
       } catch (err) {
@@ -262,9 +337,15 @@ export const TemplatesModule: React.FC<{
           current?.cert_links && typeof current.cert_links === 'object'
             ? (current.cert_links as Record<string, unknown>)
             : ((currentInstitution.cert_links as Record<string, unknown>) || {});
+        const safePatch = {
+          ...patch,
+          ...(patch.__web_documents
+            ? { __web_documents: sanitizeDocsForStorage(patch.__web_documents) }
+            : {}),
+        };
         await supabase
           .from('institutions')
-          .update({ cert_links: { ...baseLinks, ...patch } })
+          .update({ cert_links: { ...baseLinks, ...safePatch } })
           .eq('id', currentInstitution.id);
       } catch (err) {
         console.warn('[Templates] Erro ao salvar na nuvem:', err);
@@ -274,7 +355,7 @@ export const TemplatesModule: React.FC<{
   );
 
   useEffect(() => {
-    safeSetLocalStorage(`@gestao360:web_documents:${instKey}`, webDocs);
+    safeSetLocalStorage(`@gestao360:web_documents:${instKey}`, sanitizeDocsForStorage(webDocs));
   }, [webDocs, instKey]);
 
   useEffect(() => {
@@ -284,6 +365,38 @@ export const TemplatesModule: React.FC<{
   useEffect(() => {
     safeSetLocalStorage(`@gestao360:timbres_list:${instKey}`, timbres);
   }, [timbres, instKey]);
+
+  // Mescla documentos locais/salvos com os Google Docs reais do Drive (sem duplicar por driveFileId)
+  const mergedMyDocs = useMemo(() => {
+    const byDriveId = new Map<string, WebDocument>();
+    const withoutDrive: WebDocument[] = [];
+
+    for (const d of webDocs) {
+      if (d.driveFileId) {
+        if (!hiddenDriveIds.has(d.driveFileId)) byDriveId.set(d.driveFileId, d);
+      } else {
+        withoutDrive.push(d);
+      }
+    }
+
+    for (const cloudDoc of cloudDriveDocs) {
+      if (!cloudDoc.driveFileId || hiddenDriveIds.has(cloudDoc.driveFileId)) continue;
+      const existing = byDriveId.get(cloudDoc.driveFileId);
+      if (!existing) {
+        byDriveId.set(cloudDoc.driveFileId, cloudDoc);
+      } else {
+        byDriveId.set(cloudDoc.driveFileId, {
+          ...cloudDoc,
+          ...existing,
+          webViewLink: existing.webViewLink || cloudDoc.webViewLink,
+        });
+      }
+    }
+
+    return [...Array.from(byDriveId.values()), ...withoutDrive].sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+  }, [webDocs, cloudDriveDocs, hiddenDriveIds]);
 
   const handleSelectActiveTimbre = (id: string) => {
     setActiveTimbreId(id);
@@ -305,12 +418,9 @@ export const TemplatesModule: React.FC<{
 
   const handleSaveTimbre = (saved: TimbreData) => {
     const exists = timbres.some((t) => t.id === saved.id);
-    let next: TimbreData[];
-    if (exists) {
-      next = timbres.map((t) => (t.id === saved.id ? saved : t));
-    } else {
-      next = [...timbres, saved];
-    }
+    let next = exists
+      ? timbres.map((t) => (t.id === saved.id ? saved : t))
+      : [...timbres, saved];
     if (saved.isDefault) {
       next = next.map((t) => ({ ...t, isDefault: t.id === saved.id }));
     } else if (!next.some((t) => t.isDefault) && next.length > 0) {
@@ -318,7 +428,7 @@ export const TemplatesModule: React.FC<{
     }
     persistTimbres(next);
     handleSelectActiveTimbre(saved.id);
-    showToast(`Papel timbrado "${saved.name}" salvo para ${institutionName}!`, 'success');
+    showToast(`Papel timbrado "${saved.name}" salvo!`, 'success');
   };
 
   const handleCreateNewTimbre = (scope: 'prefeitura' | 'secretaria') => {
@@ -344,12 +454,11 @@ export const TemplatesModule: React.FC<{
     };
     persistTimbres([...timbres, copy]);
     handleSelectActiveTimbre(copy.id);
-    showToast(`Cópia "${copy.name}" criada. Edite a secretaria ou arte quando quiser.`, 'success');
+    showToast(`Cópia "${copy.name}" criada.`, 'success');
   };
 
   const handleSetDefaultTimbre = (id: string) => {
-    const next = timbres.map((t) => ({ ...t, isDefault: t.id === id }));
-    persistTimbres(next);
+    persistTimbres(timbres.map((t) => ({ ...t, isDefault: t.id === id })));
     showToast('Timbre padrão da prefeitura atualizado!', 'success');
   };
 
@@ -367,16 +476,14 @@ export const TemplatesModule: React.FC<{
           next = next.map((t, i) => ({ ...t, isDefault: i === 0 }));
         }
         persistTimbres(next);
-        if (activeTimbreId === id && next[0]) {
-          handleSelectActiveTimbre(next[0].id);
-        }
+        if (activeTimbreId === id && next[0]) handleSelectActiveTimbre(next[0].id);
         showToast('Papel timbrado excluído.', 'info');
         setConfirmState(null);
       },
     });
   };
 
-  /** Cria documento no Google Docs já com o Papel Timbrado da Prefeitura/Secretaria selecionada. */
+  /** Cria documento no Google Docs já com Cabeçalho e Rodapé do Papel Timbrado. */
   const handleOpenTemplateInGoogleDocs = async (
     template?: ExtendedTemplate,
     legacyDocToConvert?: WebDocument
@@ -453,8 +560,8 @@ export const TemplatesModule: React.FC<{
       const newDoc: WebDocument = {
         id: legacyDocToConvert?.id || `gdoc-${Date.now()}`,
         title: created.file_name || docTitle,
-        content: filledBody,
-        timbreConfig: chosenTimbre,
+        content: filledBody.slice(0, 600),
+        timbreName: chosenTimbre.name,
         createdAt: legacyDocToConvert?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         status: 'Rascunho',
@@ -468,7 +575,9 @@ export const TemplatesModule: React.FC<{
 
       setWebDocs((prev) => {
         const exists = prev.some((d) => d.id === newDoc.id);
-        const next = exists ? prev.map((d) => (d.id === newDoc.id ? newDoc : d)) : [newDoc, ...prev];
+        const next = sanitizeDocsForStorage(
+          exists ? prev.map((d) => (d.id === newDoc.id ? newDoc : d)) : [newDoc, ...prev]
+        );
         void syncToCloud({ __web_documents: next });
         return next;
       });
@@ -478,7 +587,7 @@ export const TemplatesModule: React.FC<{
       showToast(
         err instanceof Error
           ? err.message
-          : 'Não foi possível criar o documento no Google Docs. Verifique a conexão com o Drive.',
+          : 'Não foi possível criar o documento no Google Docs.',
         'error'
       );
     } finally {
@@ -502,9 +611,7 @@ export const TemplatesModule: React.FC<{
       exists ? 'Modelo atualizado na biblioteca!' : 'Modelo salvo e pronto para usar no Google Docs!',
       'success'
     );
-    if (openInGoogleDocsAfter) {
-      void handleOpenTemplateInGoogleDocs(template);
-    }
+    if (openInGoogleDocsAfter) void handleOpenTemplateInGoogleDocs(template);
   };
 
   const handleDuplicateTemplate = (template: ExtendedTemplate) => {
@@ -544,17 +651,55 @@ export const TemplatesModule: React.FC<{
     });
   };
 
-  const handleDeleteWebDoc = (id: string) => {
+  const handleToggleDocStatus = (doc: WebDocument) => {
+    const nextStatus: 'Rascunho' | 'Finalizado' =
+      doc.status === 'Finalizado' ? 'Rascunho' : 'Finalizado';
+    setWebDocs((prev) => {
+      const exists = prev.some((d) =>
+        doc.driveFileId ? d.driveFileId === doc.driveFileId : d.id === doc.id
+      );
+      const updatedDoc: WebDocument = {
+        ...doc,
+        status: nextStatus,
+        updatedAt: new Date().toISOString(),
+      };
+      const next = sanitizeDocsForStorage(
+        exists
+          ? prev.map((d) =>
+              (doc.driveFileId ? d.driveFileId === doc.driveFileId : d.id === doc.id)
+                ? updatedDoc
+                : d
+            )
+          : [updatedDoc, ...prev]
+      );
+      void syncToCloud({ __web_documents: next });
+      return next;
+    });
+    showToast(`Status alterado para ${nextStatus}.`, 'success');
+  };
+
+  const handleDeleteDoc = (doc: WebDocument) => {
     setConfirmState({
-      title: 'Excluir documento?',
-      message: 'O documento será removido da sua lista de Meus Documentos.',
-      confirmText: 'Excluir',
+      title: 'Remover de Meus Documentos?',
+      message:
+        'O documento será ocultado desta lista (se foi salvo no Google Drive, continua seguro no Arquivo Municipal).',
+      confirmText: 'Remover',
       isDestructive: true,
       onConfirm: () => {
-        const next = webDocs.filter((d) => d.id !== id);
+        const next = webDocs.filter((d) =>
+          doc.driveFileId ? d.driveFileId !== doc.driveFileId : d.id !== doc.id
+        );
         setWebDocs(next);
         void syncToCloud({ __web_documents: next });
-        showToast('Documento excluído.', 'info');
+        if (doc.driveFileId) {
+          setHiddenDriveIds((prev) => {
+            const updated = new Set(prev);
+            updated.add(doc.driveFileId!);
+            safeSetLocalStorage(`@gestao360:hidden_gdocs:${instKey}`, Array.from(updated));
+            return updated;
+          });
+        }
+        showToast('Documento removido da lista.', 'info');
         setConfirmState(null);
       },
     });
@@ -583,15 +728,18 @@ export const TemplatesModule: React.FC<{
       .sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)));
   }, [templates, search, categoryFilter]);
 
-  const filteredWebDocs = useMemo(() => {
+  const filteredMyDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return webDocs.filter((d) => {
+    return mergedMyDocs.filter((d) => {
       const matchSearch =
-        !q || d.title.toLowerCase().includes(q) || d.content.toLowerCase().includes(q);
+        !q ||
+        d.title.toLowerCase().includes(q) ||
+        (d.timbreName || '').toLowerCase().includes(q) ||
+        (d.authorName || '').toLowerCase().includes(q);
       const matchStatus = statusFilter === 'Todos' || d.status === statusFilter;
       return matchSearch && matchStatus;
     });
-  }, [webDocs, search, statusFilter]);
+  }, [mergedMyDocs, search, statusFilter]);
 
   if (activeGoogleDoc) {
     return (
@@ -600,57 +748,77 @@ export const TemplatesModule: React.FC<{
         onClose={(markAsFinalized) => {
           if (markAsFinalized) {
             setWebDocs((prev) => {
-              const next = prev.map((d) =>
-                d.id === activeGoogleDoc.id
-                  ? { ...d, status: 'Finalizado' as const, updatedAt: new Date().toISOString() }
-                  : d
+              const exists = prev.some((d) =>
+                activeGoogleDoc.driveFileId
+                  ? d.driveFileId === activeGoogleDoc.driveFileId
+                  : d.id === activeGoogleDoc.id
+              );
+              const finalizedDoc: WebDocument = {
+                ...activeGoogleDoc,
+                status: 'Finalizado',
+                updatedAt: new Date().toISOString(),
+              };
+              const next = sanitizeDocsForStorage(
+                exists
+                  ? prev.map((d) =>
+                      (
+                        activeGoogleDoc.driveFileId
+                          ? d.driveFileId === activeGoogleDoc.driveFileId
+                          : d.id === activeGoogleDoc.id
+                      )
+                        ? finalizedDoc
+                        : d
+                    )
+                  : [finalizedDoc, ...prev]
               );
               void syncToCloud({ __web_documents: next });
               return next;
             });
-            showToast('Documento Google Docs salvo e concluído!', 'success');
+            showToast('Documento salvo em Meus Documentos!', 'success');
           }
           setActiveGoogleDoc(null);
+          void loadCloudGoogleDocs();
         }}
       />
     );
   }
 
   return (
-    <div className="space-y-6 pb-20">
-      {/* Header + Seletor de Timbre da Secretaria + Ações Rápidas */}
-      <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200/80 dark:border-neutral-800 shadow-xs overflow-hidden">
-        <div className="p-6 sm:p-7 flex flex-col xl:flex-row gap-5 items-start xl:items-center justify-between border-b border-neutral-100 dark:border-neutral-800">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="w-14 h-14 bg-gradient-to-br from-blue-600 to-indigo-600 text-white rounded-2xl flex items-center justify-center shrink-0 shadow-sm">
-              <FileBadge size={28} />
+    <div className="space-y-5 pb-20">
+      {/* Cabeçalho compacto e organizado */}
+      <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200/80 dark:border-neutral-800 shadow-xs p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 bg-gradient-to-br from-blue-600 to-indigo-600 text-white rounded-2xl flex items-center justify-center shrink-0 shadow-sm">
+              <FileBadge size={24} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-xl sm:text-2xl font-black text-neutral-900 dark:text-white tracking-tight m-0">
-                Modelos Oficiais & Papel Timbrado
+              <h2 className="text-lg sm:text-xl font-black text-neutral-900 dark:text-white tracking-tight m-0 truncate">
+                Modelos Oficiais & Documentos
               </h2>
-              <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 mt-1 m-0">
-                Escolha o timbre da prefeitura ou secretaria, anexe modelos (.docx) e edite diretamente no <strong>Google Docs</strong>.
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 m-0 mt-0.5 truncate">
+                Modelos timbrados no Google Docs · {institutionName}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto">
-            <button
-              type="button"
-              disabled={Boolean(creatingGoogleDocId)}
-              onClick={() => {
-                void handleOpenTemplateInGoogleDocs(undefined);
-              }}
-              className="h-10 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-black inline-flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-60"
-            >
-              {creatingGoogleDocId === '__blank__' ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : (
-                <Sparkles size={15} />
-              )}
-              <span>Novo no Google Docs</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Seletor rápido de Papel Timbrado integrado */}
+            <div className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700">
+              <Building2 size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+              <select
+                aria-label="Papel Timbrado Ativo"
+                value={activeTimbre.id}
+                onChange={(e) => handleSelectActiveTimbre(e.target.value)}
+                className="bg-transparent text-xs font-bold text-neutral-800 dark:text-neutral-100 outline-none cursor-pointer max-w-[180px]"
+              >
+                {timbres.map((t) => (
+                  <option key={t.id} value={t.id} className="bg-white dark:bg-neutral-900">
+                    {t.name} {t.isDefault ? '★' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <button
               type="button"
@@ -658,146 +826,174 @@ export const TemplatesModule: React.FC<{
                 setEditingTemplateModal(null);
                 setAttachModalOpen(true);
               }}
-              className="h-10 px-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 border border-blue-200 dark:border-blue-800/70 text-blue-700 dark:text-blue-300 text-xs font-black inline-flex items-center gap-2 cursor-pointer"
+              className="h-10 px-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 border border-blue-200 dark:border-blue-800/70 text-blue-700 dark:text-blue-300 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <FileUp size={15} />
-              <span>Anexar Modelo (.docx)</span>
+              <FileUp size={14} />
+              <span>Anexar (.docx)</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('Timbres')}
-              className="h-10 px-3.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              disabled={Boolean(creatingGoogleDocId)}
+              onClick={() => {
+                void handleOpenTemplateInGoogleDocs(undefined);
+              }}
+              className="h-10 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-60"
             >
-              <Shield size={15} />
-              <span>Gerenciar Timbres ({timbres.length})</span>
+              {creatingGoogleDocId === '__blank__' ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Sparkles size={14} />
+              )}
+              <span>Novo no Google Docs</span>
             </button>
           </div>
         </div>
 
-        {/* Barra de Seleção Rápida de Timbre (Prefeitura / Secretaria) */}
-        <div className="px-6 py-3 bg-blue-50/50 dark:bg-blue-950/20 border-b border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-blue-800 dark:text-blue-300">
-              <Building2 size={14} />
-              <span>Papel Timbrado Ativo:</span>
-            </span>
-            <select
-              aria-label="Selecionar papel timbrado ativo"
-              value={activeTimbre.id}
-              onChange={(e) => handleSelectActiveTimbre(e.target.value)}
-              className="h-9 px-3 rounded-xl bg-white dark:bg-neutral-900 border border-blue-200 dark:border-blue-800/70 text-xs font-bold text-neutral-900 dark:text-white outline-none focus:border-blue-500 cursor-pointer"
+        {/* Barra única de Navegação + Busca + Modo Grade/Lista */}
+        <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Abas em pílulas (Segmented Control) */}
+          <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 self-start overflow-x-auto max-w-full">
+            <button
+              type="button"
+              onClick={() => setActiveTab('Oficiais')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0 ${
+                activeTab === 'Oficiais'
+                  ? 'bg-white dark:bg-neutral-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+              }`}
             >
-              {timbres.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} {t.isDefault ? '· Padrão' : ''}
-                </option>
-              ))}
-            </select>
+              <Sparkles size={13} />
+              <span>Modelos ({templates.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('Meus')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0 ${
+                activeTab === 'Meus'
+                  ? 'bg-white dark:bg-neutral-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+              }`}
+            >
+              <FileText size={13} />
+              <span>Meus Documentos ({mergedMyDocs.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('Timbres')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all shrink-0 ${
+                activeTab === 'Timbres'
+                  ? 'bg-white dark:bg-neutral-900 text-blue-600 dark:text-blue-400 shadow-2xs'
+                  : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+              }`}
+            >
+              <Shield size={13} />
+              <span>Papéis Timbrados ({timbres.length})</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleCreateNewTimbre('secretaria')}
-            className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
-          >
-            + Cadastrar timbre de outra secretaria
-          </button>
-        </div>
+          {/* Busca + Alternador de Visualização */}
+          {activeTab !== 'Timbres' && (
+            <div className="flex items-center gap-2 flex-1 lg:max-w-md justify-end">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" size={15} />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={
+                    activeTab === 'Oficiais'
+                      ? 'Buscar modelo...'
+                      : 'Buscar em Meus Documentos...'
+                  }
+                  className="w-full h-9 pl-9 pr-3 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-neutral-900 dark:text-white outline-none focus:border-blue-500"
+                />
+              </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex px-6 bg-neutral-50/70 dark:bg-neutral-900/60 border-b border-neutral-100 dark:border-neutral-800 overflow-x-auto gap-5">
-          <button
-            type="button"
-            onClick={() => setActiveTab('Oficiais')}
-            className={`py-3.5 font-black text-xs uppercase tracking-wider border-b-2 transition-colors flex items-center gap-2 shrink-0 cursor-pointer ${
-              activeTab === 'Oficiais'
-                ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
-                : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
-            }`}
-          >
-            <Sparkles size={15} />
-            <span>Biblioteca de Modelos ({templates.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('Meus')}
-            className={`py-3.5 font-black text-xs uppercase tracking-wider border-b-2 transition-colors flex items-center gap-2 shrink-0 cursor-pointer ${
-              activeTab === 'Meus'
-                ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
-                : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
-            }`}
-          >
-            <FileText size={15} />
-            <span>Meus Documentos ({webDocs.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('Timbres')}
-            className={`py-3.5 font-black text-xs uppercase tracking-wider border-b-2 transition-colors flex items-center gap-2 shrink-0 cursor-pointer ${
-              activeTab === 'Timbres'
-                ? 'border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
-                : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
-            }`}
-          >
-            <Shield size={15} />
-            <span>Papéis Timbrados por Secretaria ({timbres.length})</span>
-          </button>
-        </div>
+              {activeTab === 'Meus' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadCloudGoogleDocs();
+                  }}
+                  title="Atualizar documentos do Google Drive"
+                  className="h-9 w-9 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-neutral-500 hover:text-blue-600 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <RefreshCw size={14} className={loadingCloudDocs ? 'animate-spin' : ''} />
+                </button>
+              )}
 
-        {/* Search & Filters */}
-        {activeTab !== 'Timbres' && (
-          <div className="p-5 flex flex-col md:flex-row items-center justify-between gap-3">
-            <div className="relative w-full md:w-96">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" size={16} />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={
-                  activeTab === 'Oficiais'
-                    ? 'Buscar modelo por título, assunto ou categoria...'
-                    : 'Buscar nos meus documentos...'
-                }
-                className="w-full h-10 pl-10 pr-4 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-neutral-900 dark:text-white outline-none focus:border-blue-500"
-              />
+              <div className="inline-flex p-0.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 border border-neutral-200/70 dark:border-neutral-700 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  title="Visualização em grade"
+                  className={`p-1.5 rounded-lg cursor-pointer ${
+                    viewMode === 'grid'
+                      ? 'bg-white dark:bg-neutral-900 text-blue-600 shadow-2xs'
+                      : 'text-neutral-500'
+                  }`}
+                >
+                  <LayoutGrid size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  title="Visualização em lista"
+                  className={`p-1.5 rounded-lg cursor-pointer ${
+                    viewMode === 'list'
+                      ? 'bg-white dark:bg-neutral-900 text-blue-600 shadow-2xs'
+                      : 'text-neutral-500'
+                  }`}
+                >
+                  <LayoutList size={14} />
+                </button>
+              </div>
             </div>
+          )}
+        </div>
 
-            {activeTab === 'Oficiais' ? (
-              <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto pb-0.5">
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategoryFilter(cat)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors ${
-                      categoryFilter === cat
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto">
-                {(['Todos', 'Rascunho', 'Finalizado'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer transition-colors ${
-                      statusFilter === st
-                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
-                        : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
-            )}
+        {/* Filtros contextuais discretos */}
+        {activeTab === 'Oficiais' && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                  categoryFilter === cat
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'Meus' && (
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              {(['Todos', 'Rascunho', 'Finalizado'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                    statusFilter === st
+                      ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
+                      : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] font-medium text-neutral-400">
+              Sincronizado automaticamente com o Google Drive da prefeitura
+            </span>
           </div>
         )}
       </div>
@@ -806,6 +1002,7 @@ export const TemplatesModule: React.FC<{
       {activeTab === 'Oficiais' && (
         <TemplateLibraryGrid
           templates={filteredTemplates}
+          viewMode={viewMode}
           timbresById={timbresById}
           activeTimbre={activeTimbre}
           creatingGoogleDocId={creatingGoogleDocId}
@@ -826,111 +1023,37 @@ export const TemplatesModule: React.FC<{
         />
       )}
 
-      {/* TAB 2: MEUS DOCUMENTOS (100% GOOGLE DOCS) */}
+      {/* TAB 2: MEUS DOCUMENTOS */}
       {activeTab === 'Meus' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {filteredWebDocs.length === 0 ? (
-            <div className="col-span-full bg-white dark:bg-neutral-900 border border-dashed border-neutral-200 dark:border-neutral-800 rounded-3xl p-14 text-center flex flex-col items-center gap-3">
-              <FileText size={28} className="text-neutral-300 dark:text-neutral-600" />
-              <h3 className="text-base font-black text-neutral-900 dark:text-white m-0">
-                Nenhum documento gerado ainda
-              </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-sm m-0">
-                Escolha um modelo pronto na Biblioteca ou clique em &ldquo;Novo no Google Docs&rdquo; para criar já com o papel timbrado.
-              </p>
-            </div>
-          ) : (
-            filteredWebDocs.map((doc) => {
-              const hasDriveFile = Boolean(doc.driveFileId);
-              const isConverting = creatingGoogleDocId === doc.id;
-              return (
-                <div
-                  key={doc.id}
-                  onClick={() => {
-                    if (hasDriveFile) {
-                      setActiveGoogleDoc(doc);
-                    } else {
-                      void handleOpenTemplateInGoogleDocs(undefined, doc);
-                    }
-                  }}
-                  className="bg-white dark:bg-neutral-900 p-5 rounded-3xl border border-neutral-200/80 dark:border-neutral-800 shadow-xs hover:shadow-lg hover:border-blue-300 dark:hover:border-blue-800 transition-all flex flex-col group cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span
-                        className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
-                          doc.status === 'Rascunho'
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                        }`}
-                      >
-                        {doc.status}
-                      </span>
-                      {doc.timbreConfig?.name && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 max-w-[160px] truncate">
-                          {doc.timbreConfig.name}
-                        </span>
-                      )}
-                    </div>
-
-                    <div
-                      className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {hasDriveFile && doc.driveFileId && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void downloadDriveFile({
-                              drive_file_id: doc.driveFileId!,
-                              mime_type: 'application/vnd.google-apps.document',
-                              file_name: doc.title,
-                            }).catch((err: unknown) =>
-                              showToast(err instanceof Error ? err.message : 'Erro ao baixar PDF.', 'error')
-                            );
-                          }}
-                          title="Baixar PDF timbrado"
-                          className="p-1.5 text-neutral-400 hover:text-blue-600 rounded-lg cursor-pointer"
-                        >
-                          <Download size={14} />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteWebDoc(doc.id)}
-                        title="Excluir documento"
-                        className="p-1.5 text-neutral-400 hover:text-rose-600 rounded-lg cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <h3 className="text-base font-black text-neutral-900 dark:text-white mb-2 line-clamp-2">
-                    {doc.title}
-                  </h3>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-5 line-clamp-3 flex-1 leading-relaxed bg-neutral-50 dark:bg-neutral-800/40 p-3 rounded-2xl border border-neutral-100 dark:border-neutral-800/60 font-serif">
-                    {doc.content.replace(/<[^>]*>?/gm, ' ').trim() || 'Documento Google Docs timbrado.'}
-                  </p>
-
-                  <div className="flex items-center justify-between pt-3.5 border-t border-neutral-100 dark:border-neutral-800 text-[11px] font-bold text-neutral-400">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock size={12} /> {new Date(doc.updatedAt).toLocaleDateString('pt-BR')}
-                    </span>
-                    <span className="text-blue-600 dark:text-blue-400 inline-flex items-center gap-1 font-black">
-                      {isConverting ? (
-                        <Loader2 size={12} className="animate-spin" />
-                      ) : (
-                        <Edit2 size={12} />
-                      )}
-                      <span>{isConverting ? 'Convertendo...' : 'Abrir no Google Docs'}</span>
-                    </span>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+        <MyDocumentsView
+          docs={filteredMyDocs}
+          viewMode={viewMode}
+          loadingCloud={loadingCloudDocs}
+          busyDocId={creatingGoogleDocId}
+          onOpenDoc={(doc) => {
+            if (doc.driveFileId) {
+              setActiveGoogleDoc(doc);
+            } else {
+              void handleOpenTemplateInGoogleDocs(undefined, doc);
+            }
+          }}
+          onDownloadPdf={(doc) => {
+            if (!doc.driveFileId) return;
+            void downloadDriveFile({
+              drive_file_id: doc.driveFileId,
+              mime_type: GOOGLE_DOC_MIME,
+              file_name: doc.title,
+            }).catch((err: unknown) =>
+              showToast(err instanceof Error ? err.message : 'Erro ao baixar PDF.', 'error')
+            );
+          }}
+          onToggleStatus={handleToggleDocStatus}
+          onDeleteDoc={handleDeleteDoc}
+          onCreateBlank={() => {
+            void handleOpenTemplateInGoogleDocs(undefined);
+          }}
+          onGoToLibrary={() => setActiveTab('Oficiais')}
+        />
       )}
 
       {/* TAB 3: PAPÉIS TIMBRADOS POR SECRETARIA */}
@@ -942,7 +1065,7 @@ export const TemplatesModule: React.FC<{
           onSelectActive={(id) => {
             handleSelectActiveTimbre(id);
             const selected = timbresById.get(id);
-            showToast(`Timbre "${selected?.name || ''}" selecionado para os próximos documentos!`, 'success');
+            showToast(`Timbre "${selected?.name || ''}" selecionado!`, 'success');
           }}
           onCreateNew={handleCreateNewTimbre}
           onEdit={(t) => setEditingTimbre(t)}
