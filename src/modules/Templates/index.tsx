@@ -28,11 +28,15 @@ import { OFFICIAL_DEFAULT_TEMPLATES } from './defaultTemplates';
 import { createDefaultTimbreData } from './timbrePresets';
 import {
   buildLetterheadDocumentHtml,
+  buildTemplateVariablesMap,
   ExtendedTemplate,
   fillTemplateVariables,
   normalizeTimbresList,
 } from './lib/templateUtils';
-import { buildLetterheadDocxBase64 } from './lib/docxBuilder';
+import {
+  buildLetterheadDocxBase64,
+  injectLetterheadIntoDocxBase64,
+} from './lib/docxBuilder';
 import { TimbreData, WebDocument } from './types';
 
 interface ConfirmState {
@@ -404,11 +408,24 @@ export const TemplatesModule: React.FC<{
       });
 
       const includeTimbre = template ? template.applyTimbre !== false : true;
-      const docxBase64 = await buildLetterheadDocxBase64({
+      const variables = buildTemplateVariablesMap({
+        institution: currentInstitution,
+        currentUser,
         timbre: chosenTimbre,
-        bodyHtml: filledBody,
-        includeTimbre,
       });
+
+      const docxBase64 = template?.sourceDocxBase64
+        ? await injectLetterheadIntoDocxBase64({
+            sourceDocxBase64: template.sourceDocxBase64,
+            timbre: chosenTimbre,
+            includeTimbre,
+            variables,
+          })
+        : await buildLetterheadDocxBase64({
+            timbre: chosenTimbre,
+            bodyHtml: filledBody,
+            includeTimbre,
+          });
 
       const htmlContent = buildLetterheadDocumentHtml({
         title: docTitle,

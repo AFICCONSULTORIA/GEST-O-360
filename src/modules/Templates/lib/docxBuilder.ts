@@ -458,3 +458,225 @@ export async function buildLetterheadDocxBase64(params: {
 
   return zip.generateAsync({ type: 'base64', compression: 'DEFLATE' });
 }
+
+/**
+ * Injeta o Cabeçalho e o Rodapé do Papel Timbrado diretamente dentro de um arquivo `.docx`
+ * original anexado pelo usuário, preservando 100% das cores, fontes, estilos, tabelas e
+ * formatação original do documento Word ao converter para Google Docs.
+ */
+export async function injectLetterheadIntoDocxBase64(params: {
+  sourceDocxBase64: string;
+  timbre: TimbreData;
+  includeTimbre?: boolean;
+  variables?: Record<string, string>;
+}): Promise<string> {
+  const zip = await JSZip.loadAsync(params.sourceDocxBase64, { base64: true });
+  const docFile = zip.file('word/document.xml');
+  if (!docFile) {
+    throw new Error('Arquivo .docx inválido (word/document.xml ausente).');
+  }
+
+  let docXml = await docFile.async('string');
+
+  // Substitui placeholders {{VAR}} se existirem no documento Word original
+  if (params.variables) {
+    for (const [token, value] of Object.entries(params.variables)) {
+      if (docXml.includes(token)) {
+        docXml = docXml.split(token).join(xmlEscape(value));
+      }
+    }
+  }
+
+  const useTimbre = params.includeTimbre !== false && params.timbre.style !== 'nenhum';
+  if (!useTimbre) {
+    zip.file('word/document.xml', docXml);
+    return zip.generateAsync({ type: 'base64', compression: 'DEFLATE' });
+  }
+
+  const headerImg = params.timbre.headerImageUrl
+    ? await decodeDataUrlImage(
+        params.timbre.headerImageUrl,
+        MAX_HEADER_WIDTH_EMU,
+        MAX_HEADER_HEIGHT_EMU
+      )
+    : null;
+  const footerImg = params.timbre.footerImageUrl
+    ? await decodeDataUrlImage(
+        params.timbre.footerImageUrl,
+        MAX_HEADER_WIDTH_EMU,
+        MAX_FOOTER_HEIGHT_EMU
+      )
+    : null;
+
+  // 1. Cria word/g360_header.xml + mídia
+  let headerInner = '';
+  if (headerImg) {
+    const mediaName = `g360_header.${headerImg.ext}`;
+    zip.file(`word/media/${mediaName}`, headerImg.bytes);
+    zip.file(
+      'word/_rels/g360_header.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdG360ImgH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${mediaName}"/>
+</Relationships>`
+    );
+    headerInner = buildImageDrawingXml(
+      'rIdG360ImgH',
+      9001,
+      'CabecalhoTimbre',
+      headerImg.widthEmu,
+      headerImg.heightEmu
+    );
+  } else {
+    headerInner = buildTextHeaderXml(params.timbre);
+  }
+
+  zip.file(
+    'word/g360_header.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+       xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
+  ${headerInner}
+</w:hdr>`
+  );
+
+  // 2. Cria word/g360_footer.xml + mídia
+  let footerInner = '';
+  if (footerImg) {
+    const mediaName = `g360_footer.${footerImg.ext}`;
+    zip.file(`word/media/${mediaName}`, footerImg.bytes);
+    zip.file(
+      'word/_rels/g360_footer.xml.rels',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdG360ImgF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${mediaName}"/>
+</Relationships>`
+    );
+    footerInner = buildImageDrawingXml(
+      'rIdG360ImgF',
+      9002,
+      'RodapeTimbre',
+      footerImg.widthEmu,
+      footerImg.heightEmu
+    );
+  } else if (params.timbre.style !== 'imagem_cabecalho') {
+    footerInner = buildTextFooterXml(params.timbre);
+  } else {
+    footerInner = '<w:p/>';
+  }
+
+  zip.file(
+    'word/g360_footer.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+       xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
+  ${footerInner}
+</w:ftr>`
+  );
+
+  // 3. Atualiza [Content_Types].xml
+  const ctFile = zip.file('[Content_Types].xml');
+  if (ctFile) {
+    let ctXml = await ctFile.async('string');
+    const additions: string[] = [];
+    if ((headerImg?.ext === 'png' || footerImg?.ext === 'png') && !/Extension="png"/i.test(ctXml)) {
+      additions.push('<Default Extension="png" ContentType="image/png"/>');
+    }
+    if ((headerImg?.ext === 'jpeg' || footerImg?.ext === 'jpeg') && !/Extension="jpeg"/i.test(ctXml)) {
+      additions.push('<Default Extension="jpeg" ContentType="image/jpeg"/>');
+    }
+    if (!ctXml.includes('/word/g360_header.xml')) {
+      additions.push(
+        '<Override PartName="/word/g360_header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+      );
+    }
+    if (!ctXml.includes('/word/g360_footer.xml')) {
+      additions.push(
+        '<Override PartName="/word/g360_footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
+      );
+    }
+    if (additions.length > 0) {
+      ctXml = ctXml.replace('</Types>', `  ${additions.join('\n  ')}\n</Types>`);
+      zip.file('[Content_Types].xml', ctXml);
+    }
+  }
+
+  // 4. Atualiza word/_rels/document.xml.rels
+  const relsPath = 'word/_rels/document.xml.rels';
+  const relsFile = zip.file(relsPath);
+  let relsXml = relsFile
+    ? await relsFile.async('string')
+    : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`;
+
+  relsXml = relsXml
+    .replace(/<Relationship[^>]*Id="rIdG360Header"[^>]*\/>/g, '')
+    .replace(/<Relationship[^>]*Id="rIdG360Footer"[^>]*\/>/g, '');
+  const newRels = [
+    '<Relationship Id="rIdG360Header" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="g360_header.xml"/>',
+    '<Relationship Id="rIdG360Footer" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="g360_footer.xml"/>',
+  ].join('\n  ');
+  relsXml = relsXml.replace('</Relationships>', `  ${newRels}\n</Relationships>`);
+  zip.file(relsPath, relsXml);
+
+  // 5. Injeta headerReference e footerReference no <w:sectPr> de word/document.xml
+  if (!/xmlns:r="/.test(docXml)) {
+    docXml = docXml.replace(
+      '<w:document',
+      '<w:document xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    );
+  }
+
+  const sectRefXml =
+    '<w:headerReference w:type="default" r:id="rIdG360Header"/><w:footerReference w:type="default" r:id="rIdG360Footer"/>';
+
+  const lastSectIdx = docXml.lastIndexOf('<w:sectPr');
+  if (lastSectIdx >= 0) {
+    const endSectIdx = docXml.indexOf('</w:sectPr>', lastSectIdx);
+    if (endSectIdx >= 0) {
+      const before = docXml.slice(0, lastSectIdx);
+      let sectChunk = docXml.slice(lastSectIdx, endSectIdx + '</w:sectPr>'.length);
+      const after = docXml.slice(endSectIdx + '</w:sectPr>'.length);
+
+      // Remove cabeçalhos/rodapés antigos e titlePg para que o timbre da prefeitura apareça em todas as páginas
+      sectChunk = sectChunk
+        .replace(/<w:headerReference[^>]*\/>/g, '')
+        .replace(/<w:footerReference[^>]*\/>/g, '')
+        .replace(/<w:titlePg[^>]*\/>/g, '');
+
+      // Garante margem superior confortável para o cabeçalho timbrado
+      if (/<w:pgMar[^>]*\/>/.test(sectChunk)) {
+        sectChunk = sectChunk.replace(/<w:pgMar([^>]*)\/>/, (_full, attrs: string) => {
+          let nextAttrs = attrs;
+          if (/w:header="\d+"/.test(nextAttrs)) {
+            nextAttrs = nextAttrs.replace(/w:header="\d+"/, 'w:header="454"');
+          } else {
+            nextAttrs += ' w:header="454"';
+          }
+          if (/w:footer="\d+"/.test(nextAttrs)) {
+            nextAttrs = nextAttrs.replace(/w:footer="\d+"/, 'w:footer="454"');
+          } else {
+            nextAttrs += ' w:footer="454"';
+          }
+          const topMatch = /w:top="(\d+)"/.exec(nextAttrs);
+          if (topMatch && Number(topMatch[1]) < 1550) {
+            nextAttrs = nextAttrs.replace(/w:top="\d+"/, 'w:top="1650"');
+          }
+          return `<w:pgMar${nextAttrs}/>`;
+        });
+      }
+
+      sectChunk = sectChunk.replace(/<w:sectPr([^>]*)>/, `<w:sectPr$1>${sectRefXml}`);
+      docXml = before + sectChunk + after;
+    }
+  } else {
+    docXml = docXml.replace(
+      '</w:body>',
+      `<w:sectPr>${sectRefXml}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1650" w:right="1134" w:bottom="1417" w:left="1134" w:header="454" w:footer="454" w:gutter="0"/></w:sectPr></w:body>`
+    );
+  }
+
+  zip.file('word/document.xml', docXml);
+  return zip.generateAsync({ type: 'base64', compression: 'DEFLATE' });
+}

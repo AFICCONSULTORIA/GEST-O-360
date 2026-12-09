@@ -11,6 +11,7 @@ export interface ExtendedTemplate extends DocumentTemplate {
   applyTimbre?: boolean;
   defaultTimbreId?: string;
   sourceFileName?: string;
+  sourceDocxBase64?: string;
   favorite?: boolean;
 }
 
@@ -87,18 +88,12 @@ function buildSigla(secretaria: string): string {
   return words.slice(0, 4).map((w) => w[0].toUpperCase()).join('');
 }
 
-/**
- * Preenche automaticamente os placeholders institucionais (`{{NOME_MUNICIPIO}}`,
- * `{{DATA_EXTENSO}}`, `{{NOME_USUARIO}}`, etc.) ao usar um modelo.
- */
-export function fillTemplateVariables(
-  html: string,
-  params: {
-    institution?: Institution | null;
-    currentUser?: AdminUser | null;
-    timbre: TimbreData;
-  }
-): string {
+/** Monta o mapa de variáveis institucionais para substituição em HTML ou DOCX. */
+export function buildTemplateVariablesMap(params: {
+  institution?: Institution | null;
+  currentUser?: AdminUser | null;
+  timbre: TimbreData;
+}): Record<string, string> {
   const now = new Date();
   const day = String(now.getDate()).padStart(2, '0');
   const monthIdx = now.getMonth();
@@ -108,7 +103,7 @@ export function fillTemplateVariables(
   const secretaria = params.timbre.secretaria || 'Gabinete do Prefeito';
   const seq = String(Math.floor(100 + Math.random() * 899));
 
-  const replacements: Record<string, string> = {
+  return {
     '{{NOME_MUNICIPIO}}': city,
     '{{DATA_EXTENSO}}': `${day} de ${MONTHS_PT[monthIdx]} de ${year}`,
     '{{DATA_CURTA}}': `${day}/${monthNum}/${year}`,
@@ -122,7 +117,21 @@ export function fillTemplateVariables(
     '{{PREFEITURA}}': params.timbre.prefeitura || params.institution?.name || 'Prefeitura Municipal',
     '{{CNPJ}}': params.timbre.cnpj || '00.000.000/0001-00',
   };
+}
 
+/**
+ * Preenche automaticamente os placeholders institucionais (`{{NOME_MUNICIPIO}}`,
+ * `{{DATA_EXTENSO}}`, `{{NOME_USUARIO}}`, etc.) ao usar um modelo.
+ */
+export function fillTemplateVariables(
+  html: string,
+  params: {
+    institution?: Institution | null;
+    currentUser?: AdminUser | null;
+    timbre: TimbreData;
+  }
+): string {
+  const replacements = buildTemplateVariablesMap(params);
   let out = html || '';
   for (const [token, value] of Object.entries(replacements)) {
     out = out.split(token).join(value);
@@ -175,13 +184,25 @@ export function buildLetterheadDocumentHtml(params: {
 </html>`;
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 /**
  * Extrai HTML limpo e sanitizado de um arquivo de modelo anexado pelo usuário
- * (suporta `.docx`, `.html`, `.htm` e `.txt`).
+ * (suporta `.docx`, `.html`, `.htm` e `.txt`). Para `.docx` (até 2,5 MB), também
+ * preserva o binário original em Base64 para manter 100% das cores, fontes e estilos.
  */
 export async function extractHtmlFromUploadedTemplate(file: File): Promise<{
   html: string;
   suggestedTitle: string;
+  sourceDocxBase64?: string;
 }> {
   const lower = file.name.toLowerCase();
   const suggestedTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Modelo Anexado';
@@ -190,9 +211,12 @@ export async function extractHtmlFromUploadedTemplate(file: File): Promise<{
     const arrayBuffer = await file.arrayBuffer();
     const result = await mammoth.convertToHtml({ arrayBuffer });
     const cleaned = sanitizeRichHtml(result.value || '');
+    const sourceDocxBase64 =
+      arrayBuffer.byteLength <= 2.5 * 1024 * 1024 ? arrayBufferToBase64(arrayBuffer) : undefined;
     return {
       html: cleaned || '<p><br></p>',
       suggestedTitle,
+      sourceDocxBase64,
     };
   }
 

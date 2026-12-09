@@ -30,6 +30,7 @@ export const AttachTemplateModal: React.FC<AttachTemplateModalProps> = ({
   const [category, setCategory] = useState(editingTemplate?.category || 'Ofícios');
   const [content, setContent] = useState(editingTemplate?.content || '');
   const [sourceFileName, setSourceFileName] = useState(editingTemplate?.sourceFileName || '');
+  const [sourceDocxBase64, setSourceDocxBase64] = useState(editingTemplate?.sourceDocxBase64 || '');
   const [applyTimbre, setApplyTimbre] = useState(editingTemplate?.applyTimbre !== false);
   const [defaultTimbreId, setDefaultTimbreId] = useState(editingTemplate?.defaultTimbreId || '');
   const [importing, setImporting] = useState(false);
@@ -44,6 +45,7 @@ export const AttachTemplateModal: React.FC<AttachTemplateModalProps> = ({
     setCategory(editingTemplate?.category || 'Ofícios');
     setContent(editingTemplate?.content || '');
     setSourceFileName(editingTemplate?.sourceFileName || '');
+    setSourceDocxBase64(editingTemplate?.sourceDocxBase64 || '');
     setApplyTimbre(editingTemplate?.applyTimbre !== false);
     setDefaultTimbreId(editingTemplate?.defaultTimbreId || '');
     setError(null);
@@ -55,9 +57,10 @@ export const AttachTemplateModal: React.FC<AttachTemplateModalProps> = ({
     setImporting(true);
     setError(null);
     try {
-      const { html, suggestedTitle } = await extractHtmlFromUploadedTemplate(file);
+      const { html, suggestedTitle, sourceDocxBase64: rawDocx } = await extractHtmlFromUploadedTemplate(file);
       setContent(html);
       setSourceFileName(file.name);
+      setSourceDocxBase64(rawDocx || '');
       if (!title.trim()) setTitle(suggestedTitle);
       if (!description.trim()) {
         setDescription(`Modelo importado de "${file.name}" pronto para uso com papel timbrado.`);
@@ -103,6 +106,7 @@ export const AttachTemplateModal: React.FC<AttachTemplateModalProps> = ({
       applyTimbre,
       defaultTimbreId: applyTimbre && defaultTimbreId ? defaultTimbreId : undefined,
       sourceFileName: sourceFileName || undefined,
+      sourceDocxBase64: sourceDocxBase64 || undefined,
       favorite: editingTemplate?.favorite,
     };
   };
@@ -185,7 +189,9 @@ export const AttachTemplateModal: React.FC<AttachTemplateModalProps> = ({
                     Arquivo anexado: {sourceFileName}
                   </p>
                   <p className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80 m-0">
-                    Conteúdo convertido com sucesso. Clique aqui se quiser substituir por outro arquivo.
+                    {sourceDocxBase64
+                      ? 'Formatação original do Word (.docx) preservada (cores, fontes e tabelas). Clique para substituir.'
+                      : 'Conteúdo convertido com sucesso. Clique aqui se quiser substituir por outro arquivo.'}
                   </p>
                 </div>
               </div>
