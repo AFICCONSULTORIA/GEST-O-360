@@ -1,4 +1,4 @@
-import { DriveFileRecord, DriveFolderRecord } from '../../../lib/api/driveFiles';
+import { DriveAuditLogRecord, DriveFileRecord, DriveFolderRecord } from '../../../lib/api/driveFiles';
 import { safeStorageSet } from '../../../lib/safeStorage';
 
 export type AccessLevel = 'Público' | 'Restrito' | 'Sigiloso';
@@ -208,6 +208,8 @@ export function getAllStoredFileMeta(institutionId: string): Record<string, File
   return readJsonMap<Record<string, FileExtendedMeta>>(`${META_STORAGE_PREFIX}${institutionId}`, {});
 }
 
+const LOCK_TTL_MS = 4 * 60 * 60 * 1000;
+
 export function getFileExtendedMeta(
   institutionId: string,
   file: DriveFileRecord,
@@ -215,29 +217,38 @@ export function getFileExtendedMeta(
 ): FileExtendedMeta {
   const all = getAllStoredFileMeta(institutionId);
   const stored = all[file.id];
+  const cloudMeta = (file.meta_json && typeof file.meta_json === 'object'
+    ? (file.meta_json as Partial<FileExtendedMeta>)
+    : null);
   const fromTags = parseMetaFromTags(file.tags);
-  const doctype = stored?.doctype || fromTags.doctype || 'Documento administrativo';
-  const version = stored?.version || fromTags.version || 1;
-  const protocol = stored?.protocol || fromTags.protocol || generateProtocolNumber(file.id, folderName);
-  const status: DocumentStatus =
-    stored?.lockedBy
-      ? 'Em edição'
-      : stored?.status || fromTags.status || 'Publicado';
 
-  return {
-    protocol,
-    doctype,
-    access: stored?.access || fromTags.access || 'Restrito',
-    hasLgpd: stored?.hasLgpd ?? fromTags.hasLgpd ?? false,
-    retention: stored?.retention || fromTags.retention || getRetentionForDocType(doctype),
-    status,
-    version,
-    linkedProcess: stored?.linkedProcess || fromTags.linkedProcess || '',
-    keywords: stored?.keywords || fromTags.keywords || '',
-    lockedBy: stored?.lockedBy ?? null,
-    lockedAt: stored?.lockedAt ?? null,
-    draftNote: stored?.draftNote ?? file.description ?? '',
-    versions: stored?.versions?.length
+  const doctype = cloudMeta?.doctype || stored?.doctype || fromTags.doctype || 'Documento administrativo';
+  const version = cloudMeta?.version || stored?.version || fromTags.version || 1;
+  const protocol = cloudMeta?.protocol || stored?.protocol || fromTags.protocol || generateProtocolNumber(file.id, folderName);
+
+  // Trava de edição prioriza o estado da nuvem (expira automaticamente após 4h)
+  let lockedBy: string | null = null;
+  let lockedAt: string | null = null;
+  if (file.locked_by_name) {
+    const lockTs = file.locked_at ? new Date(file.locked_at).getTime() : Date.now();
+    if (!Number.isNaN(lockTs) && Date.now() - lockTs < LOCK_TTL_MS) {
+      lockedBy = file.locked_by_name;
+      lockedAt = formatShortDateTime(file.locked_at);
+    }
+  } else if (stored?.lockedBy && file.locked_by_name === undefined) {
+    // Fallback local apenas quando o backend ainda não tem a coluna locked_by_name
+    lockedBy = stored.lockedBy;
+    lockedAt = stored.lockedAt ?? null;
+  }
+
+  const status: DocumentStatus = lockedBy
+    ? 'Em edição'
+    : cloudMeta?.status || stored?.status || fromTags.status || 'Publicado';
+
+  const versions =
+    cloudMeta?.versions?.length
+      ? cloudMeta.versions
+      : stored?.versions?.length
       ? stored.versions
       : [
           {
@@ -246,7 +257,22 @@ export function getFileExtendedMeta(
             createdAt: formatShortDateTime(file.created_at),
             reason: file.description || 'Envio inicial no Arquivo Municipal',
           },
-        ],
+        ];
+
+  return {
+    protocol,
+    doctype,
+    access: cloudMeta?.access || stored?.access || fromTags.access || 'Restrito',
+    hasLgpd: cloudMeta?.hasLgpd ?? stored?.hasLgpd ?? fromTags.hasLgpd ?? false,
+    retention: cloudMeta?.retention || stored?.retention || fromTags.retention || getRetentionForDocType(doctype),
+    status,
+    version,
+    linkedProcess: cloudMeta?.linkedProcess || stored?.linkedProcess || fromTags.linkedProcess || '',
+    keywords: cloudMeta?.keywords || stored?.keywords || fromTags.keywords || '',
+    lockedBy,
+    lockedAt,
+    draftNote: cloudMeta?.draftNote ?? stored?.draftNote ?? file.description ?? '',
+    versions,
   };
 }
 
@@ -258,6 +284,25 @@ export function saveFileExtendedMeta(
   const all = getAllStoredFileMeta(institutionId);
   all[fileId] = meta;
   safeStorageSet(`${META_STORAGE_PREFIX}${institutionId}`, JSON.stringify(all));
+}
+
+export function mapServerAuditLog(row: DriveAuditLogRecord): AuditLogEntry {
+  const ts = new Date(row.created_at).getTime() || Date.now();
+  const action = (row.action in AUDIT_ACTION_COLORS ? row.action : 'Visualizou') as AuditActionType;
+  return {
+    id: row.id,
+    when: formatAuditTimestamp(ts),
+    timestamp: ts,
+    who: row.actor_name || 'Servidor Público',
+    dept: row.actor_dept || 'Servidor Municipal',
+    action,
+    fileId: row.file_id || undefined,
+    file: row.file_name || 'Documento',
+    protocol: row.protocol || '—',
+    detail: row.detail || '',
+    origin: row.origin || 'Web · Gestão 360',
+    isDenied: Boolean(row.is_denied),
+  };
 }
 
 export function getAuditLogs(institutionId: string): AuditLogEntry[] {

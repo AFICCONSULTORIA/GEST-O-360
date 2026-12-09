@@ -23,9 +23,12 @@ import {
   HandlerContext,
   NodeRequest,
   NodeResponse,
+  SecretCheckRow,
   bodyString,
+  canAccessDriveFile,
   cleanTagList,
   isDriveAdminUser,
+  isSecretDriveFile,
   resolveDestination,
   restHeaders,
 } from '../_utils/driveHandlerContext.js';
@@ -35,6 +38,13 @@ import {
   handleEditSession,
   isGoogleWorkspaceMime,
 } from '../_utils/driveGoogleDocs.js';
+import {
+  cleanupExpiredEditSessions,
+  fetchAuditLogs,
+  handleAuditLogPost,
+  handleReplaceFileContent,
+  purgeExpiredTrashFiles,
+} from '../_utils/driveGovernance.js';
 
 export const config = {
   maxDuration: 60,
@@ -90,12 +100,18 @@ async function handleGet(ctx: HandlerContext) {
     console.warn('[drive/files] cota indisponível:', aboutErr instanceof Error ? aboutErr.name : 'UnknownError');
   }
 
-  // 2. Metadados dos arquivos (RLS garante isolamento estrito do tenant)
+  // 2. Metadados dos arquivos (RLS garante isolamento estrito do tenant + paginação)
+  const rawLimit = Number(req.query?.limit || 500);
+  const pageLimit = Number.isFinite(rawLimit) ? Math.min(2000, Math.max(20, Math.floor(rawLimit))) : 500;
+  const rawOffset = Number(req.query?.offset || 0);
+  const pageOffset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+
   const listUrl = new URL(`${supabaseUrl}/rest/v1/institutional_drive_files`);
   listUrl.searchParams.set('select', '*');
   listUrl.searchParams.set('institution_id', `eq.${institutionId}`);
   listUrl.searchParams.set('order', 'created_at.desc');
-  listUrl.searchParams.set('limit', '2000');
+  listUrl.searchParams.set('limit', String(pageLimit + 1));
+  if (pageOffset > 0) listUrl.searchParams.set('offset', String(pageOffset));
 
   const listResp = await fetch(listUrl.toString(), { headers: restHeaders(ctx) });
   const listPayload = await listResp.json().catch(() => []);
@@ -142,6 +158,23 @@ async function handleGet(ctx: HandlerContext) {
     console.warn('[drive/files] falha ao listar pastas:', foldersErr instanceof Error ? foldersErr.name : 'UnknownError');
   }
 
+  // Filtra documentos Sigilosos: somente Admin/Super Admin ou o próprio criador veem
+  const fetchedRows = Array.isArray(listPayload) ? (listPayload as Array<Record<string, unknown>>) : [];
+  const hasMore = fetchedRows.length > pageLimit;
+  const pageRows = hasMore ? fetchedRows.slice(0, pageLimit) : fetchedRows;
+  const hasSecretFiles = pageRows.some((f) => isSecretDriveFile(f as SecretCheckRow));
+  const isAdmin = hasSecretFiles ? await isDriveAdminUser(ctx) : false;
+  const visibleFiles = hasSecretFiles
+    ? pageRows.filter((f) => canAccessDriveFile(ctx, f as SecretCheckRow, isAdmin))
+    : pageRows;
+
+  // 4. Auditoria na nuvem + limpeza best-effort de sessões Google Docs expiradas (> 4h) e lixeira (> 30d)
+  const [auditLogs] = await Promise.all([
+    pageOffset === 0 ? fetchAuditLogs(ctx, institutionId) : Promise.resolve([]),
+    pageOffset === 0 ? cleanupExpiredEditSessions(ctx, institutionId) : Promise.resolve(),
+    pageOffset === 0 ? purgeExpiredTrashFiles(ctx, institutionId) : Promise.resolve(),
+  ]);
+
   return res.status(200).json({
     configured: true,
     quota,
@@ -150,7 +183,10 @@ async function handleGet(ctx: HandlerContext) {
     dbError,
     foldersTableMissing,
     folders,
-    files: Array.isArray(listPayload) ? listPayload : [],
+    files: visibleFiles,
+    hasMore,
+    nextOffset: pageOffset + pageRows.length,
+    auditLogs,
   });
 }
 
@@ -169,16 +205,49 @@ async function handleDownloadChunk(ctx: HandlerContext, downloadId: string) {
 
   // Permissão via RLS (JWT do usuário) antes de CADA parte
   const checkResp = await fetch(
-    `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?drive_file_id=eq.${encodeURIComponent(downloadId)}&select=id,file_name,mime_type,size_bytes&limit=1`,
+    `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?drive_file_id=eq.${encodeURIComponent(downloadId)}&select=id,institution_id,file_name,mime_type,size_bytes,tags,uploaded_by_id&limit=1`,
     { headers: restHeaders(ctx) }
   );
-  const rows = (await checkResp.json().catch(() => [])) as Array<{ file_name?: string; mime_type?: string; size_bytes?: number }>;
+  const rows = (await checkResp.json().catch(() => [])) as Array<{
+    id?: string;
+    institution_id?: string;
+    file_name?: string;
+    mime_type?: string;
+    size_bytes?: number;
+    tags?: string[] | null;
+    uploaded_by_id?: string | null;
+  }>;
   if (!checkResp.ok || !Array.isArray(rows) || rows.length === 0) {
     return res.status(403).json({ error: 'Arquivo não encontrado ou sem permissão para esta instituição.' });
   }
   const row = rows[0];
+  if (isSecretDriveFile(row)) {
+    const isAdmin = await isDriveAdminUser(ctx);
+    if (!canAccessDriveFile(ctx, row, isAdmin)) {
+      // Registra tentativa de acesso negado na trilha de auditoria (best-effort)
+      await fetch(`${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_audit_logs`, {
+        method: 'POST',
+        headers: restHeaders(ctx, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          institution_id: row.institution_id || 'inst_1',
+          file_id: row.id || null,
+          actor_id: ctx.userId,
+          actor_name: ctx.userEmail || 'Servidor',
+          actor_dept: 'Acesso Restrito',
+          action: 'Acesso negado',
+          file_name: row.file_name || 'Documento sigiloso',
+          detail: 'Tentativa bloqueada de visualizar/baixar documento Sigiloso',
+          origin: 'API · Gestão 360',
+          is_denied: true,
+        }),
+      }).catch(() => {});
+      return res.status(403).json({
+        error: 'Documento sigiloso: acesso restrito ao responsável pelo envio ou administradores.',
+      });
+    }
+  }
 
-  // Google Docs / Planilhas nativos precisam ser exportados (não suportam ?alt=media)
+  // Google Docs / Planilhas nativos precisam ser exportados (até 10 MB, fatiado por Range para a Vercel)
   if (isGoogleWorkspaceMime(row.mime_type)) {
     const exportResp = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(downloadId)}/export?mimeType=application%2Fpdf`,
@@ -187,13 +256,27 @@ async function handleDownloadChunk(ctx: HandlerContext, downloadId: string) {
     if (!exportResp.ok) {
       return res.status(502).json({ error: 'Não foi possível exportar o documento do Google Drive.' });
     }
-    const pdfBuf = await readBodyLimited(exportResp, 4 * 1024 * 1024);
+    const pdfBuf = await readBodyLimited(exportResp, 10 * 1024 * 1024);
     const safePdfName = `${(row.file_name || 'documento').replace(/[^\w.\-() ]+/g, '_')}.pdf`;
     const isInline = String(req.query?.inline || '') === '1';
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${safePdfName}"`);
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.status(200).send(pdfBuf);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges');
+
+    const totalLen = pdfBuf.byteLength;
+    if (totalLen === 0 || (range.start === 0 && totalLen <= range.end + 1)) {
+      return res.status(200).send(pdfBuf);
+    }
+    if (range.start >= totalLen) {
+      res.setHeader('Content-Range', `bytes */${totalLen}`);
+      return res.status(416).json({ error: 'Faixa fora do tamanho do arquivo exportado.' });
+    }
+    const sliceEnd = Math.min(range.end, totalLen - 1);
+    const slice = pdfBuf.subarray(range.start, sliceEnd + 1);
+    res.setHeader('Content-Range', `bytes ${range.start}-${sliceEnd}/${totalLen}`);
+    return res.status(206).send(slice);
   }
 
   const fileResp = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(downloadId)}?alt=media`, {
@@ -400,6 +483,22 @@ async function handlePatchFile(ctx: HandlerContext) {
   if (!isUuid(id)) {
     return res.status(400).json({ error: 'ID do arquivo é obrigatório.' });
   }
+
+  // Valida proteção de documento Sigiloso antes de permitir qualquer edição
+  const currentResp = await fetch(
+    `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?id=eq.${encodeURIComponent(id)}&select=id,tags,uploaded_by_id&limit=1`,
+    { headers: restHeaders(ctx) }
+  );
+  const currentRows = (await currentResp.json().catch(() => [])) as Array<SecretCheckRow>;
+  if (currentResp.ok && Array.isArray(currentRows) && currentRows.length > 0 && isSecretDriveFile(currentRows[0])) {
+    const isAdmin = await isDriveAdminUser(ctx);
+    if (!canAccessDriveFile(ctx, currentRows[0], isAdmin)) {
+      return res.status(403).json({
+        error: 'Documento sigiloso: apenas o responsável ou administradores podem alterar este arquivo.',
+      });
+    }
+  }
+
   const institutionName = bodyString(req, 'institutionName', 'Prefeitura Municipal', 120);
 
   const patchBody: Record<string, unknown> = {};
@@ -414,6 +513,25 @@ async function handlePatchFile(ctx: HandlerContext) {
   }
   if (Array.isArray(req.body?.tags)) {
     patchBody.tags = cleanTagList(req.body.tags);
+  }
+  if (req.body?.deletedAt !== undefined) {
+    if (!(await isDriveAdminUser(ctx))) {
+      return res.status(403).json({ error: 'Apenas administradores podem mover ou restaurar arquivos da lixeira.' });
+    }
+    patchBody.deleted_at = req.body.deletedAt ? String(req.body.deletedAt).slice(0, 64) : null;
+    patchBody.deleted_by_id = req.body.deletedAt ? ctx.userId : null;
+    patchBody.deleted_by_name = req.body.deletedAt
+      ? bodyString(req, 'deletedByName', 'Administrador', 120)
+      : null;
+  }
+  if (req.body?.lockedByName !== undefined) {
+    const lockName = req.body.lockedByName ? String(req.body.lockedByName).trim().slice(0, 120) : null;
+    patchBody.locked_by_name = lockName;
+    patchBody.locked_by_id = lockName ? ctx.userId : null;
+    patchBody.locked_at = lockName ? new Date().toISOString() : null;
+  }
+  if (req.body?.metaJson && typeof req.body.metaJson === 'object' && !Array.isArray(req.body.metaJson)) {
+    patchBody.meta_json = req.body.metaJson;
   }
 
   let targetDriveFolderId: string | null = null;
@@ -437,7 +555,7 @@ async function handlePatchFile(ctx: HandlerContext) {
   }
   patchBody.updated_at = new Date().toISOString();
 
-  const updateResp = await fetch(
+  let updateResp = await fetch(
     `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?id=eq.${encodeURIComponent(id)}`,
     {
       method: 'PATCH',
@@ -446,10 +564,34 @@ async function handlePatchFile(ctx: HandlerContext) {
     }
   );
 
-  const updatedRows = await updateResp.json().catch(() => []);
+  let updatedRows = await updateResp.json().catch(() => []);
+  // Retrocompatibilidade: se as novas colunas de governança (20261208010000) ainda não foram aplicadas,
+  // reenvia apenas as colunas base para não interromper o uso.
+  if (!updateResp.ok && updateResp.status === 400) {
+    const fallbackBody = { ...patchBody };
+    delete fallbackBody.deleted_at;
+    delete fallbackBody.deleted_by_id;
+    delete fallbackBody.deleted_by_name;
+    delete fallbackBody.locked_by_id;
+    delete fallbackBody.locked_by_name;
+    delete fallbackBody.locked_at;
+    delete fallbackBody.meta_json;
+    if (Object.keys(fallbackBody).length > 1) {
+      updateResp = await fetch(
+        `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?id=eq.${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          headers: restHeaders(ctx, { 'Content-Type': 'application/json', Prefer: 'return=representation' }),
+          body: JSON.stringify(fallbackBody),
+        }
+      );
+      updatedRows = await updateResp.json().catch(() => []);
+    }
+  }
+
   if (!updateResp.ok || !Array.isArray(updatedRows) || updatedRows.length === 0) {
     return res.status(updateResp.ok ? 403 : updateResp.status).json({
-      error: 'Não foi possível atualizar o arquivo. Verifique se a migração 20261127010000 foi aplicada no Supabase.',
+      error: 'Não foi possível atualizar o arquivo. Verifique se as migrações do Arquivo Municipal foram aplicadas no Supabase.',
     });
   }
 
@@ -479,6 +621,9 @@ async function handleDelete(ctx: HandlerContext) {
   const { supabaseUrl } = ctx.rest;
 
   if (resource === 'folder') {
+    if (!(await isDriveAdminUser(ctx))) {
+      return res.status(403).json({ error: 'Apenas administradores podem excluir pastas.' });
+    }
     const folder = isUuid(id) ? await fetchFolder(ctx.rest, id) : null;
     if (!folder) {
       return res.status(404).json({ error: 'Pasta não encontrada.' });
@@ -577,6 +722,8 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
       if (action === 'create_folder') return await handleCreateFolder(ctx);
       if (action === 'create_google_file') return await handleCreateGoogleFile(ctx);
       if (action === 'edit_session') return await handleEditSession(ctx);
+      if (action === 'audit_log') return await handleAuditLogPost(ctx);
+      if (action === 'replace_file_content') return await handleReplaceFileContent(ctx);
       if (action === 'upload_init') return await handleUploadInit(ctx);
       if (action === 'upload_chunk') return await handleUploadChunk(ctx);
       return await handleUpload(ctx);

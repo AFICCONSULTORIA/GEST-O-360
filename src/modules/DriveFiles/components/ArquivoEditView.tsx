@@ -63,7 +63,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
 
   const canUseGoogleEmbed = isGoogleEditableFile(file) && meta.access !== 'Sigiloso';
 
-  const endEditSession = async () => {
+  const endEditSession = async (useKeepalive = false) => {
     const permId = permissionIdRef.current;
     if (!permId || !file.drive_file_id) return;
     permissionIdRef.current = null;
@@ -72,6 +72,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
         mode: 'end',
         driveFileId: file.drive_file_id,
         permissionId: permId,
+        keepalive: useKeepalive,
       });
     } catch {
       // Melhor esforço ao encerrar sessão temporária
@@ -84,6 +85,12 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
     setSessionLoading(true);
     setSessionError(null);
 
+    const handlePageExit = () => {
+      void endEditSession(true);
+    };
+    window.addEventListener('pagehide', handlePageExit);
+    window.addEventListener('beforeunload', handlePageExit);
+
     manageDriveEditSession({ mode: 'start', driveFileId: file.drive_file_id })
       .then((res) => {
         if (cancelled) {
@@ -92,6 +99,7 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
               mode: 'end',
               driveFileId: file.drive_file_id,
               permissionId: res.permissionId,
+              keepalive: true,
             });
           }
           return;
@@ -112,7 +120,9 @@ export const ArquivoEditView: React.FC<ArquivoEditViewProps> = ({
 
     return () => {
       cancelled = true;
-      void endEditSession();
+      window.removeEventListener('pagehide', handlePageExit);
+      window.removeEventListener('beforeunload', handlePageExit);
+      void endEditSession(true);
     };
   }, [canUseGoogleEmbed, file.drive_file_id]);
 

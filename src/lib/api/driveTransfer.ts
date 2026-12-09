@@ -89,7 +89,11 @@ export async function fetchDriveFileBlob(
     if (!resp.ok) throw await readError(resp, 'Não foi possível baixar o arquivo do Google Drive.');
 
     const data = await resp.arrayBuffer();
-    contentType = options.mimeType || resp.headers.get('content-type') || contentType;
+    const serverType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    contentType =
+      (serverType && serverType !== 'application/octet-stream' ? serverType : '') ||
+      options.mimeType ||
+      contentType;
     if (resp.status === 200) {
       // Arquivo vazio ou servidor devolveu o conteúdo inteiro
       parts.splice(0, parts.length, { start: 0, data });

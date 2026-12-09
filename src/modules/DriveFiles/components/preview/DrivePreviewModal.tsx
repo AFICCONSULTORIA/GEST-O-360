@@ -116,7 +116,7 @@ export const DrivePreviewModal: React.FC<DrivePreviewModalProps> = (props) => {
       case 'image':
         return <ImagePreviewer key={url} url={url} alt={file.file_name} />;
       case 'pdf':
-        return <PdfPreviewer url={url} title={file.file_name} />;
+        return <PdfPreviewer blob={blob} title={file.file_name} />;
       case 'spreadsheet':
         return <SpreadsheetPreviewer blob={blob} format="xlsx" />;
       case 'csv':

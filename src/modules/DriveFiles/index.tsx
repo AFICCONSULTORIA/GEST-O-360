@@ -6,6 +6,8 @@ import {
   createGoogleDriveFile,
   DriveFileRecord,
   DriveFolderRecord,
+  postDriveAuditLog,
+  replaceDriveFileContent,
   updateDriveFile,
   uploadDriveFile,
 } from '../../lib/api/driveFiles';
@@ -40,6 +42,7 @@ import {
   getAuditLogs,
   getFileExtendedMeta,
   getSoftDeletedIds,
+  mapServerAuditLog,
   markSoftDeleted,
   restoreSoftDeleted,
   saveFileExtendedMeta,
@@ -80,7 +83,19 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
     );
   }, [currentUser?.role, currentUser?.permissions]);
 
-  const { files, setFiles, folders, setFolders, status, loading, reload } = useDriveData(institutionId);
+  const {
+    files,
+    setFiles,
+    folders,
+    setFolders,
+    serverAuditLogs,
+    status,
+    loading,
+    loadingMore,
+    hasMore,
+    reload,
+    loadMore,
+  } = useDriveData(institutionId);
   const actions = useDriveActions({
     files,
     folders,
@@ -130,6 +145,13 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
     if (!loading) setHasLoadedOnce(true);
   }, [loading]);
 
+  // Sincroniza trilha oficial de auditoria da nuvem quando disponível
+  useEffect(() => {
+    if (serverAuditLogs.length > 0) {
+      setAuditLogs(serverAuditLogs.map(mapServerAuditLog));
+    }
+  }, [serverAuditLogs]);
+
   const recordLog = useCallback(
     (
       action: AuditActionType,
@@ -147,19 +169,39 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
         detail,
         origin: 'Web · Gestão 360',
       });
-      setAuditLogs(updated);
+      setAuditLogs((prev) => {
+        const newest = updated[0];
+        if (!newest) return prev;
+        return [newest, ...prev.filter((item) => item.id !== newest.id)].slice(0, 500);
+      });
+      void postDriveAuditLog({
+        institutionId,
+        fileId: file.id,
+        who: userName,
+        dept: userRoleLabel,
+        auditAction: action,
+        file: file.file_name,
+        protocol,
+        detail,
+        origin: 'Web · Gestão 360',
+      });
     },
     [institutionId, userName, userRoleLabel]
+  );
+
+  const isFileInTrash = useCallback(
+    (file: DriveFileRecord) => Boolean(file.deleted_at) || Boolean(trashMap[file.id]),
+    [trashMap]
   );
 
   const fileCountsByFolder = useMemo(() => {
     const counts = new Map<string, number>();
     for (const f of files) {
-      if (trashMap[f.id] || !f.folder_id) continue;
+      if (isFileInTrash(f) || !f.folder_id) continue;
       counts.set(f.folder_id, (counts.get(f.folder_id) || 0) + 1);
     }
     return counts;
-  }, [files, trashMap]);
+  }, [files, isFileInTrash]);
 
   const currentFolder = useMemo(
     () => (currentFolderId ? actions.folderIndex.get(currentFolderId) || null : null),
@@ -191,13 +233,13 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   }, [files, actions.folderIndex, institutionId, metaVersion]);
 
   const editingCount = useMemo(
-    () => enrichedAllFiles.filter(({ meta, file }) => !trashMap[file.id] && meta.lockedBy === userName).length,
-    [enrichedAllFiles, trashMap, userName]
+    () => enrichedAllFiles.filter(({ meta, file }) => !isFileInTrash(file) && meta.lockedBy === userName).length,
+    [enrichedAllFiles, isFileInTrash, userName]
   );
 
   const trashCount = useMemo(
-    () => enrichedAllFiles.filter(({ file }) => Boolean(trashMap[file.id])).length,
-    [enrichedAllFiles, trashMap]
+    () => enrichedAllFiles.filter(({ file }) => isFileInTrash(file)).length,
+    [enrichedAllFiles, isFileInTrash]
   );
 
   const visibleFiles = useMemo(() => {
@@ -205,7 +247,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
     const now = Date.now();
 
     return enrichedAllFiles.filter(({ file, meta }) => {
-      const inTrash = Boolean(trashMap[file.id]);
+      const inTrash = isFileInTrash(file);
       if (sidebarFilter === 'trash') {
         if (!inTrash) return false;
       } else if (inTrash) {
@@ -219,6 +261,11 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
         if (now - ts > RECENT_WINDOW_MS) return false;
       } else if (sidebarFilter === 'starred') {
         if (!file.is_starred) return false;
+      } else if (sidebarFilter === 'shared') {
+        const isOwnFile = file.uploaded_by_id
+          ? file.uploaded_by_id === currentUser?.id
+          : (file.uploaded_by_name || '').trim().toLowerCase() === userName.trim().toLowerCase();
+        if (isOwnFile) return false;
       } else if (sidebarFilter === 'editing') {
         if (meta.lockedBy !== userName) return false;
       }
@@ -230,7 +277,7 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
 
       return true;
     });
-  }, [enrichedAllFiles, trashMap, sidebarFilter, currentFolderId, userName, searchQuery]);
+  }, [enrichedAllFiles, isFileInTrash, sidebarFilter, currentFolderId, currentUser?.id, userName, searchQuery]);
 
   const selectedEntry = useMemo(() => {
     if (visibleFiles.length === 0) return null;
@@ -287,16 +334,83 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
       lockedAt: `hoje, ${nowLabel}`,
     };
     saveFileExtendedMeta(institutionId, file.id, updatedMeta);
+    setFiles((prev) =>
+      prev.map((f) =>
+        f.id === file.id
+          ? {
+              ...f,
+              locked_by_name: userName,
+              locked_at: new Date().toISOString(),
+              meta_json: updatedMeta as unknown as Record<string, unknown>,
+            }
+          : f
+      )
+    );
     setMetaVersion((v) => v + 1);
     recordLog('Bloqueou', file, meta.protocol, `Início de edição (check-out da v${meta.version})`);
+    void updateDriveFile({
+      id: file.id,
+      institutionName,
+      lockedByName: userName,
+      metaJson: updatedMeta as unknown as Record<string, unknown>,
+    }).catch((err: unknown) => {
+      console.warn('[ArquivoMunicipal] Falha ao sincronizar estado na nuvem:', err);
+    });
     setEditingFileId(file.id);
     setScreen('edit');
   };
 
-  const handleRequestRelease = (file: DriveFileRecord) => {
+  const handleRequestRelease = async (file: DriveFileRecord) => {
     const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
+    if (canDeleteFiles) {
+      const unlockedMeta: FileExtendedMeta = {
+        ...meta,
+        status: 'Publicado',
+        lockedBy: null,
+        lockedAt: null,
+      };
+      saveFileExtendedMeta(institutionId, file.id, unlockedMeta);
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === file.id
+            ? {
+                ...f,
+                locked_by_name: null,
+                locked_at: null,
+                meta_json: unlockedMeta as unknown as Record<string, unknown>,
+              }
+            : f
+        )
+      );
+      setMetaVersion((v) => v + 1);
+      try {
+        await updateDriveFile({
+          id: file.id,
+          institutionName,
+          lockedByName: null,
+          metaJson: unlockedMeta as unknown as Record<string, unknown>,
+        });
+      } catch (err: unknown) {
+        console.warn('[ArquivoMunicipal] Falha ao liberar bloqueio na nuvem:', err);
+      }
+      recordLog(
+        'Editou',
+        file,
+        meta.protocol,
+        `Bloqueio de ${meta.lockedBy || 'outro usuário'} liberado pelo administrador`
+      );
+      showToast(`Bloqueio de "${file.file_name}" liberado pelo administrador.`, 'success');
+      return;
+    }
+
+    recordLog(
+      'Compartilhou',
+      file,
+      meta.protocol,
+      `Solicitou liberação da edição para ${meta.lockedBy || 'o editor atual'}`
+    );
     showToast(
-      `Solicitação de liberação registrada para ${meta.lockedBy || 'o editor atual'}.`,
+      `Solicitação de liberação registrada na auditoria para ${meta.lockedBy || 'o editor atual'}.`,
       'info'
     );
   };
@@ -345,17 +459,47 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
           saveFileExtendedMeta(institutionId, uploaded.id, newMeta);
           recordLog('Criou', uploaded, newProto, `Derivado de ${meta.protocol}: ${params.reason}`);
         }
-        // Unlock original
-        saveFileExtendedMeta(institutionId, file.id, {
+        // Unlock original (local + nuvem)
+        const unlockedOriginal: FileExtendedMeta = {
           ...meta,
           status: meta.versions.length > 0 ? 'Publicado' : meta.status,
           lockedBy: null,
           lockedAt: null,
-        });
+        };
+        saveFileExtendedMeta(institutionId, file.id, unlockedOriginal);
+        void updateDriveFile({
+          id: file.id,
+          institutionName,
+          lockedByName: null,
+          metaJson: unlockedOriginal as unknown as Record<string, unknown>,
+        }).catch((err: unknown) => {
+      console.warn('[ArquivoMunicipal] Falha ao sincronizar estado na nuvem:', err);
+    });
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.id === file.id
+              ? {
+                  ...f,
+                  locked_by_name: null,
+                  locked_at: null,
+                  meta_json: unlockedOriginal as unknown as Record<string, unknown>,
+                }
+              : f
+          )
+        );
         setMetaVersion((v) => v + 1);
         showToast('Novo arquivo derivado salvo e original liberado.', 'success');
         setScreen('explorer');
         return;
+      }
+
+      // Se o servidor anexou um arquivo revisado no modo "Nova versão", atualiza o binário real no Google Drive
+      let contentUpdatedRecord: DriveFileRecord | null = null;
+      if (params.replacementFile) {
+        contentUpdatedRecord = await replaceDriveFileContent({
+          id: file.id,
+          file: params.replacementFile,
+        });
       }
 
       const nextVer = meta.version + 1;
@@ -383,11 +527,31 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
         institutionName,
         description: params.draftNote || params.reason,
         tags: nextTags,
+        lockedByName: null,
+        metaJson: updatedMeta as unknown as Record<string, unknown>,
       });
-      setFiles((prev) => prev.map((f) => (f.id === updatedRecord.id ? { ...f, ...updatedRecord } : f)));
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === updatedRecord.id
+            ? {
+                ...f,
+                ...(contentUpdatedRecord || {}),
+                ...updatedRecord,
+                locked_by_name: null,
+                locked_at: null,
+                meta_json: updatedMeta as unknown as Record<string, unknown>,
+              }
+            : f
+        )
+      );
       saveFileExtendedMeta(institutionId, file.id, updatedMeta);
       setMetaVersion((v) => v + 1);
-      recordLog('Editou', file, meta.protocol, `Salvou v${nextVer}: ${params.reason}`);
+      recordLog(
+        'Editou',
+        file,
+        meta.protocol,
+        `Salvou v${nextVer}${params.replacementFile ? ' (arquivo substituído no Drive)' : ''}: ${params.reason}`
+      );
       showToast(`Versão v${nextVer} salva e arquivo liberado!`, 'success');
       setScreen('explorer');
     } catch (err: unknown) {
@@ -400,11 +564,32 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
   const handleDiscardLock = () => {
     if (!editingEntry) return;
     const { file, meta } = editingEntry;
-    saveFileExtendedMeta(institutionId, file.id, {
+    const unlockedMeta: FileExtendedMeta = {
       ...meta,
       status: 'Publicado',
       lockedBy: null,
       lockedAt: null,
+    };
+    saveFileExtendedMeta(institutionId, file.id, unlockedMeta);
+    setFiles((prev) =>
+      prev.map((f) =>
+        f.id === file.id
+          ? {
+              ...f,
+              locked_by_name: null,
+              locked_at: null,
+              meta_json: unlockedMeta as unknown as Record<string, unknown>,
+            }
+          : f
+      )
+    );
+    void updateDriveFile({
+      id: file.id,
+      institutionName,
+      lockedByName: null,
+      metaJson: unlockedMeta as unknown as Record<string, unknown>,
+    }).catch((err: unknown) => {
+      console.warn('[ArquivoMunicipal] Falha ao sincronizar estado na nuvem:', err);
     });
     setMetaVersion((v) => v + 1);
     recordLog('Editou', file, meta.protocol, 'Descartou rascunho e liberou bloqueio');
@@ -743,10 +928,22 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
     setDeleteConfirm({ files: trashFiles, mode: 'permanent' });
   };
 
-  const handleRestoreFromTrash = (file: DriveFileRecord) => {
+  const handleRestoreFromTrash = async (file: DriveFileRecord) => {
+    if (!canDeleteFiles) {
+      showToast('Apenas administradores podem restaurar arquivos da lixeira.', 'error');
+      return;
+    }
     const meta = getFileExtendedMeta(institutionId, file, currentFolder?.name);
     const updated = restoreSoftDeleted(institutionId, file.id);
     setTrashMap({ ...updated });
+    setFiles((prev) =>
+      prev.map((f) => (f.id === file.id ? { ...f, deleted_at: null, deleted_by_name: null } : f))
+    );
+    try {
+      await updateDriveFile({ id: file.id, institutionName, deletedAt: null });
+    } catch {
+      // Fallback local caso migração ainda não aplicada
+    }
     recordLog('Editou', file, meta.protocol, 'Restaurado da lixeira');
     showToast(`"${file.file_name}" restaurado.`, 'success');
   };
@@ -808,6 +1005,11 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
             selectedFile={selectedEntry}
             selectedFileLogs={selectedFileLogs}
             loading={loading}
+            loadingMore={loadingMore}
+            hasMore={hasMore}
+            onLoadMore={() => {
+              void loadMore();
+            }}
             isConfigured={status.isConfigured}
             canManageFolders={canManageFolders}
             canDeleteFiles={canDeleteFiles}
@@ -990,11 +1192,25 @@ export const DriveFilesModule: React.FC<DriveFilesModuleProps> = ({
           }
           if (!deleteConfirm || deleteConfirm.files.length === 0) return;
           if (deleteConfirm.mode === 'trash') {
+            const nowIso = new Date().toISOString();
             const ids = deleteConfirm.files.map((f) => f.id);
             const updated = markSoftDeleted(institutionId, ids);
             setTrashMap({ ...updated });
+            setFiles((prev) =>
+              prev.map((f) =>
+                ids.includes(f.id) ? { ...f, deleted_at: nowIso, deleted_by_name: userName } : f
+              )
+            );
             for (const f of deleteConfirm.files) {
               const meta = getFileExtendedMeta(institutionId, f, currentFolder?.name);
+              void updateDriveFile({
+                id: f.id,
+                institutionName,
+                deletedAt: nowIso,
+                deletedByName: userName,
+              }).catch((err: unknown) => {
+      console.warn('[ArquivoMunicipal] Falha ao sincronizar estado na nuvem:', err);
+    });
               recordLog('Excluiu', f, meta.protocol, 'Movido para lixeira (30 dias)');
             }
             showToast(

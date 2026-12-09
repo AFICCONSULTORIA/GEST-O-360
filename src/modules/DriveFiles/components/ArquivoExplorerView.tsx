@@ -70,6 +70,9 @@ interface ArquivoExplorerViewProps {
   selectedFile: EnrichedFile | null;
   selectedFileLogs: AuditLogEntry[];
   loading: boolean;
+  loadingMore?: boolean;
+  hasMore?: boolean;
+  onLoadMore?: () => void;
   isConfigured: boolean;
   canManageFolders?: boolean;
   canDeleteFiles?: boolean;
@@ -135,6 +138,9 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
   selectedFile,
   selectedFileLogs,
   loading,
+  loadingMore = false,
+  hasMore = false,
+  onLoadMore,
   isConfigured,
   canManageFolders = false,
   canDeleteFiles = false,
@@ -740,6 +746,20 @@ export const ArquivoExplorerView: React.FC<ArquivoExplorerViewProps> = ({
               onDownload={onDownload}
               onToggleStar={onToggleStar}
             />
+          )}
+
+          {hasMore && onLoadMore && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={onLoadMore}
+                className="h-10 px-5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-bold text-neutral-700 dark:text-neutral-200 inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-2xs"
+              >
+                <RefreshCw size={13} className={loadingMore ? 'animate-spin' : ''} />
+                <span>{loadingMore ? 'Carregando mais arquivos...' : 'Carregar mais arquivos'}</span>
+              </button>
+            </div>
           )}
 
           <p className="m-0 text-xs text-neutral-500 dark:text-neutral-400">

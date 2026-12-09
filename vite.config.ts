@@ -184,6 +184,16 @@ export default defineConfig(({mode}) => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Encaminha chamadas /api/* no modo local (vite dev) para o backend em produção
+      // (ou VITE_API_PROXY_TARGET no .env.local), permitindo testar o Arquivo Municipal
+      // e demais rotas serverless no localhost sem precisar fazer commit/deploy antes.
+      proxy: {
+        '/api': {
+          target: env.VITE_API_PROXY_TARGET || 'https://gestao360sistema.com.br',
+          changeOrigin: true,
+          secure: true,
+        },
+      },
     },
   };
 });

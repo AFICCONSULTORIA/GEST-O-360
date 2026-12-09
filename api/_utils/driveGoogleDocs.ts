@@ -33,7 +33,7 @@ export function buildGoogleEmbedUrl(driveFileId: string, mimeType?: string | nul
   return `https://docs.google.com/document/d/${id}/edit?embedded=true`;
 }
 
-/** Cria um Google Docs ou Google Planilhas vazio na pasta escolhida do Drive. */
+/** Cria um Google Docs ou Google Planilhas na pasta escolhida do Drive (com suporte a HTML timbrado inicial). */
 export async function handleCreateGoogleFile(ctx: HandlerContext) {
   const { req, res } = ctx;
   const docKind = String(req.body?.docKind || 'document').trim();
@@ -46,6 +46,10 @@ export async function handleCreateGoogleFile(ctx: HandlerContext) {
   const uploadedByName = bodyString(req, 'uploadedByName', 'Servidor Público', 120);
   const description = bodyString(req, 'description', '', 500);
   const tags = cleanTagList(req.body?.tags);
+  const htmlContent =
+    typeof req.body?.htmlContent === 'string' && req.body.htmlContent.trim().length > 0
+      ? req.body.htmlContent.slice(0, 1_500_000)
+      : '';
 
   const rawFolderId = typeof req.body?.folderId === 'string' ? req.body.folderId.trim() : '';
   if (rawFolderId && !isUuid(rawFolderId)) {
@@ -58,21 +62,57 @@ export async function handleCreateGoogleFile(ctx: HandlerContext) {
     return res.status(404).json({ error: 'Pasta de destino não encontrada.' });
   }
 
-  const createResp = await fetch(
-    'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink,webContentLink',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${ctx.accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        name: fileName,
-        mimeType,
-        parents: [dest.driveFolderId],
-      }),
-    }
-  );
+  let createResp: Response;
+  if (htmlContent && mimeType === GOOGLE_DOC_MIME) {
+    // Upload multipart: o Google Drive converte automaticamente o HTML (com papel timbrado)
+    // em um documento nativo Google Docs editável.
+    const boundary = `g360_doc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const metadataPart = JSON.stringify({
+      name: fileName,
+      mimeType: GOOGLE_DOC_MIME,
+      parents: [dest.driveFolderId],
+    });
+    const multipartBody = [
+      `--${boundary}`,
+      'Content-Type: application/json; charset=UTF-8',
+      '',
+      metadataPart,
+      `--${boundary}`,
+      'Content-Type: text/html; charset=UTF-8',
+      '',
+      htmlContent,
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+
+    createResp = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink,webContentLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ctx.accessToken}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      }
+    );
+  } else {
+    createResp = await fetch(
+      'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink,webContentLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ctx.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: fileName,
+          mimeType,
+          parents: [dest.driveFolderId],
+        }),
+      }
+    );
+  }
 
   const driveFile = (await createResp.json().catch(() => ({}))) as {
     id?: string;
@@ -131,11 +171,12 @@ export async function handleEditSession(ctx: HandlerContext) {
 
   // Verifica permissão do usuário autenticado via RLS no Supabase antes de alterar permissões no Drive
   const checkResp = await fetch(
-    `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?drive_file_id=eq.${encodeURIComponent(driveFileId)}&select=id,mime_type,tags&limit=1`,
+    `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_files?drive_file_id=eq.${encodeURIComponent(driveFileId)}&select=id,institution_id,mime_type,tags&limit=1`,
     { headers: restHeaders(ctx) }
   );
   const rows = (await checkResp.json().catch(() => [])) as Array<{
     id?: string;
+    institution_id?: string;
     mime_type?: string | null;
     tags?: string[] | null;
   }>;
@@ -175,6 +216,20 @@ export async function handleEditSession(ctx: HandlerContext) {
       return res.status(502).json({ error: 'Não foi possível habilitar a edição embutida no Google Drive.' });
     }
 
+    // Registra sessão ativa no Supabase para revogação automática após 4h caso o usuário feche a aba
+    const expiresAt = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString();
+    await fetch(`${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_edit_sessions`, {
+      method: 'POST',
+      headers: restHeaders(ctx, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        institution_id: row.institution_id || 'inst_1',
+        drive_file_id: driveFileId,
+        permission_id: permJson.id,
+        user_id: ctx.userId,
+        expires_at: expiresAt,
+      }),
+    }).catch(() => {});
+
     return res.status(200).json({
       configured: true,
       permissionId: permJson.id,
@@ -196,6 +251,16 @@ export async function handleEditSession(ctx: HandlerContext) {
     if (!delResp.ok && delResp.status !== 404) {
       console.warn('[drive/files] Falha ao revogar permissão temporária:', delResp.status);
     }
+    // Marca sessão como revogada na tabela de controle (best-effort)
+    await fetch(
+      `${ctx.rest.supabaseUrl}/rest/v1/institutional_drive_edit_sessions?drive_file_id=eq.${encodeURIComponent(driveFileId)}&permission_id=eq.${encodeURIComponent(safePermId)}&revoked_at=is.null`,
+      {
+        method: 'PATCH',
+        headers: restHeaders(ctx, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ revoked_at: new Date().toISOString() }),
+      }
+    ).catch(() => {});
+
     return res.status(200).json({ configured: true, revoked: true });
   }
 

@@ -1,7 +1,7 @@
 {
   "name": "gestao-360",
   "private": true,
-  "version": "0.0.20.70",
+  "version": "0.0.20.97",
   "type": "module",
   "scripts": {
     "dev": "node scripts/bump-version.js && vite",

@@ -46,13 +46,17 @@ export function useDrivePreview() {
       setLoading(true);
       setProgress({ loaded: 0, total: Number(file.size_bytes) || 0 });
       try {
-        const content = await fetchDriveFileContent(file, {
+        const rawContent = await fetchDriveFileContent(file, {
           signal: controller.signal,
           onProgress: (loaded, total) => {
             if (!controller.signal.aborted) setProgress({ loaded, total });
           }
         });
         if (controller.signal.aborted) return;
+        const content =
+          kind === 'pdf' && rawContent.type !== 'application/pdf'
+            ? new Blob([rawContent], { type: 'application/pdf' })
+            : rawContent;
         const objectUrl = URL.createObjectURL(content);
         urlRef.current = objectUrl;
         setBlob(content);

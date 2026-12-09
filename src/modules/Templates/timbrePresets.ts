@@ -17,7 +17,8 @@ function safeImageSrc(url?: string): string {
   return '';
 }
 
-export const DEFAULT_BRASAO_SVG = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="70" height="70"><path d="M50 5 L85 20 L85 60 C85 80 50 95 50 95 C50 95 15 80 15 60 L15 20 Z" fill="%231e3a8a" stroke="%23fbbf24" stroke-width="2.5"/><path d="M50 15 L75 27 L75 57 C75 72 50 83 50 83 C50 83 25 72 25 57 L25 27 Z" fill="%23ffffff" stroke="%231e3a8a" stroke-width="1.5"/><circle cx="50" cy="45" r="14" fill="%23fbbf24"/><path d="M50 35 L53 42 L60 43 L55 48 L56 55 L50 51 L44 55 L45 48 L40 43 L47 42 Z" fill="%231e3a8a"/><rect x="35" y="65" width="30" height="6" rx="2" fill="%231e3a8a"/></svg>`;
+export const DEFAULT_BRASAO_SVG =
+  'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIiB3aWR0aD0iNzAiIGhlaWdodD0iNzAiPjxwYXRoIGQ9Ik01MCA1IEw4NSAyMCBMODUgNjAgQzg1IDgwIDUwIDk1IDUwIDk1IEM1MCA5NSAxNSA4MCAxNSA2MCBMMTUgMjAgWiIgZmlsbD0iIzFlM2E4YSIgc3Ryb2tlPSIjZmJiZjI0IiBzdHJva2Utd2lkdGg9IjIuNSIvPjxwYXRoIGQ9Ik01MCAxNSBMNzUgMjcgTDc1IDU3IEM3NSA3MiA1MCA4MyA1MCA4MyBDNTAgODMgMjUgNzIgMjUgNTcgTDI1IDI3IFoiIGZpbGw9IiNmZmZmZmYiIHN0cm9rZT0iIzFlM2E4YSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz48Y2lyY2xlIGN4PSI1MCIgY3k9IjQ1IiByPSIxNCIgZmlsbD0iI2ZiYmYyNCIvPjxwYXRoIGQ9Ik01MCAzNSBMNTMgNDIgTDYwIDQzIEw1NSA0OCBMNTYgNTUgTDUwIDUxIEw0NCA1NSBMNDUgNDggTDQwIDQzIEw0NyA0MiBaIiBmaWxsPSIjMWUzYThhIi8+PHJlY3QgeD0iMzUiIHk9IjY1IiB3aWR0aD0iMzAiIGhlaWdodD0iNiIgcng9IjIiIGZpbGw9IiMxZTNhOGEiLz48L3N2Zz4=';
 
 export const MARGIN_PRESETS: Record<MarginPreset, MarginConfig> = {
   abnt: { label: 'Oficial ABNT (3cm sup / 3cm esq / 2cm dir / 2cm inf)', top: '3cm', bottom: '2cm', left: '3cm', right: '2cm' },
@@ -27,24 +28,38 @@ export const MARGIN_PRESETS: Record<MarginPreset, MarginConfig> = {
 };
 
 export const createDefaultTimbreData = (institution?: Institution | null): TimbreData => {
-  const muni = institution?.name || 'MUNICÍPIO';
+  const rawName = (institution?.name || 'MUNICÍPIO').trim();
+  const cityClean = rawName
+    .replace(/^prefeitura\s+municipal\s+de\s+/i, '')
+    .replace(/^munic[ií]pio\s+de\s+/i, '')
+    .trim() || rawName;
+  const prefTitle = /^(prefeitura|c[aâ]mara|munic[ií]pio)/i.test(rawName)
+    ? rawName.toUpperCase()
+    : `PREFEITURA MUNICIPAL DE ${cityClean.toUpperCase()}`;
+  const slug = cityClean
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
   const logo = institution?.logo_url || DEFAULT_BRASAO_SVG;
 
   return {
     id: 'timbre-default',
-    name: 'Oficial Municipal (Padrão)',
+    name: 'Timbre Geral da Prefeitura',
+    scope: 'prefeitura',
+    isDefault: true,
     style: 'classico',
-    municipio: muni,
-    estado: 'MATO GROSSO',
-    prefeitura: `PREFEITURA MUNICIPAL DE ${muni.toUpperCase()}`,
+    municipio: cityClean,
+    estado: institution?.uf ? institution.uf.toUpperCase() : 'MATO GROSSO',
+    prefeitura: prefTitle,
     secretaria: 'GABINETE DO PREFEITO',
-    departamento: 'ADMINISTRAÇÃO GERAL',
-    endereco: 'Praça dos Três Poderes, nº 100 - Centro',
-    cep: '78.000-000',
-    cnpj: '00.000.000/0001-00',
-    telefone: '(66) 3000-0000',
-    email: `contato@${muni.toLowerCase().replace(/\s+/g, '')}.mt.gov.br`,
-    site: `www.${muni.toLowerCase().replace(/\s+/g, '')}.mt.gov.br`,
+    departamento: '',
+    endereco: 'Endereço da Prefeitura',
+    cep: '',
+    cnpj: '',
+    telefone: '',
+    email: slug ? `prefeitura@${slug}.mt.gov.br` : '',
+    site: '',
     logoUrl: logo,
     accentColor: '#1e3a8a',
     backgroundOpacity: 0.08,

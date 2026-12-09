@@ -114,6 +114,19 @@ export const ArquivoDetailsPanel: React.FC<ArquivoDetailsPanelProps> = ({
 
           {sidebarFilter === 'trash' ? (
             <div className="grid grid-cols-2 gap-2">
+              {(() => {
+                const deletedTs = activeSel.file.deleted_at ? new Date(activeSel.file.deleted_at).getTime() : NaN;
+                const daysLeft = Number.isNaN(deletedTs)
+                  ? 30
+                  : Math.max(0, Math.ceil((deletedTs + 30 * 24 * 60 * 60 * 1000 - Date.now()) / (24 * 60 * 60 * 1000)));
+                return (
+                  <div className="col-span-2 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/60 px-3 py-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    {daysLeft > 0
+                      ? `Exclusão automática definitiva em ${daysLeft} ${daysLeft === 1 ? 'dia' : 'dias'}.`
+                      : 'Prazo de 30 dias encerrado — será removido automaticamente.'}
+                  </div>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => onRestoreFromTrash(activeSel.file)}
@@ -158,7 +171,7 @@ export const ArquivoDetailsPanel: React.FC<ArquivoDetailsPanelProps> = ({
                     onClick={() => onRequestRelease(activeSel.file)}
                     className="col-span-2 h-10 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center cursor-pointer shadow-xs"
                   >
-                    Solicitar liberação da edição
+                    {canDeleteFiles ? 'Liberar bloqueio (Admin)' : 'Solicitar liberação da edição'}
                   </button>
                 ) : (
                   <button

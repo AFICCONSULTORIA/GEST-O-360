@@ -31,9 +31,33 @@ export interface DriveFileRecord {
   tags?: string[] | null;
   web_view_link?: string | null;
   web_content_link?: string | null;
+  uploaded_by_id?: string | null;
   uploaded_by_name: string;
   created_at: string;
   updated_at?: string;
+  deleted_at?: string | null;
+  deleted_by_id?: string | null;
+  deleted_by_name?: string | null;
+  locked_by_id?: string | null;
+  locked_by_name?: string | null;
+  locked_at?: string | null;
+  meta_json?: Record<string, unknown> | null;
+}
+
+export interface DriveAuditLogRecord {
+  id: string;
+  institution_id: string;
+  file_id?: string | null;
+  actor_id?: string | null;
+  actor_name: string;
+  actor_dept: string;
+  action: string;
+  file_name: string;
+  protocol?: string | null;
+  detail: string;
+  origin: string;
+  is_denied?: boolean;
+  created_at: string;
 }
 
 export interface DriveQuotaInfo {
@@ -57,6 +81,9 @@ export interface DriveListResponse {
   foldersTableMissing?: boolean;
   folders: DriveFolderRecord[];
   files: DriveFileRecord[];
+  hasMore?: boolean;
+  nextOffset?: number;
+  auditLogs?: DriveAuditLogRecord[];
   message?: string;
 }
 
@@ -64,9 +91,15 @@ export interface DriveListResponse {
 export const MAX_DIRECT_UPLOAD_MB = 3;
 export const MAX_DIRECT_UPLOAD_BYTES = MAX_DIRECT_UPLOAD_MB * 1024 * 1024;
 
-export async function listDriveFiles(params: { institutionId: string }): Promise<DriveListResponse> {
+export async function listDriveFiles(params: {
+  institutionId: string;
+  limit?: number;
+  offset?: number;
+}): Promise<DriveListResponse> {
   const url = new URL('/api/drive/files', window.location.origin);
   url.searchParams.set('institutionId', params.institutionId || 'inst_1');
+  if (params.limit) url.searchParams.set('limit', String(params.limit));
+  if (params.offset && params.offset > 0) url.searchParams.set('offset', String(params.offset));
 
   const headers = await getApiAuthHeaders();
   const resp = await fetch(url.toString(), { method: 'GET', headers });
@@ -83,6 +116,9 @@ export async function listDriveFiles(params: { institutionId: string }): Promise
     foldersTableMissing: Boolean(json?.foldersTableMissing),
     folders: Array.isArray(json?.folders) ? json.folders : [],
     files: Array.isArray(json?.files) ? json.files : [],
+    hasMore: Boolean(json?.hasMore),
+    nextOffset: Number(json?.nextOffset || 0),
+    auditLogs: Array.isArray(json?.auditLogs) ? json.auditLogs : [],
     message: json?.message,
   };
 }
@@ -235,6 +271,10 @@ export async function updateDriveFile(params: {
   folderId?: string | null;
   isStarred?: boolean;
   tags?: string[];
+  deletedAt?: string | null;
+  deletedByName?: string | null;
+  lockedByName?: string | null;
+  metaJson?: Record<string, unknown>;
 }): Promise<DriveFileRecord> {
   const headers = await getApiAuthHeaders();
   const resp = await fetch('/api/drive/files', {
@@ -266,7 +306,12 @@ export async function downloadDriveFile(
   onProgress?: ProgressCallback
 ): Promise<void> {
   const blob = await fetchDriveFileContent(file, { onProgress });
-  saveBlobAs(blob, file.file_name);
+  const baseName = file.file_name || 'arquivo';
+  const finalName =
+    blob.type === 'application/pdf' && !baseName.toLowerCase().endsWith('.pdf')
+      ? `${baseName}.pdf`
+      : baseName;
+  saveBlobAs(blob, finalName);
 }
 
 export function saveBlobAs(blob: Blob, fileName: string): void {
@@ -302,6 +347,7 @@ export async function createGoogleDriveFile(params: {
   tags?: string[];
   description?: string;
   uploadedByName?: string;
+  htmlContent?: string;
 }): Promise<DriveFileRecord> {
   const headers = await getApiAuthHeaders();
   const resp = await fetch('/api/drive/files', {
@@ -317,6 +363,7 @@ export async function createGoogleDriveFile(params: {
       tags: params.tags || [],
       description: params.description || '',
       uploadedByName: params.uploadedByName || 'Servidor Público',
+      ...(params.htmlContent ? { htmlContent: params.htmlContent } : {}),
     }),
   });
   const json = await resp.json().catch(() => ({}));
@@ -330,11 +377,13 @@ export async function manageDriveEditSession(params: {
   mode: 'start' | 'end';
   driveFileId: string;
   permissionId?: string | null;
+  keepalive?: boolean;
 }): Promise<{ permissionId?: string; embedUrl?: string; revoked?: boolean }> {
   const headers = await getApiAuthHeaders();
   const resp = await fetch('/api/drive/files', {
     method: 'POST',
     headers,
+    keepalive: Boolean(params.keepalive),
     body: JSON.stringify({
       action: 'edit_session',
       mode: params.mode,
@@ -347,4 +396,56 @@ export async function manageDriveEditSession(params: {
     throw new Error(json?.error || 'Não foi possível gerenciar a sessão de edição no Google Drive.');
   }
   return json as { permissionId?: string; embedUrl?: string; revoked?: boolean };
+}
+
+/** Grava evento na trilha imutável de auditoria do Arquivo Municipal na nuvem. */
+export async function postDriveAuditLog(params: {
+  institutionId: string;
+  fileId?: string;
+  who: string;
+  dept: string;
+  auditAction: string;
+  file: string;
+  protocol: string;
+  detail: string;
+  origin?: string;
+  isDenied?: boolean;
+}): Promise<void> {
+  try {
+    const headers = await getApiAuthHeaders();
+    await fetch('/api/drive/files', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        action: 'audit_log',
+        ...params,
+      }),
+    });
+  } catch {
+    // Melhor esforço — mantém cache local se offline
+  }
+}
+
+/** Substitui o conteúdo binário de um arquivo existente no Drive (nova versão). */
+export async function replaceDriveFileContent(params: {
+  id: string;
+  file: File;
+}): Promise<DriveFileRecord> {
+  const base64Data = await fileToBase64(params.file);
+  const headers = await getApiAuthHeaders();
+  const resp = await fetch('/api/drive/files', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'replace_file_content',
+      id: params.id,
+      mimeType: params.file.type || 'application/octet-stream',
+      base64Data,
+    }),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json?.file) {
+    throw new Error(json?.error || `Não foi possível enviar a nova versão (${resp.status}).`);
+  }
+  return json.file as DriveFileRecord;
 }

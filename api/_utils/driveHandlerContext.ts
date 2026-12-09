@@ -80,6 +80,35 @@ export async function isDriveAdminUser(ctx: HandlerContext): Promise<boolean> {
   }
 }
 
+export interface SecretCheckRow {
+  tags?: string[] | null;
+  meta_json?: Record<string, unknown> | null;
+  uploaded_by_id?: string | null;
+}
+
+/** Verifica se o arquivo está classificado como Sigiloso (via tag ou meta_json). */
+export function isSecretDriveFile(row: SecretCheckRow): boolean {
+  if (Array.isArray(row.tags) && row.tags.includes('acesso:Sigiloso')) return true;
+  if (row.meta_json && typeof row.meta_json === 'object' && row.meta_json.access === 'Sigiloso') {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Arquivos Sigilosos só podem ser acessados por administradores (`Admin` / `Super Admin`)
+ * ou pelo próprio servidor que fez o envio (`uploaded_by_id === ctx.userId`).
+ */
+export function canAccessDriveFile(
+  ctx: HandlerContext,
+  row: SecretCheckRow,
+  isAdmin: boolean
+): boolean {
+  if (!isSecretDriveFile(row)) return true;
+  if (isAdmin) return true;
+  return Boolean(row.uploaded_by_id && row.uploaded_by_id === ctx.userId);
+}
+
 export function restHeaders(ctx: HandlerContext, extra: Record<string, string> = {}): Record<string, string> {
   return { apikey: ctx.rest.anonKey, Authorization: ctx.rest.userAuthHeader, ...extra };
 }

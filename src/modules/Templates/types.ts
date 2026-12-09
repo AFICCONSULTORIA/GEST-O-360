@@ -14,6 +14,8 @@ export type TimbreStyle =
 export interface TimbreData {
   id: string;
   name: string;
+  scope?: 'prefeitura' | 'secretaria';
+  isDefault?: boolean;
   style: TimbreStyle;
   municipio?: string;
   estado?: string;
@@ -68,6 +70,10 @@ export interface WebDocument {
   templateId?: string;
   authorName?: string;
   authorRole?: string;
+  editorMode?: 'web' | 'google_docs';
+  driveFileId?: string;
+  driveRecordId?: string;
+  webViewLink?: string;
 }
 
 export interface SignatureConfig {
