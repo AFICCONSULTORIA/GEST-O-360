@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sliders, X, Layers, FileText, Fuel, FileSpreadsheet, ExternalLink, Trash2 } from 'lucide-react';
+import { Sliders, X, Layers, FileText, Fuel, FileSpreadsheet, ExternalLink, Trash2, UploadCloud } from 'lucide-react';
 
 export interface FleetToolsModalProps {
   isOpen: boolean;
@@ -10,6 +10,7 @@ export interface FleetToolsModalProps {
   onOpenBudgetClassifications: () => void;
   onOpenLegacyVoucher: () => void;
   onOpenAdvanceFuel: () => void;
+  onOpenAdvanceBatchImport: () => void;
   onExportExcel: () => void;
   onOpenFuelValidator: () => void;
   onClearAllOrders: () => void;
@@ -23,6 +24,7 @@ export const FleetToolsModal: React.FC<FleetToolsModalProps> = ({
   onOpenBudgetClassifications,
   onOpenLegacyVoucher,
   onOpenAdvanceFuel,
+  onOpenAdvanceBatchImport,
   onExportExcel,
   onOpenFuelValidator,
   onClearAllOrders,
@@ -134,6 +136,27 @@ export const FleetToolsModal: React.FC<FleetToolsModalProps> = ({
                   </h4>
                   <p className="text-[11px] text-neutral-500 mt-0.5">
                     Lançar abastecimento de viagem com fotos do odômetro e bomba
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAdvanceBatchImport();
+                }}
+                className="p-4 rounded-2xl border border-cyan-200/80 dark:border-cyan-900/60 hover:border-cyan-400 dark:hover:border-cyan-600 bg-cyan-50/50 dark:bg-cyan-950/20 text-left transition-all cursor-pointer flex items-start gap-3"
+              >
+                <div className="p-2.5 rounded-xl bg-cyan-600 text-white">
+                  <UploadCloud size={18} />
+                </div>
+                <div>
+                  <h4 className="text-xs font-black text-neutral-900 dark:text-white">
+                    Importar Adiantamentos (Planilha + Fotos)
+                  </h4>
+                  <p className="text-[11px] text-neutral-500 mt-0.5">
+                    Subir tabela Excel já com os dados e fotos coladas nas células
                   </p>
                 </div>
               </button>

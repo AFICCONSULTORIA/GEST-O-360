@@ -156,6 +156,7 @@ import { FleetDriversTab } from './fleet/FleetDriversTab';
 import { FleetStationsTab } from './fleet/FleetStationsTab';
 import { FleetLogsTab } from './fleet/FleetLogsTab';
 import { FleetToolsModal } from './fleet/FleetToolsModal';
+import { AdvanceBatchImportModal } from './fleet/AdvanceBatchImportModal';
 import { FleetBiddedPricesModal } from './fleet/FleetBiddedPricesModal';
 import { FleetLinkInvoiceModal } from './fleet/FleetLinkInvoiceModal';
 
@@ -264,6 +265,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
   const [isNewOrderModalOpen, setIsNewOrderModalOpen] = useState(false);
   const [isLegacyVoucherModalOpen, setIsLegacyVoucherModalOpen] = useState(false);
   const [isAdvanceFuelModalOpen, setIsAdvanceFuelModalOpen] = useState(false);
+  const [isAdvanceBatchImportOpen, setIsAdvanceBatchImportOpen] = useState(false);
   const [savingAdvanceFuel, setSavingAdvanceFuel] = useState(false);
   const [advanceVehicleSearch, setAdvanceVehicleSearch] = useState('');
   const [showAdvanceVehicleList, setShowAdvanceVehicleList] = useState(false);
@@ -6732,17 +6734,16 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
         isOpen={isToolsModalOpen}
         onClose={() => setIsToolsModalOpen(false)}
         hasOrders={orders.length > 0}
-        onOpenPriceConfig={() => {
-          setPriceEditForm(biddedPrices);
-          setIsPriceConfigModalOpen(true);
-        }}
+        onOpenPriceConfig={() => { setPriceEditForm(biddedPrices); setIsPriceConfigModalOpen(true); }}
         onOpenBudgetClassifications={() => setIsBudgetClassificationsModalOpen(true)}
         onOpenLegacyVoucher={() => setIsLegacyVoucherModalOpen(true)}
         onOpenAdvanceFuel={handleOpenAdvanceFuelModal}
+        onOpenAdvanceBatchImport={() => setIsAdvanceBatchImportOpen(true)}
         onExportExcel={handleExportExcel}
         onOpenFuelValidator={() => handleOpenFuelValidator()}
         onClearAllOrders={handleClearAllOrders}
       />
+      <AdvanceBatchImportModal isOpen={isAdvanceBatchImportOpen} onClose={() => setIsAdvanceBatchImportOpen(false)} vehicles={vehicles} institutionId={resolvedInstitutionId} authorizedByName={currentUser?.name || 'Responsável pela Frota'} onSuccess={() => { void loadData(true); }} />
 
       {/* MODAL 4: CADASTRO DE NOVO VEÍCULO */}
       <AnimatePresence>
