@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { FleetLoadingScreen } from './fleet/FleetLoadingScreen';
 import { FleetDestinationField } from './fleet/FleetDestinationField';
+import { useCoalescedReload } from './fleet/useCoalescedReload';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Truck,
@@ -156,7 +157,6 @@ import { FleetDriversTab } from './fleet/FleetDriversTab';
 import { FleetStationsTab } from './fleet/FleetStationsTab';
 import { FleetLogsTab } from './fleet/FleetLogsTab';
 import { FleetToolsModal } from './fleet/FleetToolsModal';
-import { AdvanceBatchImportModal } from './fleet/AdvanceBatchImportModal';
 import { FleetBiddedPricesModal } from './fleet/FleetBiddedPricesModal';
 import { FleetLinkInvoiceModal } from './fleet/FleetLinkInvoiceModal';
 
@@ -265,7 +265,6 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
   const [isNewOrderModalOpen, setIsNewOrderModalOpen] = useState(false);
   const [isLegacyVoucherModalOpen, setIsLegacyVoucherModalOpen] = useState(false);
   const [isAdvanceFuelModalOpen, setIsAdvanceFuelModalOpen] = useState(false);
-  const [isAdvanceBatchImportOpen, setIsAdvanceBatchImportOpen] = useState(false);
   const [savingAdvanceFuel, setSavingAdvanceFuel] = useState(false);
   const [advanceVehicleSearch, setAdvanceVehicleSearch] = useState('');
   const [showAdvanceVehicleList, setShowAdvanceVehicleList] = useState(false);
@@ -1151,7 +1150,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       showToast('Erro ao limpar postos.', 'error');
     }
   };
-
+  const scheduleReload = useCoalescedReload(() => loadData(true));
   useEffect(() => {
     loadData();
     // Garante que todas as ordens locais emitidas estejam sincronizadas com o Supabase para o QR Code no celular
@@ -1166,7 +1165,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       } else if (orderNumber) {
         addRealtimeNotification({ order_number: orderNumber, status: 'abastecido' });
       }
-      loadData(true);
+      scheduleReload();
     };
 
     window.addEventListener('gestao360_fuel_order_updated', handleLocalUpdate);
@@ -1179,7 +1178,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
         if (event.data?.type === 'ORDER_COMPLETED') {
           const ord = event.data?.order;
           if (ord) addRealtimeNotification(ord);
-          loadData(true);
+          scheduleReload();
         }
       };
     }
@@ -1193,10 +1192,8 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
         (payload) => {
           if (payload.eventType === 'UPDATE' || payload.eventType === 'INSERT') {
             const updated = payload.new as any;
-            if (updated && (updated.status === 'abastecido' || updated.pump_photo_url || updated.odometer_photo_url)) {
-              addRealtimeNotification(updated);
-            }
-            loadData(true);
+            if (updated && (updated.status === 'abastecido' || updated.pump_photo_url || updated.odometer_photo_url)) addRealtimeNotification(updated);
+            scheduleReload(); // agrupa rajadas de eventos (ex.: importação em lote) em uma única recarga
           }
         }
       )
@@ -1204,7 +1201,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
 
     // 4. Polling seguro em segundo plano a cada 30 segundos (Realtime + BroadcastChannel cobrem atualizações instantâneas)
     const interval = setInterval(() => {
-      if (typeof document === 'undefined' || !document.hidden) loadData(true);
+      if (typeof document === 'undefined' || !document.hidden) scheduleReload();
     }, 30000);
 
     return () => {
@@ -6738,12 +6735,10 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
         onOpenBudgetClassifications={() => setIsBudgetClassificationsModalOpen(true)}
         onOpenLegacyVoucher={() => setIsLegacyVoucherModalOpen(true)}
         onOpenAdvanceFuel={handleOpenAdvanceFuelModal}
-        onOpenAdvanceBatchImport={() => setIsAdvanceBatchImportOpen(true)}
         onExportExcel={handleExportExcel}
         onOpenFuelValidator={() => handleOpenFuelValidator()}
         onClearAllOrders={handleClearAllOrders}
       />
-      <AdvanceBatchImportModal isOpen={isAdvanceBatchImportOpen} onClose={() => setIsAdvanceBatchImportOpen(false)} vehicles={vehicles} institutionId={resolvedInstitutionId} authorizedByName={currentUser?.name || 'Responsável pela Frota'} onSuccess={() => { void loadData(true); }} />
 
       {/* MODAL 4: CADASTRO DE NOVO VEÍCULO */}
       <AnimatePresence>

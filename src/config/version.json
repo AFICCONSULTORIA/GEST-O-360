@@ -2,9 +2,9 @@
   "major": 0,
   "minor": 0,
   "patch": 21,
-  "build": 6,
-  "version": "0.0.21.6",
-  "buildDate": "11/12/2026",
-  "buildTime": "08:51",
+  "build": 17,
+  "version": "0.0.21.17",
+  "buildDate": "14/12/2026",
+  "buildTime": "09:28",
   "notes": "Versionamento contínuo no formato 0.0.0.0 com rollover centesimal"
 }

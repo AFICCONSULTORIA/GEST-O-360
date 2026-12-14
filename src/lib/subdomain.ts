@@ -1,6 +1,14 @@
 import { supabaseAnon } from './supabase';
 import { Institution } from '../types';
 
+/**
+ * Colunas da prefeitura carregadas na abertura do sistema (todas as telas).
+ * `notes` fica de fora: é um JSON grande (preços licitados, frotas, contabilidade)
+ * que os módulos já buscam sob demanda, e não deve ir ao cliente anônimo.
+ */
+export const INSTITUTION_BOOT_COLUMNS =
+  'id,name,created_at,subdomain,cert_links,state_links,logo_url,active_modules,contact_phone,status,plan_tier,cnpj,uf,ibge_code,contract_start,contract_end,max_users,custom_domain,site_config';
+
 const RESERVED_PATH_PREFIXES = new Set([
   'site',
   'portal-oficial',
@@ -224,7 +232,7 @@ export const fetchInstitutionByCustomDomain = async (
   const withWwwHost = cleanHost.startsWith('www.') ? cleanHost : `www.${cleanHost}`;
 
   try {
-    const { data, error } = await supabaseAnon.from('institutions').select('*');
+    const { data, error } = await supabaseAnon.from('institutions').select(INSTITUTION_BOOT_COLUMNS);
     if (error || !data) return null;
 
     const matched = (data as Institution[]).find((inst) => {
@@ -264,7 +272,7 @@ export const fetchInstitutionBySubdomain = async (subdomain: string): Promise<In
   try {
     const { data, error } = await supabaseAnon
       .from('institutions')
-      .select('*')
+      .select(INSTITUTION_BOOT_COLUMNS)
       .or(`subdomain.ilike.${cleanSubdomain},id.eq.${cleanSubdomain}`)
       .maybeSingle();
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   FileBadge,
@@ -31,6 +31,7 @@ import { TemplateLibraryGrid } from './components/TemplateLibraryGrid';
 import { TimbresManagerView } from './components/TimbresManagerView';
 import { OFFICIAL_DEFAULT_TEMPLATES } from './defaultTemplates';
 import { createDefaultTimbreData } from './timbrePresets';
+import { loadInstitutionTemplates, persistTemplateChanges, TemplateSortMap } from './lib/templateStore';
 import {
   buildLetterheadDocumentHtml,
   buildTemplateVariablesMap,
@@ -55,7 +56,6 @@ interface ConfirmState {
 interface CertLinksShape {
   __timbre_config?: TimbreData;
   __timbres_list?: TimbreData[];
-  __official_templates?: ExtendedTemplate[];
   __web_documents?: WebDocument[];
   [key: string]: unknown;
 }
@@ -208,21 +208,49 @@ export const TemplatesModule: React.FC<{
 
   const timbresById = useMemo(() => new Map(timbres.map((t) => [t.id, t])), [timbres]);
 
-  const [templates, setTemplates] = useState<ExtendedTemplate[]>(() => {
-    const cl = currentInstitution?.cert_links as CertLinksShape | undefined;
-    if (Array.isArray(cl?.__official_templates) && cl.__official_templates.length > 0) {
-      return cl.__official_templates;
-    }
-    const saved = localStorage.getItem(`@gestao360:official_templates:${instKey}`);
-    if (saved) {
+  // Modelos vivem em public.institution_templates (fora de cert_links, que era carregado em toda tela)
+  const [templates, setTemplates] = useState<ExtendedTemplate[]>(
+    () => OFFICIAL_DEFAULT_TEMPLATES as ExtendedTemplate[]
+  );
+  const templatesRef = useRef(templates);
+  templatesRef.current = templates;
+  const templateSortMapRef = useRef<TemplateSortMap>(new Map());
+  const templatesLoadedRef = useRef(false);
+
+  const refreshTemplatesFromCloud = useCallback(async (): Promise<boolean> => {
+    if (!currentInstitution?.id || isDemo) return false;
+    const result = await loadInstitutionTemplates(currentInstitution.id);
+    if (!result) return false;
+    templateSortMapRef.current = result.sortMap;
+    templatesLoadedRef.current = true;
+    setTemplates(result.templates.length > 0 ? result.templates : (OFFICIAL_DEFAULT_TEMPLATES as ExtendedTemplate[]));
+    return true;
+  }, [currentInstitution?.id, isDemo]);
+
+  useEffect(() => {
+    templatesLoadedRef.current = false;
+    templateSortMapRef.current = new Map();
+    void refreshTemplatesFromCloud();
+  }, [refreshTemplatesFromCloud]);
+
+  const commitTemplates = useCallback(
+    async (next: ExtendedTemplate[]) => {
+      const prev = templatesRef.current;
+      setTemplates(next);
+      if (!currentInstitution?.id || isDemo) return;
       try {
-        return JSON.parse(saved) as ExtendedTemplate[];
+        // Sem leitura bem-sucedida não gravamos: evita sobrescrever a biblioteca com os modelos padrão
+        if (!templatesLoadedRef.current && !(await refreshTemplatesFromCloud())) {
+          throw new Error('biblioteca de modelos não carregada');
+        }
+        await persistTemplateChanges(currentInstitution.id, prev, next, templateSortMapRef.current);
       } catch (err) {
-        bestEffort('modelos locais inválidos; usando padrão', err);
+        console.warn('[Templates] Erro ao salvar modelos na nuvem:', err);
+        showToast('Não foi possível salvar o modelo na nuvem. Tente novamente.', 'error');
       }
-    }
-    return OFFICIAL_DEFAULT_TEMPLATES as ExtendedTemplate[];
-  });
+    },
+    [currentInstitution?.id, isDemo, refreshTemplatesFromCloud]
+  );
 
   const [webDocs, setWebDocs] = useState<WebDocument[]>(() => {
     const cl = currentInstitution?.cert_links as CertLinksShape | undefined;
@@ -299,10 +327,6 @@ export const TemplatesModule: React.FC<{
           setTimbres(normalizedTimbres);
           safeSetLocalStorage(`@gestao360:timbres_list:${instKey}`, normalizedTimbres);
 
-          if (Array.isArray(cl.__official_templates) && cl.__official_templates.length > 0) {
-            setTemplates(cl.__official_templates);
-            safeSetLocalStorage(`@gestao360:official_templates:${instKey}`, cl.__official_templates);
-          }
           if (Array.isArray(cl.__web_documents)) {
             const cleanDocs = sanitizeDocsForStorage(cl.__web_documents);
             setWebDocs(cleanDocs);
@@ -323,7 +347,6 @@ export const TemplatesModule: React.FC<{
     async (patch: {
       __timbre_config?: TimbreData;
       __timbres_list?: TimbreData[];
-      __official_templates?: ExtendedTemplate[];
       __web_documents?: WebDocument[];
     }) => {
       if (!currentInstitution?.id || isDemo) return;
@@ -357,10 +380,6 @@ export const TemplatesModule: React.FC<{
   useEffect(() => {
     safeSetLocalStorage(`@gestao360:web_documents:${instKey}`, sanitizeDocsForStorage(webDocs));
   }, [webDocs, instKey]);
-
-  useEffect(() => {
-    safeSetLocalStorage(`@gestao360:official_templates:${instKey}`, templates);
-  }, [templates, instKey]);
 
   useEffect(() => {
     safeSetLocalStorage(`@gestao360:timbres_list:${instKey}`, timbres);
@@ -603,8 +622,7 @@ export const TemplatesModule: React.FC<{
     const next = exists
       ? templates.map((t) => (t.id === template.id ? template : t))
       : [template, ...templates];
-    setTemplates(next);
-    void syncToCloud({ __official_templates: next });
+    void commitTemplates(next);
     setAttachModalOpen(false);
     setEditingTemplateModal(null);
     showToast(
@@ -622,8 +640,7 @@ export const TemplatesModule: React.FC<{
       updatedAt: new Date().toISOString(),
     };
     const next = [copy, ...templates];
-    setTemplates(next);
-    void syncToCloud({ __official_templates: next });
+    void commitTemplates(next);
     showToast('Cópia do modelo criada!', 'success');
   };
 
@@ -631,8 +648,7 @@ export const TemplatesModule: React.FC<{
     const next = templates.map((t) =>
       t.id === templateId ? { ...t, favorite: !t.favorite } : t
     );
-    setTemplates(next);
-    void syncToCloud({ __official_templates: next });
+    void commitTemplates(next);
   };
 
   const handleDeleteTemplate = (id: string) => {
@@ -643,8 +659,7 @@ export const TemplatesModule: React.FC<{
       isDestructive: true,
       onConfirm: () => {
         const next = templates.filter((t) => t.id !== id);
-        setTemplates(next);
-        void syncToCloud({ __official_templates: next });
+        void commitTemplates(next);
         showToast('Modelo excluído.', 'info');
         setConfirmState(null);
       },

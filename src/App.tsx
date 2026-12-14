@@ -9,6 +9,7 @@ import {
   fetchInstitutionBySubdomain,
   fetchInstitutionByCustomDomain,
   isCustomMunicipalDomain,
+  INSTITUTION_BOOT_COLUMNS,
 } from './lib/subdomain';
 import { extractSiteConfigFromInstitution } from './lib/api/institutionalSite';
 import { mapDbRowToPatrimonioItem, packPatrimonioDescription } from './lib/patrimonioMeta';
@@ -453,7 +454,7 @@ export default function App() {
     // Busca pública das prefeituras oficiais para exibir na Landing Page
     const fetchPublicInstitutions = async () => {
       try {
-        const { data, error } = await supabase.from('institutions').select('*');
+        const { data, error } = await supabase.from('institutions').select(INSTITUTION_BOOT_COLUMNS);
         if (!error && data && data.length > 0) {
           const sanitized = (data as Institution[]).filter(inst => {
             const sub = (inst.subdomain || '').toLowerCase().trim();

@@ -22,7 +22,7 @@ import {
   Cloud
 } from 'lucide-react';
 import { downloadWorkbookXlsx, SheetExportSpec } from '../../utils/spreadsheet';
-import { supabase, supabaseAnon } from '../../lib/supabase';
+import { supabase } from '../../lib/supabase';
 import {
   getFleetBudgetClassifications,
   createFleetBudgetClassification,
@@ -206,13 +206,11 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
   const [clearingFichas, setClearingFichas] = useState<boolean>(false);
   const [cloudStatus, setCloudStatus] = useState<'synced' | 'syncing' | 'local'>('syncing');
 
-  // Executa operação no Supabase com fallback automático para supabaseAnon caso RLS bloqueie sessão sem claim de tenant
+  // Executa operação no Supabase com o cliente autenticado (anon teve acesso revogado por RLS)
   const runWithSupabaseFallback = async <T,>(
     op: (client: typeof supabase) => PromiseLike<{ data: T; error: any }>
   ): Promise<{ data: T; error: any }> => {
-    const res = await op(supabase);
-    if (!res.error) return res;
-    return await op(supabaseAnon);
+    return await op(supabase);
   };
 
   const toDbFichaRow = (
@@ -273,42 +271,41 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
         error = retryNoEmp.error;
       }
 
-      // Se o usuário não-administrador tiver seu instId bloqueado por RLS, faz fallback imediato para 'default' (permitido pela policy para todos os perfis)
-      if (error && instId !== 'default') {
-        const sliceDefault = chunkRows.map((f) => toDbFichaRow(f, targetEx, updatedBy, nowIso, 'default', includeEmpenhado));
-        const retryDefault = await runWithSupabaseFallback((client) =>
-          client.from('fin_contabilidade_fichas').upsert(sliceDefault, { onConflict: 'institution_id,exercicio,ficha' })
-        );
-        error = retryDefault.error;
-      }
-
       if (error) {
-        console.warn('[Contabilidade] Aviso ao salvar lote em fin_contabilidade_fichas, acionando fallback institutions.notes:', error);
+        console.error('[Contabilidade] Erro ao salvar lote em fin_contabilidade_fichas:', error);
         savedToTable = false;
         break;
       }
     }
 
-    // Fallback e espelhamento em nuvem via institutions.notes para funcionar mesmo quando RLS de tabela bloquear perfis não-admin
-    try {
-      const targetNoteInst = instId === 'default' ? 'inst_1' : instId;
-      let { data: instData } = await runWithSupabaseFallback((client) =>
-        client.from('institutions').select('notes').eq('id', targetNoteInst).maybeSingle()
-      );
-      let notesObj: Record<string, any> = {};
-      if (instData?.notes) {
-        try {
-          notesObj = JSON.parse(instData.notes);
-        } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-      }
-      notesObj[`contabilidade_fichas_${targetEx}`] = rows;
-      const { error: notesErr } = await runWithSupabaseFallback((client) =>
-        client.from('institutions').update({ notes: JSON.stringify(notesObj) }).eq('id', targetNoteInst)
-      );
-      if (!notesErr) {
-        savedToTable = true;
-      }
-    } catch (caughtErr) { reportError('ContabilidadeSuplementacao:rede', caughtErr); }
+    // Espelhamento seguro em institutions.notes (mescla por ficha sem apagar as existentes)
+    if (!savedToTable) {
+      try {
+        const targetNoteInst = instId === 'default' ? 'inst_1' : instId;
+        const { data: instData } = await supabase
+          .from('institutions')
+          .select('notes')
+          .eq('id', targetNoteInst)
+          .maybeSingle();
+        let notesObj: Record<string, any> = {};
+        if (instData?.notes) {
+          try {
+            notesObj = JSON.parse(instData.notes);
+          } catch (caughtErr) { bestEffort('JSON local inválido; segue com objeto vazio', caughtErr); }
+        }
+        const existingList: ContabilidadeFicha[] = Array.isArray(notesObj[`contabilidade_fichas_${targetEx}`])
+          ? notesObj[`contabilidade_fichas_${targetEx}`]
+          : [];
+        const mergedByFicha = new Map<string, ContabilidadeFicha>(existingList.map((f) => [f.ficha, f]));
+        for (const row of rows) mergedByFicha.set(row.ficha, row);
+        notesObj[`contabilidade_fichas_${targetEx}`] = Array.from(mergedByFicha.values());
+        const { error: notesErr } = await supabase
+          .from('institutions')
+          .update({ notes: JSON.stringify(notesObj) })
+          .eq('id', targetNoteInst);
+        if (!notesErr) savedToTable = true;
+      } catch (caughtErr) { reportError('ContabilidadeSuplementacao:rede', caughtErr); }
+    }
 
     setCloudStatus(savedToTable ? 'synced' : 'local');
     return savedToTable;
@@ -413,42 +410,26 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
       let loadedFromRemote = false;
 
       try {
-        // Consulta tanto no cliente autenticado quanto no cliente anônimo (evita retorno vazio silencioso por RLS em SELECT)
-        const fetchFichasFromClient = (client: typeof supabase) =>
-          client
+        const [authFichasRes, authLancRes] = await Promise.all([
+          supabase
             .from('fin_contabilidade_fichas')
             .select('*')
             .in('institution_id', candidateInstIds)
             .eq('exercicio', exercicio)
-            .order('ficha', { ascending: true });
-
-        const fetchLancFromClient = (client: typeof supabase) =>
-          client
+            .order('ficha', { ascending: true }),
+          supabase
             .from('fin_contabilidade_lancamentos')
             .select('*')
             .in('institution_id', candidateInstIds)
             .eq('exercicio', exercicio)
             .order('created_at', { ascending: false })
-            .limit(500);
-
-        const [authFichasRes, anonFichasRes, authLancRes, anonLancRes] = await Promise.all([
-          fetchFichasFromClient(supabase),
-          fetchFichasFromClient(supabaseAnon),
-          fetchLancFromClient(supabase),
-          fetchLancFromClient(supabaseAnon),
+            .limit(500),
         ]);
 
-        const rawFichasRows = [
-          ...(Array.isArray(authFichasRes.data) ? authFichasRes.data : []),
-          ...(Array.isArray(anonFichasRes.data) ? anonFichasRes.data : []),
-        ];
+        const rawFichasRows = Array.isArray(authFichasRes.data) ? authFichasRes.data : [];
+        const rawLancRows = Array.isArray(authLancRes.data) ? authLancRes.data : [];
 
-        const rawLancRows = [
-          ...(Array.isArray(authLancRes.data) ? authLancRes.data : []),
-          ...(Array.isArray(anonLancRes.data) ? anonLancRes.data : []),
-        ];
-
-        if (!cancelled && (!authFichasRes.error || !anonFichasRes.error)) {
+        if (!cancelled && !authFichasRes.error) {
           loadedFromRemote = true;
           const byFicha = new Map<string, ContabilidadeFicha>();
           for (const row of rawFichasRows as any[]) {
@@ -539,14 +520,21 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
           loadedFichas = localFichas;
           loadedLanc = localLanc;
         } else {
-          const remoteFichaKeys = new Set(loadedFichas.map((f) => f.ficha));
-          const missingLocalFichas = localFichas.filter((f) => !remoteFichaKeys.has(f.ficha));
-          if (missingLocalFichas.length > 0) {
-            loadedFichas = [...loadedFichas, ...missingLocalFichas].sort((a, b) =>
+          const remoteByFicha = new Map(loadedFichas.map((f) => [f.ficha, f]));
+          const toPushUp: ContabilidadeFicha[] = [];
+          for (const lf of localFichas) {
+            const rf = remoteByFicha.get(lf.ficha);
+            if (!rf || (lf.updatedAt && (!rf.updatedAt || lf.updatedAt > rf.updatedAt))) {
+              remoteByFicha.set(lf.ficha, lf);
+              toPushUp.push(lf);
+            }
+          }
+          if (toPushUp.length > 0) {
+            loadedFichas = Array.from(remoteByFicha.values()).sort((a, b) =>
               a.ficha.localeCompare(b.ficha, 'pt-BR', { numeric: true })
             );
             await upsertFichasCloud(
-              missingLocalFichas,
+              toPushUp,
               exercicio,
               currentUser?.name || 'Sincronização Automática',
               new Date().toISOString()
@@ -1362,68 +1350,38 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
       valorInputRef.current?.focus();
     }, 30);
 
-    // Persiste no Supabase em background com fallback automático
+    // Persiste no Supabase usando UPSERT real das fichas + INSERT dos lançamentos com diagnóstico de erro
     try {
       setCloudStatus('syncing');
-      let hasError = false;
-      for (const f of updatedFichasMap.values()) {
-        const { error: upErr } = await runWithSupabaseFallback((client) =>
-          client
-            .from('fin_contabilidade_fichas')
-            .update({
-              total_descontado: f.totalDescontado,
-              total_suplementado: f.totalSuplementado,
-              updated_by: userLabel,
-              updated_at: nowIso,
-            })
-            .in('institution_id', candidateInstIds)
-            .eq('exercicio', exercicio)
-            .eq('ficha', f.ficha)
-        );
-        if (upErr) hasError = true;
-      }
-
-      let { error: insErr } = await runWithSupabaseFallback((client) =>
-        client.from('fin_contabilidade_lancamentos').insert(
-          newLancs.map((l) => ({
-            id: l.id,
-            institution_id: instId,
-            exercicio: l.exercicio,
-            ficha: l.ficha,
-            tipo: l.tipo,
-            valor: l.valor,
-            documento: l.documento || null,
-            observacao: l.observacao || null,
-            ficha_contrapartida: l.fichaContrapartida || null,
-            created_by: l.createdBy || null,
-            created_at: l.createdAt,
-          }))
-        )
+      const fichasSaved = await upsertFichasCloud(Array.from(updatedFichasMap.values()), exercicio, userLabel, nowIso);
+      const { error: insErr } = await supabase.from('fin_contabilidade_lancamentos').insert(
+        newLancs.map((l) => ({
+          id: l.id,
+          institution_id: instId,
+          exercicio: l.exercicio,
+          ficha: l.ficha,
+          tipo: l.tipo,
+          valor: l.valor,
+          documento: l.documento || null,
+          observacao: l.observacao || null,
+          ficha_contrapartida: l.fichaContrapartida || null,
+          created_by: l.createdBy || null,
+          created_at: l.createdAt,
+        }))
       );
-      if (insErr && instId !== 'default') {
-        const retryDefault = await runWithSupabaseFallback((client) =>
-          client.from('fin_contabilidade_lancamentos').insert(
-            newLancs.map((l) => ({
-              id: l.id,
-              institution_id: 'default',
-              exercicio: l.exercicio,
-              ficha: l.ficha,
-              tipo: l.tipo,
-              valor: l.valor,
-              documento: l.documento || null,
-              observacao: l.observacao || null,
-              ficha_contrapartida: l.fichaContrapartida || null,
-              created_by: l.createdBy || null,
-              created_at: l.createdAt,
-            }))
-          )
+      if (insErr || !fichasSaved) {
+        console.error('[Contabilidade] Falha ao salvar lançamento no Supabase:', insErr);
+        setCloudStatus('local');
+        showToast(
+          `Atenção: salvo apenas localmente. Erro na nuvem: ${insErr?.message || 'verifique permissão RLS da instituição.'}`,
+          'warning'
         );
-        insErr = retryDefault.error;
+      } else {
+        setCloudStatus('synced');
       }
-      if (insErr) hasError = true;
-      setCloudStatus(hasError ? 'local' : 'synced');
-    } catch {
+    } catch (err: unknown) {
       setCloudStatus('local');
+      showToast(err instanceof Error ? err.message : 'Erro ao sincronizar lançamento na nuvem.', 'warning');
     }
   };
 
@@ -1448,22 +1406,7 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
       };
       nextFichas = fichas.map((f) => (f.ficha === target.ficha ? updated : f));
 
-      try {
-        await runWithSupabaseFallback((client) =>
-          client
-            .from('fin_contabilidade_fichas')
-            .update({
-              total_descontado: updated.totalDescontado,
-              total_suplementado: updated.totalSuplementado,
-              updated_at: nowIso,
-            })
-            .eq('institution_id', instId)
-            .eq('exercicio', exercicio)
-            .eq('ficha', target.ficha)
-        );
-      } catch {
-        // ignore
-      }
+      await upsertFichasCloud([updated], exercicio, currentUser?.name || 'Contabilidade', nowIso);
     }
 
     const nextLanc = lancamentos.filter((l) => l.id !== lanc.id);
@@ -2003,40 +1946,32 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
 
     try {
       setCloudStatus('syncing');
-      for (const f of updatedMap.values()) {
-        await runWithSupabaseFallback((client) =>
-          client
-            .from('fin_contabilidade_fichas')
-            .update({
-              total_descontado: f.totalDescontado,
-              total_suplementado: f.totalSuplementado,
-              updated_by: userLabel,
-              updated_at: nowIso,
-            })
-            .eq('institution_id', instId)
-            .eq('exercicio', exercicio)
-            .eq('ficha', f.ficha)
-        );
-      }
-
-      await runWithSupabaseFallback((client) =>
-        client.from('fin_contabilidade_lancamentos').insert(
-          newLancs.map((l) => ({
-            id: l.id,
-            institution_id: instId,
-            exercicio: l.exercicio,
-            ficha: l.ficha,
-            tipo: l.tipo,
-            valor: l.valor,
-            documento: l.documento || null,
-            observacao: l.observacao || null,
-            ficha_contrapartida: l.fichaContrapartida || null,
-            created_by: l.createdBy || null,
-            created_at: l.createdAt,
-          }))
-        )
+      const fichasSaved = await upsertFichasCloud(Array.from(updatedMap.values()), exercicio, userLabel, nowIso);
+      const { error: insErr } = await supabase.from('fin_contabilidade_lancamentos').insert(
+        newLancs.map((l) => ({
+          id: l.id,
+          institution_id: instId,
+          exercicio: l.exercicio,
+          ficha: l.ficha,
+          tipo: l.tipo,
+          valor: l.valor,
+          documento: l.documento || null,
+          observacao: l.observacao || null,
+          ficha_contrapartida: l.fichaContrapartida || null,
+          created_by: l.createdBy || null,
+          created_at: l.createdAt,
+        }))
       );
-      setCloudStatus('synced');
+      if (insErr || !fichasSaved) {
+        console.error('[Contabilidade] Falha ao salvar cobertura de ficha no Supabase:', insErr);
+        setCloudStatus('local');
+        showToast(
+          `Salvo localmente, mas falhou na nuvem: ${insErr?.message || 'verifique permissão RLS.'}`,
+          'warning'
+        );
+      } else {
+        setCloudStatus('synced');
+      }
     } catch {
       setCloudStatus('local');
     }

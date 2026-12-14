@@ -781,9 +781,14 @@ export async function getFuelSupplyOrders(filters?: {
         getFuelOrderBudgetsFromSupabase(filters?.institutionId || 'inst_1').catch(() => ({} as Record<string, string>)),
         getFleetBudgetClassifications(filters?.institutionId || 'inst_1').catch(() => [] as FleetBudgetClassification[])
       ]);
-      const localOrders = getLocalRealOrders();
+      // Índice do cache local (evita busca linear por ordem: O(n²) com 1.000 ordens travava a UI)
+      const localIndex = new Map<string, FuelSupplyOrder>();
+      for (const lo of getLocalRealOrders()) {
+        if (lo.order_number && !localIndex.has(lo.order_number)) localIndex.set(lo.order_number, lo);
+        if (lo.id) localIndex.set(lo.id, lo);
+      }
       const normalized = (data as FuelSupplyOrder[]).map(ord => {
-        const cached = localOrders.find(lo => lo.id === ord.id || lo.order_number === ord.order_number);
+        const cached = localIndex.get(ord.id) || localIndex.get(ord.order_number);
         const resolvedBudgetId = ord.budget_classification_id ||
           remoteBudgetMap[ord.id] ||
           remoteBudgetMap[ord.order_number] ||
