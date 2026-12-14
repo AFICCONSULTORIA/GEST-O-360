@@ -140,6 +140,9 @@ export async function uploadOptimizedImageToStorage(
   const ext = compressed.type === 'image/webp' ? 'webp' : compressed.type === 'application/pdf' ? 'pdf' : 'jpg';
   const contentType = compressed.type || 'image/jpeg';
   const fileName = `${options.folder}/${Date.now()}_${Math.random().toString(36).slice(2, 9)}.${ext}`;
+  // upsert: false — o nome é único, e upsert exige permissões SELECT+UPDATE no Storage que o
+  // acesso público (ex.: posto enviando fotos pelo QR Code) não tem; com upsert o envio falhava
+  // e a foto caía no fallback Base64 gravado no banco.
 
   for (const bucket of options.buckets) {
     try {
@@ -148,7 +151,7 @@ export async function uploadOptimizedImageToStorage(
         .upload(fileName, compressed, {
           contentType,
           cacheControl: '31536000',
-          upsert: true,
+          upsert: false,
         });
 
       if (uploadRes.error) {
@@ -157,7 +160,7 @@ export async function uploadOptimizedImageToStorage(
           .upload(fileName, compressed, {
             contentType,
             cacheControl: '31536000',
-            upsert: true,
+            upsert: false,
           });
       }
 

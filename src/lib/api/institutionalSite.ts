@@ -1,8 +1,8 @@
 /**
  * Serviço de Configuração e Leitura do Site Institucional Oficial do Município.
- * Persiste preferencialmente em `public.institutions.cert_links.__institutional_site`
- * (garantindo compatibilidade imediata sem dependência de migração prévia) e sincroniza com
- * `custom_domain` / `site_config` quando disponíveis no banco, além de fallback localStorage.
+ * Persiste em `public.institutions.site_config` (+ `custom_domain`), com fallback localStorage.
+ * A cópia antiga em `cert_links.__institutional_site` é apenas lida como legado: gravá-la
+ * duplicava ~270 KB na linha da prefeitura, carregada em todas as telas.
  */
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabase';
@@ -914,10 +914,12 @@ export function extractSiteConfigFromInstitution(institution?: Institution | nul
     }
   }
 
+  // Coluna site_config é a fonte oficial; cert_links.__institutional_site é legado
+  const fromDb = fromColumn && typeof fromColumn === 'object' ? fromColumn : fromCertLinks;
   return mergeSiteConfig(institution, {
-    ...(fromColumn || {}),
     ...(fromCertLinks || {}),
-    ...(fromLocal && (!fromCertLinks?.updatedAt || (fromLocal.updatedAt && fromLocal.updatedAt > fromCertLinks.updatedAt))
+    ...(fromColumn || {}),
+    ...(fromLocal && (!fromDb?.updatedAt || (fromLocal.updatedAt && fromLocal.updatedAt > fromDb.updatedAt))
       ? fromLocal
       : {}),
   });
@@ -963,16 +965,11 @@ export async function saveInstitutionalSiteConfig(
     return { success: true, savedConfig: payload };
   }
 
-  const existingCertLinks = parseCertLinks(institution.cert_links);
-  const nextCertLinks = {
-    ...existingCertLinks,
-    __institutional_site: payload,
-  };
-
   try {
-    // Primeiro tenta salvar também cnpj/contact_phone/cert_links (colunas existentes em public.institutions)
-    const updatePayload: Record<string, any> = {
-      cert_links: nextCertLinks,
+    // Não regrava cert_links: a cópia em memória pode estar desatualizada e sobrescreveria outras chaves
+    const updatePayload: Record<string, unknown> = {
+      site_config: payload,
+      custom_domain: normalizedDomain || null,
     };
     if (payload.cnpj) updatePayload.cnpj = payload.cnpj;
     if (payload.phone) updatePayload.contact_phone = payload.phone;
@@ -985,15 +982,6 @@ export async function saveInstitutionalSiteConfig(
     if (error) {
       return { success: false, error: error.message, savedConfig: payload };
     }
-
-    // Tentativa best-effort para colunas opcionais custom_domain e site_config (caso migração aplicada)
-    await supabase
-      .from('institutions')
-      .update({
-        custom_domain: normalizedDomain || null,
-        site_config: payload,
-      })
-      .eq('id', institution.id);
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
@@ -1024,7 +1012,7 @@ export function useInstitutionalSiteConfig(institution?: Institution | null) {
     try {
       const { data, error } = await supabase
         .from('institutions')
-        .select('id, name, subdomain, logo_url, cnpj, contact_phone, cert_links')
+        .select('id, name, subdomain, logo_url, cnpj, contact_phone, site_config, custom_domain')
         .eq('id', institution.id)
         .maybeSingle();
 

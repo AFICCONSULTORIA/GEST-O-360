@@ -429,10 +429,8 @@ export const TemplatesModule: React.FC<{
   const persistTimbres = (next: TimbreData[]) => {
     const defaultOne = next.find((t) => t.isDefault) || next[0];
     setTimbres(next);
-    void syncToCloud({
-      __timbres_list: next,
-      ...(defaultOne ? { __timbre_config: defaultOne } : {}),
-    });
+    // Só a lista é gravada: __timbre_config (legado) duplicava as imagens do timbre padrão
+    void syncToCloud({ __timbres_list: next });
   };
 
   const handleSaveTimbre = (saved: TimbreData) => {

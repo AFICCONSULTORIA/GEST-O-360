@@ -241,7 +241,7 @@ export const fetchInstitutionByCustomDomain = async (
 
       try {
         const certLinks = typeof inst.cert_links === 'string' ? JSON.parse(inst.cert_links) : inst.cert_links;
-        const siteDomain = certLinks?.__institutional_site?.customDomain;
+        const siteDomain = inst.site_config?.customDomain || certLinks?.__institutional_site?.customDomain;
         if (typeof siteDomain === 'string' && siteDomain.trim()) {
           candidates.push(siteDomain.toLowerCase().trim());
         }

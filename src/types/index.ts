@@ -343,6 +343,8 @@ export interface Institution {
   name: string;
   subdomain?: string;
   custom_domain?: string;
+  /** Configuração do Site Institucional (fonte oficial; cert_links.__institutional_site é legado) */
+  site_config?: { customDomain?: string; [key: string]: unknown } | null;
   logo_url?: string;
   theme_color?: string;
   cert_links?: any;

@@ -217,19 +217,12 @@ export const SiteInstitucionalModule: React.FC<SiteInstitucionalModuleProps> = (
     if (result.success) {
       setConfig(result.savedConfig);
       if (onInstitutionUpdated) {
-        const currentCert =
-          typeof currentInstitution.cert_links === 'object' && currentInstitution.cert_links
-            ? currentInstitution.cert_links
-            : {};
         onInstitutionUpdated({
           ...currentInstitution,
           custom_domain: result.savedConfig.customDomain || undefined,
           cnpj: result.savedConfig.cnpj || currentInstitution.cnpj,
           contact_phone: result.savedConfig.phone || currentInstitution.contact_phone,
-          cert_links: {
-            ...currentCert,
-            __institutional_site: result.savedConfig,
-          },
+          site_config: result.savedConfig,
         });
       }
       showToast('Configurações do Site Institucional salvas e publicadas!', 'success');
