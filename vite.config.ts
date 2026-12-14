@@ -99,22 +99,11 @@ export default defineConfig(({mode}) => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          globPatterns: ['index.html', 'manifest*.json', '**/*.{ico,svg}'],
+          // Nunca fazer precache de index.html nem cachear /assets/ no SW para evitar
+          // que um index.html antigo peça chunks/CSS com hash obsoleto após novo deploy na Vercel.
+          globPatterns: ['manifest*.json', '**/*.{ico,svg}'],
           navigateFallback: null,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          runtimeCaching: [
-            {
-              urlPattern: ({ url }) => url.pathname.startsWith('/assets/'),
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gestao360-hashed-assets',
-                expiration: {
-                  maxEntries: 80,
-                  maxAgeSeconds: 60 * 60 * 24 * 30
-                }
-              }
-            }
-          ]
         },
         manifest: {
           name: 'Gestão 360 - Sistema de Gestão Pública',

@@ -25,7 +25,12 @@ window.addEventListener('appinstalled', () => {
   window.__deferredInstallPrompt = undefined;
 });
 
-// Recuperação automática após novo deploy na Vercel quando o browser/PWA ainda aponta para chunks antigos
+// Remove cache legado de assets no Service Worker que podia reter HTML em vez de CSS/JS após deploy
+if (typeof window !== 'undefined' && 'caches' in window) {
+  window.caches.delete('gestao360-hashed-assets').catch(() => {});
+}
+
+// Recuperação automática após novo deploy na Vercel quando o browser/PWA ainda aponta para chunks ou CSS antigos
 const reloadOnceOnStaleChunk = () => {
   try {
     const key = 'gestao360_stale_chunk_reload_at';
@@ -35,6 +40,9 @@ const reloadOnceOnStaleChunk = () => {
   } catch {
     // sessionStorage indisponível — segue com reload único
   }
+  if ('caches' in window) {
+    window.caches.delete('gestao360-hashed-assets').catch(() => {});
+  }
   window.location.reload();
 };
 
@@ -42,6 +50,26 @@ window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
   reloadOnceOnStaleChunk();
 });
+
+window.addEventListener(
+  'error',
+  (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    if (target.tagName === 'LINK') {
+      const link = target as HTMLLinkElement;
+      if (link.rel === 'stylesheet' && link.href.includes('/assets/')) {
+        reloadOnceOnStaleChunk();
+      }
+    } else if (target.tagName === 'SCRIPT') {
+      const script = target as HTMLScriptElement;
+      if (script.src && script.src.includes('/assets/')) {
+        reloadOnceOnStaleChunk();
+      }
+    }
+  },
+  true
+);
 
 window.addEventListener('unhandledrejection', (event) => {
   const msg = String((event.reason as { message?: string } | undefined)?.message || event.reason || '');
