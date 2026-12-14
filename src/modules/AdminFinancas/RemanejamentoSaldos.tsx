@@ -3,10 +3,11 @@ import { supabase } from '../../lib/supabase';
 import { 
   ArrowRightLeft, Wallet, Target, AlertTriangle, CheckCircle2, 
   Clock, Plus, Trash2, RefreshCw, Zap, ShieldAlert, FileSpreadsheet,
-  ArrowRight, Info, Edit2, Link2, ChevronLeft, ChevronRight
+  ArrowRight, Info, Edit2, Link2, ChevronLeft, ChevronRight, Printer, X, Copy, Calendar
 } from 'lucide-react';
 import { showToast } from '../../components/ui/Toast';
 import { Institution, AdminUser } from '../../types';
+import { RemanejamentoPrintReport } from './RemanejamentoPrintReport';
 import {
   getCurrentMonthId,
   formatMonthLabel,
@@ -250,28 +251,34 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
   const [monthlyHistory, setMonthlyHistory] = useState<Record<string, MonthlyRecord>>({});
   const [isSyncingExtratos, setIsSyncingExtratos] = useState<boolean>(false);
 
-  // Load from Supabase (filtrado por institution_id para isolamento multi-tenant)
+  // Load from Supabase (filtrado por institution_id e competence_month para histórico mensal independente)
   useEffect(() => {
     let isCancelled = false;
 
     const fetchData = async () => {
       setIsLoading(true);
+      setExpandedPartialOriginId(null);
+      setAmountInput('');
+      setObservationInput('');
       try {
         const [originsRes, destsRes, allocsRes] = await Promise.all([
           supabase
             .from('fin_remanejamento_origens')
             .select('*')
             .eq('institution_id', instId)
+            .eq('competence_month', selectedCompetence)
             .order('created_at', { ascending: true }),
           supabase
             .from('fin_remanejamento_destinos')
             .select('*')
             .eq('institution_id', instId)
+            .eq('competence_month', selectedCompetence)
             .order('created_at', { ascending: true }),
           supabase
             .from('fin_remanejamento_alocacoes')
             .select('*')
             .eq('institution_id', instId)
+            .eq('competence_month', selectedCompetence)
             .order('created_at', { ascending: false })
         ]);
 
@@ -281,21 +288,15 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
         if (destsRes.error) console.error('Erro ao carregar destinos:', destsRes.error);
         if (allocsRes.error) console.error('Erro ao carregar alocações:', allocsRes.error);
 
-        if (originsRes.data) {
-          setOrigins(originsRes.data.map(o => ({
-            id: o.id, code: o.code || '', name: o.name, bank: o.bank || '', initialBalance: Number(o.initial_balance)
-          })));
-        }
-        if (destsRes.data) {
-          setDestinations(destsRes.data.map(d => ({
-            id: d.id, code: d.code || '', name: d.name, department: d.department || '', totalRequired: Number(d.total_required), priority: d.priority || 'Normal'
-          })));
-        }
-        if (allocsRes.data) {
-          setAllocations(allocsRes.data.map(a => ({
-            id: a.id, originId: a.origin_id, destinationId: a.destination_id, amount: Number(a.amount), observation: a.observation || '', timestamp: a.timestamp_text || new Date(a.created_at).toLocaleTimeString('pt-BR')
-          })));
-        }
+        setOrigins((originsRes.data || []).map(o => ({
+          id: o.id, code: o.code || '', name: o.name, bank: o.bank || '', initialBalance: Number(o.initial_balance)
+        })));
+        setDestinations((destsRes.data || []).map(d => ({
+          id: d.id, code: d.code || '', name: d.name, department: d.department || '', totalRequired: Number(d.total_required), priority: d.priority || 'Normal'
+        })));
+        setAllocations((allocsRes.data || []).map(a => ({
+          id: a.id, originId: a.origin_id, destinationId: a.destination_id, amount: Number(a.amount), observation: a.observation || '', timestamp: a.timestamp_text || new Date(a.created_at).toLocaleTimeString('pt-BR')
+        })));
       } catch (error) {
         console.error('Erro ao carregar dados:', error);
       } finally {
@@ -304,7 +305,7 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
     };
     fetchData();
     return () => { isCancelled = true; };
-  }, [instId]);
+  }, [instId, selectedCompetence]);
 
   // Carrega histórico de extratos da instituição (do localStorage e do Supabase)
   useEffect(() => {
@@ -443,7 +444,8 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
           department: summary.department,
           total_required: summary.total,
           priority: summary.priority,
-          institution_id: instId
+          institution_id: instId,
+          competence_month: selectedCompetence
         };
 
         const { data, error } = await supabase
@@ -485,11 +487,15 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
     }
   };
 
-  // Formulário de Lançamento
+  // Fluxo Direto "Destino em Foco" + Parcial Inline + Filtros Rápidos
   const [selectedOriginId, setSelectedOriginId] = useState<string>('');
   const [selectedDestinationId, setSelectedDestinationId] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
   const [observationInput, setObservationInput] = useState<string>('');
+  const [expandedPartialOriginId, setExpandedPartialOriginId] = useState<string | null>(null);
+  const [savingOriginId, setSavingOriginId] = useState<string | null>(null);
+  const [hideEmptyOrigins, setHideEmptyOrigins] = useState<boolean>(false);
+  const [onlyPendingDestinations, setOnlyPendingDestinations] = useState<boolean>(false);
 
   // Garante que sempre haja uma origem/destino válidos selecionados quando as listas são carregadas
   useEffect(() => {
@@ -520,6 +526,7 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
   const [editingOriginId, setEditingOriginId] = useState<string | null>(null);
   const [editingDestId, setEditingDestId] = useState<string | null>(null);
   const [itemToDelete, setItemToDelete] = useState<{ id: string | null, type: 'origin' | 'dest' | 'allocation' } | null>(null);
+  const [showResetConfirmModal, setShowResetConfirmModal] = useState<boolean>(false);
 
   // Utilitário de Formatação de Moeda
   const formatCurrency = (val: number) => 
@@ -579,51 +586,86 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
   const grandTotalAllocated = allocations.reduce((acc, a) => acc + a.amount, 0);
   const totalLiquidatedDestinations = destinations.filter(d => getDestinationTotals(d.id).isLiquidated).length;
 
-  // VALIDAÇÃO EM TEMPO REAL NO FORMULÁRIO (CA03 & CA04)
+  // VALIDAÇÃO EM TEMPO REAL NO FORMULÁRIO PARCIAL INLINE (CA03 & CA04)
   const numericAmount = parseBRLToNumber(amountInput);
-  const currentSelectedOriginTotals = getOriginTotals(selectedOriginId);
+  const partialOriginId = expandedPartialOriginId || selectedOriginId;
+  const currentSelectedOriginTotals = getOriginTotals(partialOriginId);
   const currentSelectedDestTotals = getDestinationTotals(selectedDestinationId);
 
   const isInsufficientBalance = numericAmount > currentSelectedOriginTotals.remainingBalance;
   const willCauseSurplus = numericAmount > currentSelectedDestTotals.pendingDemand && currentSelectedDestTotals.pendingDemand > 0;
   const surplusAmountAlert = willCauseSurplus ? numericAmount - currentSelectedDestTotals.pendingDemand : 0;
 
-  // EXECUTAR ALOCAÇÃO
-  const handleExecuteAllocation = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const selectedDestObj = destinations.find(d => d.id === selectedDestinationId) || null;
+  const nextPendingDestination = destinations.find(
+    d => d.id !== selectedDestinationId && !getDestinationTotals(d.id).isLiquidated
+  ) || null;
 
-    if (!selectedOriginId || !selectedDestinationId) {
+  const visibleOrigins = useMemo(() => {
+    if (!hideEmptyOrigins) return origins;
+    return origins.filter(o => getOriginTotals(o.id).remainingBalance > 0);
+  }, [origins, allocations, hideEmptyOrigins]);
+
+  const visibleDestinations = useMemo(() => {
+    if (!onlyPendingDestinations) return destinations;
+    return destinations.filter(d => !getDestinationTotals(d.id).isLiquidated);
+  }, [destinations, allocations, onlyPendingDestinations]);
+
+  const hiddenEmptyOriginsCount = origins.length - visibleOrigins.length;
+  const hiddenLiquidatedDestsCount = destinations.length - visibleDestinations.length;
+
+  const handlePrintReport = () => {
+    window.print();
+  };
+
+  // EXECUTAR ALOCAÇÃO DIRETA (1 CLIQUE OU PARCIAL INLINE)
+  const executeDirectAllocation = async (
+    originId: string,
+    destId: string,
+    amount: number,
+    customObservation?: string
+  ) => {
+    if (!originId || !destId) {
       showToast('Selecione uma conta de origem e uma demanda de destino válidas.', 'warning');
       return;
     }
 
-    if (numericAmount <= 0) {
+    if (amount <= 0) {
       showToast('Informe um valor válido maior que zero.', 'warning');
       return;
     }
 
-    if (isInsufficientBalance) {
-      return; // Bloqueado pelo CA03
+    const originTotals = getOriginTotals(originId);
+    if (amount > originTotals.remainingBalance + 0.001) {
+      showToast('Saldo insuficiente na conta de origem para esta operação.', 'error');
+      return;
     }
-    
+
+    const originObj = origins.find(o => o.id === originId);
+    const destObj = destinations.find(d => d.id === destId);
+    const prevDestTotals = getDestinationTotals(destId);
+
     setIsSaving(true);
+    setSavingOriginId(originId);
     const timestampStr = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const observationStr = observationInput.trim() || 'Remanejamento de saldo para cobertura de necessidade';
+    const observationStr = customObservation?.trim()
+      || `Remanejamento ${originObj?.code || ''} → ${destObj?.code || ''}`.trim();
 
     try {
       const { data, error } = await supabase
         .from('fin_remanejamento_alocacoes')
         .insert({
           institution_id: instId,
-          origin_id: selectedOriginId,
-          destination_id: selectedDestinationId,
-          amount: numericAmount,
+          competence_month: selectedCompetence,
+          origin_id: originId,
+          destination_id: destId,
+          amount,
           observation: observationStr,
           timestamp_text: timestampStr
         })
         .select()
         .single();
-        
+
       if (data && !error) {
         const newAlloc: BalanceAllocation = {
           id: data.id,
@@ -636,14 +678,38 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
         setAllocations(prev => [newAlloc, ...prev]);
         setAmountInput('');
         setObservationInput('');
-        showToast(`Remanejamento de ${formatCurrency(newAlloc.amount)} salvo com sucesso.`, 'success');
+        setExpandedPartialOriginId(null);
+
+        const reachedFull = prevDestTotals.totalRequired > 0
+          && !prevDestTotals.isLiquidated
+          && (prevDestTotals.totalAllocated + amount) >= prevDestTotals.totalRequired - 0.001;
+
+        if (reachedFull && destObj) {
+          showToast(`${destObj.name} liquidada 100% com ${formatCurrency(amount)}!`, 'success');
+        } else {
+          showToast(`Transferido ${formatCurrency(amount)} de ${originObj?.code || 'Origem'} para ${destObj?.code || 'Destino'}.`, 'success');
+        }
       } else {
         console.error('Erro ao salvar alocação:', error);
         showToast(`Erro ao salvar alocação: ${error?.message || 'verifique sua conexão e permissões.'}`, 'error');
       }
     } finally {
       setIsSaving(false);
+      setSavingOriginId(null);
     }
+  };
+
+  const handleTogglePartialOrigin = (originId: string) => {
+    if (expandedPartialOriginId === originId) {
+      setExpandedPartialOriginId(null);
+      setAmountInput('');
+      setObservationInput('');
+      return;
+    }
+    setSelectedOriginId(originId);
+    setExpandedPartialOriginId(originId);
+    setAmountInput('');
+    setObservationInput('');
   };
 
   // REVERSÃO DE ALOCAÇÃO
@@ -726,6 +792,7 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
           .from('fin_remanejamento_origens')
           .insert({
             institution_id: instId,
+            competence_month: selectedCompetence,
             code: newOrigin.code || `CONTA-${origins.length + 1}`,
             name: newOrigin.name,
             bank: newOrigin.bank || 'Banco Convencional',
@@ -821,6 +888,7 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
           .from('fin_remanejamento_destinos')
           .insert({
             institution_id: instId,
+            competence_month: selectedCompetence,
             code: newDest.code || `DEST-${destinations.length + 1}`,
             name: newDest.name,
             department: newDest.department || 'Geral',
@@ -931,30 +999,106 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
     }
   };
 
-  // RESET GERAL
-  const handleResetAll = async () => {
-    if (confirm('Deseja limpar todos os remanejamentos e restaurar os saldos originais?')) {
-      setIsSaving(true);
-      try {
-        const { error } = await supabase
+  // COPIAR CONTAS DE ORIGEM DO MÊS ANTERIOR (COM SALDO DE FECHAMENTO)
+  const previousCompetence = addMonthsToId(selectedCompetence, -1);
+
+  const handleCopyPreviousMonthOrigins = async () => {
+    setIsSaving(true);
+    try {
+      const [prevOriginsRes, prevAllocsRes] = await Promise.all([
+        supabase
+          .from('fin_remanejamento_origens')
+          .select('*')
+          .eq('institution_id', instId)
+          .eq('competence_month', previousCompetence)
+          .order('created_at', { ascending: true }),
+        supabase
           .from('fin_remanejamento_alocacoes')
-          .delete()
-          .eq('institution_id', instId);
-        if (!error) {
-          setAllocations([]);
-          showToast('Saldos originais restaurados com sucesso.', 'success');
-        } else {
-          console.error('Erro ao restaurar saldos:', error);
-          showToast(`Erro ao restaurar saldos: ${error.message}`, 'error');
-        }
-      } finally {
-        setIsSaving(false);
+          .select('origin_id, amount')
+          .eq('institution_id', instId)
+          .eq('competence_month', previousCompetence)
+      ]);
+
+      if (prevOriginsRes.error) {
+        showToast(`Erro ao buscar contas de ${formatMonthLabel(previousCompetence)}: ${prevOriginsRes.error.message}`, 'error');
+        return;
       }
+
+      const prevOrigins = prevOriginsRes.data || [];
+      if (prevOrigins.length === 0) {
+        showToast(`Não há contas de origem cadastradas em ${formatMonthLabel(previousCompetence)}.`, 'warning');
+        return;
+      }
+
+      const debitedByOrigin = new Map<string, number>();
+      (prevAllocsRes.data || []).forEach(a => {
+        debitedByOrigin.set(a.origin_id, (debitedByOrigin.get(a.origin_id) || 0) + Number(a.amount || 0));
+      });
+
+      const rowsToInsert = prevOrigins.map(o => {
+        const remaining = Math.max(0, Number(o.initial_balance || 0) - (debitedByOrigin.get(o.id) || 0));
+        return {
+          institution_id: instId,
+          competence_month: selectedCompetence,
+          code: o.code || '',
+          name: o.name,
+          bank: o.bank || '',
+          initial_balance: remaining
+        };
+      });
+
+      const { data: inserted, error: insertErr } = await supabase
+        .from('fin_remanejamento_origens')
+        .insert(rowsToInsert)
+        .select();
+
+      if (insertErr) {
+        showToast(`Erro ao copiar contas: ${insertErr.message}`, 'error');
+        return;
+      }
+
+      const mapped: OriginAccount[] = (inserted || []).map(o => ({
+        id: o.id,
+        code: o.code || '',
+        name: o.name,
+        bank: o.bank || '',
+        initialBalance: Number(o.initial_balance)
+      }));
+      setOrigins(prev => [...prev, ...mapped]);
+      showToast(
+        `${mapped.length} conta(s) copiada(s) de ${formatMonthLabel(previousCompetence)} com saldo restante. Ajuste os valores se necessário.`,
+        'success'
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // RESET DA COMPETÊNCIA ATUAL
+  const handleResetAll = async () => {
+    setIsSaving(true);
+    try {
+      const { error } = await supabase
+        .from('fin_remanejamento_alocacoes')
+        .delete()
+        .eq('institution_id', instId)
+        .eq('competence_month', selectedCompetence);
+      if (!error) {
+        setAllocations([]);
+        showToast(`Saldos de ${formatMonthLabel(selectedCompetence)} restaurados com sucesso.`, 'success');
+      } else {
+        console.error('Erro ao restaurar saldos:', error);
+        showToast(`Erro ao restaurar saldos: ${error.message}`, 'error');
+      }
+    } finally {
+      setIsSaving(false);
+      setShowResetConfirmModal(false);
     }
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300 font-['Inter']">
+    <>
+    <div className="space-y-6 animate-in fade-in duration-300 font-['Inter'] print:hidden">
       
       {/* PAINEL SUPERIOR - RESUMO & AÇÕES RÁPIDAS */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 md:p-7 shadow-sm border border-slate-200/90 dark:border-slate-800">
@@ -967,22 +1111,56 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
               Matriz de Remanejamento de Saldos
             </h3>
             <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm mt-1 max-w-2xl">
-              Alocação controlada de saldos bancários disponíveis para cobertura de demandas municipais.
+              Escolha a demanda de destino à direita e clique na conta de origem à esquerda para digitar e confirmar o valor da transferência.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* SELETOR DE COMPETÊNCIA (HISTÓRICO MENSAL INDEPENDENTE) */}
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => setSelectedCompetence(prev => addMonthsToId(prev, -1))}
+                className="p-1.5 hover:bg-white dark:hover:bg-slate-700 rounded-lg text-slate-600 dark:text-slate-300 transition-colors"
+                title="Competência Anterior"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <div className="flex items-center gap-1.5 px-2.5 text-xs font-black text-slate-900 dark:text-white">
+                <Calendar size={14} className="text-indigo-600 dark:text-indigo-400" />
+                <span>{formatMonthLabel(selectedCompetence)}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCompetence(prev => addMonthsToId(prev, 1))}
+                className="p-1.5 hover:bg-white dark:hover:bg-slate-700 rounded-lg text-slate-600 dark:text-slate-300 transition-colors"
+                title="Próxima Competência"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+
             <button
-              onClick={handleResetAll}
-              className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs uppercase tracking-wider border border-slate-200 dark:border-slate-700 transition-all"
+              type="button"
+              onClick={handlePrintReport}
+              className="flex items-center gap-2 px-4 py-2.5 bg-[#003B6F] hover:bg-[#002b52] text-white rounded-xl font-bold text-xs uppercase tracking-wider shadow-sm transition-all"
+              title="Imprimir ou salvar em PDF o Mapa de Remanejamento para Tesouraria/Banco"
+            >
+              <Printer size={15} /> Imprimir Relatório
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowResetConfirmModal(true)}
+              disabled={allocations.length === 0 || isSaving}
+              className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs uppercase tracking-wider border border-slate-200 dark:border-slate-700 transition-all"
             >
               <RefreshCw size={15} /> Restaurar Saldos
             </button>
           </div>
         </div>
 
-        {/* METRICAS CHAVE */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6 pt-5 border-t border-slate-100 dark:border-slate-800">
+        {/* MÉTRICAS CHAVE */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mt-6 pt-5 border-t border-slate-100 dark:border-slate-800">
           <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 border border-slate-200/70 dark:border-slate-700/60">
             <p className="text-[11px] text-slate-500 dark:text-slate-400 uppercase font-bold">Saldos Origem Disponíveis</p>
             <p className="text-xl md:text-2xl font-black mt-1 font-['Montserrat'] text-slate-900 dark:text-white">{formatCurrency(grandTotalOriginAvailable)}</p>
@@ -1007,578 +1185,689 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
         </div>
       </div>
 
-      {/* SEÇÃO PRINCIPAL DOS TRÊS PILARES */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+      {/* FAIXA HORIZONTAL DE VÍNCULO COM EXTRATOS DA COMPETÊNCIA */}
+      <div className="bg-gradient-to-r from-slate-50 via-indigo-50/40 to-emerald-50/40 dark:from-slate-900 dark:via-indigo-950/20 dark:to-emerald-950/20 border border-indigo-200/70 dark:border-indigo-900/50 rounded-2xl p-4 shadow-xs">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 font-bold text-xs uppercase tracking-wider">
+              <Link2 size={14} />
+              <span>Extratos da Competência</span>
+            </div>
 
-        {/* PILAR 1: PAINEL DE ORIGEM (SALDOS DISPONÍVEIS) */}
-        <div className="lg:col-span-4 bg-white dark:bg-[#171717] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4 pb-3 border-b border-neutral-100 dark:border-neutral-800">
-              <div className="flex items-center gap-2 text-[#003B6F] dark:text-blue-400 font-bold">
-                <div className="p-2 bg-blue-50 dark:bg-blue-900/30 rounded-xl">
-                  <Wallet size={20} />
-                </div>
-                <div>
-                  <h3 className="text-lg font-black tracking-tight font-['Montserrat'] text-neutral-900 dark:text-white">
-                    1. Painel de Origem
-                  </h3>
-                  <p className="text-xs text-neutral-500 font-normal">Saldos Bancários Disponíveis</p>
-                </div>
-              </div>
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-indigo-100 dark:border-slate-700 rounded-xl p-1">
               <button
-                onClick={() => setShowAddOriginModal(true)}
-                className="p-2 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[#003B6F] dark:text-white rounded-xl transition-colors"
-                title="Adicionar Nova Conta de Origem"
+                type="button"
+                onClick={() => setSelectedCompetence(prev => addMonthsToId(prev, -1))}
+                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-600 dark:text-slate-300 transition-colors"
+                title="Mês Anterior"
               >
-                <Plus size={18} />
+                <ChevronLeft size={14} />
+              </button>
+              <span className="text-xs font-black text-indigo-950 dark:text-indigo-200 px-2.5">
+                {formatMonthLabel(selectedCompetence)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedCompetence(prev => addMonthsToId(prev, 1))}
+                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-600 dark:text-slate-300 transition-colors"
+                title="Próximo Mês"
+              >
+                <ChevronRight size={14} />
               </button>
             </div>
 
-            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
-              {origins.map(origin => {
-                const { initial, totalDebited, remainingBalance } = getOriginTotals(origin.id);
-                const isLow = remainingBalance <= initial * 0.1;
-                const isSelected = selectedOriginId === origin.id;
-
-                return (
-                  <div
-                    key={origin.id}
-                    onClick={() => setSelectedOriginId(origin.id)}
-                    className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-[#003B6F] dark:border-blue-500 bg-blue-50/40 dark:bg-blue-950/20 shadow-sm ring-2 ring-[#003B6F]/20'
-                        : 'border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-900/40 hover:border-neutral-300'
-                    }`}
-                  >
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <span className="px-2 py-0.5 bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded text-[10px] font-black uppercase">
-                          {origin.code}
-                        </span>
-                        <h4 className="font-bold text-sm text-neutral-900 dark:text-white mt-1">
-                          {origin.name}
-                        </h4>
-                        <p className="text-[11px] text-neutral-400">{origin.bank}</p>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={(e) => handleEditOrigin(origin, e)}
-                          className="p-1.5 text-neutral-400 hover:text-[#003B6F] dark:hover:text-blue-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md transition-all"
-                          title="Editar Conta"
-                        >
-                          <Edit2 size={14} />
-                        </button>
-                        <button
-                          onClick={(e) => handleDeleteOrigin(origin.id, e)}
-                          className="p-1.5 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-md transition-all"
-                          title="Excluir Conta"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 pt-3 border-t border-neutral-100 dark:border-neutral-800/80 grid grid-cols-2 gap-2 text-xs">
-                      <div>
-                        <span className="text-[10px] text-neutral-400 uppercase font-semibold">Saldo Inicial</span>
-                        <p className="font-semibold text-neutral-700 dark:text-neutral-300">{formatCurrency(initial)}</p>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-400 uppercase font-semibold">Total Debitado</span>
-                        <p className="font-semibold text-rose-600 dark:text-rose-400">-{formatCurrency(totalDebited)}</p>
-                      </div>
-                    </div>
-
-                    <div className="mt-2 flex items-center justify-between bg-white dark:bg-[#1f1f1f] p-2.5 rounded-xl border border-neutral-100 dark:border-neutral-800">
-                      <span className="text-xs font-bold text-neutral-500">Saldo Restante:</span>
-                      <span className={`text-sm font-black font-['Montserrat'] ${
-                        remainingBalance <= 0 ? 'text-red-600 dark:text-red-400' :
-                        isLow ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
-                      }`}>
-                        {formatCurrency(remainingBalance)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Total apurado:{' '}
+              <strong className="text-emerald-700 dark:text-emerald-400 font-black font-['Montserrat']">
+                {formatCurrency(grandTotalExtratos)}
+              </strong>
             </div>
           </div>
-        </div>
 
-        {/* PILAR 2: PAINEL DE DESTINO (NECESSIDADES / DEMANDAS) */}
-        <div className="lg:col-span-4 bg-white dark:bg-[#171717] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3 pb-3 border-b border-neutral-100 dark:border-neutral-800">
-              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold">
-                <div className="p-2 bg-emerald-50 dark:bg-emerald-900/30 rounded-xl">
-                  <Target size={20} />
-                </div>
-                <div>
-                  <h3 className="text-lg font-black tracking-tight font-['Montserrat'] text-neutral-900 dark:text-white">
-                    2. Painel de Destino
-                  </h3>
-                  <p className="text-xs text-neutral-500 font-normal">Demandas & Necessidades Totais</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {(['fopag', 'movimento', 'educacao', 'fus'] as const).map(catKey => {
+              const sum = extratoSummaries[catKey];
+              const isDestLinked = destinations.some(d => getDestinationExtratoCategory(d) === catKey);
+              return (
                 <button
-                  onClick={() => handleSyncWithExtratos()}
+                  key={catKey}
+                  type="button"
+                  onClick={() => handleSyncWithExtratos(catKey)}
                   disabled={isSyncingExtratos}
-                  className="px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60 rounded-xl transition-all text-xs font-bold flex items-center gap-1.5 shadow-sm"
-                  title="Sincronizar demandas de FOPAG, Movimento, Educação e FUS com os extratos do mês"
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition-all ${
+                    isDestLinked
+                      ? 'bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-800/70 hover:border-indigo-400 shadow-2xs'
+                      : 'bg-white/60 dark:bg-slate-900/40 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400'
+                  }`}
+                  title={`Clique para sincronizar ${sum.name}`}
                 >
-                  <RefreshCw size={13} className={isSyncingExtratos ? 'animate-spin' : ''} />
-                  <span className="hidden sm:inline">Sincronizar Extratos</span>
+                  <span className="font-black text-[10px] uppercase text-slate-600 dark:text-slate-300">{sum.code}</span>
+                  <span className="font-bold text-indigo-950 dark:text-indigo-200">{formatCurrency(sum.total)}</span>
+                  {isDestLinked ? (
+                    <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
+                  ) : (
+                    <Plus size={12} className="text-indigo-500 shrink-0" />
+                  )}
                 </button>
-                <button
-                  onClick={() => setShowAddDestModal(true)}
-                  className="p-2 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-emerald-600 dark:text-emerald-400 rounded-xl transition-colors"
-                  title="Adicionar Nova Demanda Manual"
-                >
-                  <Plus size={18} />
-                </button>
-              </div>
-            </div>
+              );
+            })}
 
-            {/* BARRA DE VÍNCULO COM OS EXTRATOS DA COMPETÊNCIA (FOPAG, MOVIMENTO, EDUCAÇÃO E FUS) */}
-            <div className="mb-3.5 p-3 bg-gradient-to-r from-slate-50 via-indigo-50/30 to-emerald-50/30 dark:from-neutral-900 dark:via-indigo-950/20 dark:to-emerald-950/20 border border-indigo-100/80 dark:border-indigo-900/40 rounded-2xl">
-              <div className="flex items-center justify-between gap-2">
-                {/* Seletor de Mês da Competência */}
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setSelectedCompetence(prev => addMonthsToId(prev, -1))}
-                    className="p-1 hover:bg-white dark:hover:bg-neutral-800 rounded-lg text-neutral-600 dark:text-neutral-300 transition-colors"
-                    title="Mês Anterior"
-                  >
-                    <ChevronLeft size={14} />
-                  </button>
-                  <span className="text-xs font-black text-indigo-950 dark:text-indigo-200 px-2 py-0.5 bg-white/90 dark:bg-neutral-800/90 rounded-lg border border-indigo-100/50 dark:border-neutral-700">
-                    {formatMonthLabel(selectedCompetence)}
-                  </span>
-                  <button
-                    onClick={() => setSelectedCompetence(prev => addMonthsToId(prev, 1))}
-                    className="p-1 hover:bg-white dark:hover:bg-neutral-800 rounded-lg text-neutral-600 dark:text-neutral-300 transition-colors"
-                    title="Próximo Mês"
-                  >
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
-
-                {/* Total dos Extratos Linkados */}
-                <div className="text-right">
-                  <span className="text-[10px] text-neutral-500 font-medium block">Total Apurado nos Extratos:</span>
-                  <span className="text-xs font-black text-emerald-700 dark:text-emerald-400 font-['Montserrat']">
-                    {formatCurrency(grandTotalExtratos)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Mini cards das 4 contas linkadas */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mt-2.5 pt-2 border-t border-indigo-100/60 dark:border-neutral-800">
-                {(['fopag', 'movimento', 'educacao', 'fus'] as const).map(catKey => {
-                  const sum = extratoSummaries[catKey];
-                  const isDestLinked = destinations.some(d => getDestinationExtratoCategory(d) === catKey);
-                  return (
-                    <div
-                      key={catKey}
-                      onClick={() => handleSyncWithExtratos(catKey)}
-                      className={`p-1.5 rounded-lg border text-[10px] cursor-pointer transition-all ${
-                        isDestLinked
-                          ? 'bg-white dark:bg-neutral-900 border-indigo-200/60 dark:border-indigo-900/60 hover:border-indigo-400 shadow-2xs'
-                          : 'bg-neutral-100/60 dark:bg-neutral-800/40 border-dashed border-neutral-300 dark:border-neutral-700 hover:border-neutral-400'
-                      }`}
-                      title={`Clique para sincronizar ${sum.name}`}
-                    >
-                      <div className="flex items-center justify-between font-bold text-neutral-700 dark:text-neutral-300">
-                        <span className="truncate">{sum.code}</span>
-                        {isDestLinked ? (
-                          <CheckCircle2 size={10} className="text-emerald-500 shrink-0" />
-                        ) : (
-                          <Plus size={10} className="text-indigo-500 shrink-0" />
-                        )}
-                      </div>
-                      <p className="font-extrabold text-[11px] text-indigo-900 dark:text-indigo-200 mt-0.5 truncate">
-                        {formatCurrency(sum.total)}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
-              {destinations.length === 0 && (
-                <div className="text-center py-6 px-4 border-2 border-dashed border-neutral-200 dark:border-neutral-800 rounded-2xl">
-                  <div className="w-12 h-12 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 rounded-2xl flex items-center justify-center mx-auto mb-2.5">
-                    <FileSpreadsheet size={24} />
-                  </div>
-                  <h4 className="font-bold text-sm text-neutral-800 dark:text-neutral-200">
-                    Nenhuma Demanda de Destino Cadastrada
-                  </h4>
-                  <p className="text-xs text-neutral-500 mt-1 max-w-xs mx-auto">
-                    Importe automaticamente as 4 demandas vinculadas aos extratos de {formatMonthLabel(selectedCompetence)}:
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 my-3.5 max-w-sm mx-auto text-left text-xs">
-                    <div className="p-2 bg-neutral-50 dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800">
-                      <span className="font-bold text-[11px] block text-neutral-700 dark:text-neutral-300">FOPAG (Folha)</span>
-                      <span className="font-black text-indigo-600 dark:text-indigo-400">{formatCurrency(extratoSummaries.fopag.total)}</span>
-                    </div>
-                    <div className="p-2 bg-neutral-50 dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800">
-                      <span className="font-bold text-[11px] block text-neutral-700 dark:text-neutral-300">MOV (Movimento)</span>
-                      <span className="font-black text-indigo-600 dark:text-indigo-400">{formatCurrency(extratoSummaries.movimento.total)}</span>
-                    </div>
-                    <div className="p-2 bg-neutral-50 dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800">
-                      <span className="font-bold text-[11px] block text-neutral-700 dark:text-neutral-300">EDU (Educação)</span>
-                      <span className="font-black text-indigo-600 dark:text-indigo-400">{formatCurrency(extratoSummaries.educacao.total)}</span>
-                    </div>
-                    <div className="p-2 bg-neutral-50 dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800">
-                      <span className="font-bold text-[11px] block text-neutral-700 dark:text-neutral-300">FUS (Saúde)</span>
-                      <span className="font-black text-indigo-600 dark:text-indigo-400">{formatCurrency(extratoSummaries.fus.total)}</span>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => handleSyncWithExtratos()}
-                    disabled={isSyncingExtratos}
-                    className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-xs rounded-xl shadow-md transition-all inline-flex items-center gap-2"
-                  >
-                    <Zap size={14} />
-                    <span>Criar 4 Demandas Vinculadas aos Extratos</span>
-                  </button>
-                </div>
-              )}
-
-              {destinations.map(dest => {
-                const { totalRequired, totalAllocated, pendingDemand, progressPercent, isLiquidated, surplus } = getDestinationTotals(dest.id);
-                const isSelected = selectedDestinationId === dest.id;
-                const linkedCategory = getDestinationExtratoCategory(dest);
-                const categorySummary = linkedCategory ? extratoSummaries[linkedCategory] : null;
-                const isSyncedWithExtrato = categorySummary && totalRequired === categorySummary.total && categorySummary.total > 0;
-
-                return (
-                  <div
-                    key={dest.id}
-                    onClick={() => setSelectedDestinationId(dest.id)}
-                    className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 shadow-sm ring-2 ring-emerald-500/20'
-                        : 'border-neutral-100 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-900/40 hover:border-neutral-300'
-                    }`}
-                  >
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="px-2 py-0.5 bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded text-[10px] font-black uppercase">
-                            {dest.code}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            dest.priority === 'Alta' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' :
-                            dest.priority === 'Média' ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300' :
-                            'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
-                          }`}>
-                            {dest.priority}
-                          </span>
-                          {linkedCategory && (
-                            <span className="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 rounded text-[9px] font-bold uppercase tracking-wider flex items-center gap-1">
-                              <Link2 size={9} /> Link Extrato
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="font-bold text-sm text-neutral-900 dark:text-white mt-1">
-                          {dest.name}
-                        </h4>
-                        <p className="text-[11px] text-neutral-400">{dest.department}</p>
-                      </div>
-
-                      {/* BADGE CA02: Liquidada/Atendida E BOTOES */}
-                      <div className="flex flex-col items-end gap-2">
-                        {isLiquidated ? (
-                          <span className="px-2.5 py-1 bg-[#00A86B]/15 text-[#00A86B] border border-[#00A86B]/30 rounded-full text-[11px] font-black flex items-center gap-1 shrink-0 animate-in zoom-in-90 duration-300">
-                            <CheckCircle2 size={13} /> Liquidada
-                          </span>
-                        ) : (
-                          <span className="px-2 py-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 rounded-full text-[10px] font-bold shrink-0">
-                            Pendente
-                          </span>
-                        )}
-                        <div className="flex items-center gap-1">
-                          {linkedCategory && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSyncWithExtratos(linkedCategory);
-                              }}
-                              className="p-1.5 text-neutral-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-md transition-all"
-                              title={`Puxar valor do extrato (${categorySummary ? formatCurrency(categorySummary.total) : 'R$ 0,00'})`}
-                            >
-                              <RefreshCw size={13} />
-                            </button>
-                          )}
-                          <button
-                            onClick={(e) => handleEditDest(dest, e)}
-                            className="p-1.5 text-neutral-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-md transition-all"
-                            title="Editar Demanda"
-                          >
-                            <Edit2 size={14} />
-                          </button>
-                          <button
-                            onClick={(e) => handleDeleteDest(dest.id, e)}
-                            className="p-1.5 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-md transition-all"
-                            title="Excluir Demanda"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* VÍNCULO ESPECÍFICO COM EXTRATO */}
-                    {categorySummary && (
-                      <div className="mt-2.5 pt-2 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-[11px]">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-neutral-500 font-medium">Extrato Apurado:</span>
-                          <strong className="text-indigo-900 dark:text-indigo-200 font-bold font-['Montserrat']">
-                            {formatCurrency(categorySummary.total)}
-                          </strong>
-                          {(categorySummary.filesCount > 0 || categorySummary.invoicesCount > 0) && (
-                            <span className="text-[9px] text-neutral-400 hidden sm:inline">
-                              ({categorySummary.filesCount} arq, {categorySummary.invoicesCount} nfs)
-                            </span>
-                          )}
-                        </div>
-                        {isSyncedWithExtrato ? (
-                          <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                            <CheckCircle2 size={11} /> Sincronizado
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSyncWithExtratos(linkedCategory!);
-                            }}
-                            className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
-                            title="Atualizar total da demanda para o valor apurado no extrato"
-                          >
-                            <RefreshCw size={10} /> Puxar R$ {formatCurrency(categorySummary.total)}
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {/* TERMÔMETRO DE PROGRESSO */}
-                    <div className="mt-3">
-                      <div className="flex justify-between text-[11px] font-medium text-neutral-500 mb-1">
-                        <span>Cobertura: {progressPercent.toFixed(1)}%</span>
-                        <span>Total: {formatCurrency(totalRequired)}</span>
-                      </div>
-                      <div className="h-2.5 w-full bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-500 rounded-full ${
-                            isLiquidated ? 'bg-[#00A86B]' : 'bg-gradient-to-r from-blue-500 to-emerald-500'
-                          }`}
-                          style={{ width: `${Math.min(100, progressPercent)}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="mt-3 pt-3 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs">
-                      <div>
-                        <span className="text-[10px] text-neutral-400 uppercase font-semibold">Alocado</span>
-                        <p className="font-semibold text-emerald-600 dark:text-emerald-400">{formatCurrency(totalAllocated)}</p>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[10px] text-neutral-400 uppercase font-semibold">Necessidade Pendente</span>
-                        <p className={`font-black font-['Montserrat'] ${
-                          pendingDemand === 0 ? 'text-[#00A86B]' : 'text-neutral-900 dark:text-white'
-                        }`}>
-                          {formatCurrency(pendingDemand)}
-                        </p>
-                      </div>
-                    </div>
-
-                    {surplus > 0 && (
-                      <div className="mt-2 p-1.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-400 rounded-lg text-[10px] flex items-center gap-1">
-                        <Info size={12} /> Superávit alocado: +{formatCurrency(surplus)}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <button
+              type="button"
+              onClick={() => handleSyncWithExtratos()}
+              disabled={isSyncingExtratos}
+              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl transition-all text-xs font-bold flex items-center gap-1.5 shadow-sm"
+              title="Sincronizar todas as 4 demandas com os extratos do mês"
+            >
+              <RefreshCw size={13} className={isSyncingExtratos ? 'animate-spin' : ''} />
+              <span>Sincronizar Todos</span>
+            </button>
           </div>
         </div>
+      </div>
 
-        {/* PILAR 3: MÓDULO DE DISTRIBUIÇÃO & ALOCAÇÃO */}
-        <div className="lg:col-span-4 space-y-6">
-          <div className="bg-white dark:bg-[#171717] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-6 shadow-sm">
-            <div className="flex items-center gap-2 text-[#003B6F] dark:text-white font-bold mb-4 pb-3 border-b border-neutral-100 dark:border-neutral-800">
-              <div className="p-2 bg-amber-50 dark:bg-amber-900/30 text-amber-600 rounded-xl">
-                <ArrowRightLeft size={20} />
+      {/* SEÇÃO PRINCIPAL: FLUXO DIRETO "DESTINO EM FOCO" + ENVIO EM 1 CLIQUE */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+
+        {/* COLUNA ESQUERDA (7/12): CONTAS DE ORIGEM COM ENVIO EM 1 CLIQUE */}
+        <div className="xl:col-span-7 bg-white dark:bg-[#171717] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-5 shadow-sm flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-neutral-100 dark:border-neutral-800">
+            <div className="flex items-center gap-2.5 text-[#003B6F] dark:text-blue-400 font-bold">
+              <div className="p-2 bg-blue-50 dark:bg-blue-900/30 rounded-xl">
+                <Wallet size={18} />
               </div>
               <div>
-                <h3 className="text-lg font-black tracking-tight font-['Montserrat']">
-                  3. Módulo de Alocação
+                <h3 className="text-base font-black tracking-tight font-['Montserrat'] text-neutral-900 dark:text-white">
+                  1. Contas de Origem (Saída)
                 </h3>
-                <p className="text-xs text-neutral-500 font-normal">Lançar Operação de Remanejamento</p>
-              </div>
-            </div>
-
-            <form onSubmit={handleExecuteAllocation} className="space-y-4">
-              
-              {/* SELEÇÃO DA CONTA DE ORIGEM (DÉBITO) */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">
-                  Conta de Origem (Débito)
-                </label>
-                <select
-                  value={selectedOriginId}
-                  onChange={(e) => setSelectedOriginId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 text-neutral-900 dark:text-white text-sm font-semibold focus:ring-2 focus:ring-[#003B6F] outline-none transition-all"
-                >
-                  {origins.length === 0 && (
-                    <option value="">Nenhuma conta de origem cadastrada</option>
-                  )}
-                  {origins.map(o => {
-                    const { remainingBalance } = getOriginTotals(o.id);
-                    return (
-                      <option key={o.id} value={o.id}>
-                        {o.code} - {o.name} ({formatCurrency(remainingBalance)})
-                      </option>
-                    );
-                  })}
-                </select>
-                <p className="text-[11px] text-neutral-500 mt-1 flex justify-between">
-                  <span>Disponível nesta conta:</span>
-                  <strong className="text-neutral-900 dark:text-white">{formatCurrency(currentSelectedOriginTotals.remainingBalance)}</strong>
+                <p className="text-[11px] text-neutral-500 font-normal">
+                  {origins.length} conta(s) • Clique na conta para informar o valor a transferir ao alvo
                 </p>
               </div>
+            </div>
 
-              {/* SELEÇÃO DA CONTA DE DESTINO (CRÉDITO) */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">
-                  Conta de Destino (Crédito)
-                </label>
-                <select
-                  value={selectedDestinationId}
-                  onChange={(e) => setSelectedDestinationId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 text-neutral-900 dark:text-white text-sm font-semibold focus:ring-2 focus:ring-[#003B6F] outline-none transition-all"
-                >
-                  {destinations.length === 0 && (
-                    <option value="">Nenhuma demanda de destino cadastrada</option>
-                  )}
-                  {destinations.map(d => {
-                    const { pendingDemand, isLiquidated } = getDestinationTotals(d.id);
-                    const linkedCat = getDestinationExtratoCategory(d);
-                    const extSum = linkedCat ? extratoSummaries[linkedCat] : null;
-                    return (
-                      <option key={d.id} value={d.id}>
-                        {d.code} - {d.name} {isLiquidated ? '(100% ATENDIDA)' : `(Falta: ${formatCurrency(pendingDemand)})`} {extSum && extSum.total > 0 ? `• [Extrato: ${formatCurrency(extSum.total)}]` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-                <div className="flex items-center justify-between text-[11px] text-neutral-500 mt-1">
-                  <span>Necessidade Pendente:</span>
-                  <strong className={currentSelectedDestTotals.pendingDemand === 0 ? 'text-[#00A86B]' : 'text-neutral-900 dark:text-white'}>
-                    {formatCurrency(currentSelectedDestTotals.pendingDemand)}
-                  </strong>
-                </div>
-                {(() => {
-                  const selDest = destinations.find(d => d.id === selectedDestinationId);
-                  const selCat = selDest ? getDestinationExtratoCategory(selDest) : null;
-                  const selExtSum = selCat ? extratoSummaries[selCat] : null;
-                  if (selExtSum && selExtSum.total > 0) {
-                    return (
-                      <div className="mt-1 flex items-center justify-between text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold bg-indigo-50/60 dark:bg-indigo-950/40 px-2 py-0.5 rounded-md">
-                        <span>Vinculado ao Extrato ({selExtSum.code}):</span>
-                        <strong>{formatCurrency(selExtSum.total)}</strong>
-                      </div>
-                    );
-                  }
-                  return null;
-                })()}
-              </div>
-
-              {/* VALOR A RETIRAR COM BOTOES DE PREENCHIMENTO RÁPIDO */}
-              <div>
-                <div className="flex justify-between items-center mb-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-neutral-500">
-                    Valor a ser Retirado (R$)
-                  </label>
-                  {currentSelectedDestTotals.pendingDemand > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setAmountInput(applyCurrencyMask(currentSelectedDestTotals.pendingDemand.toFixed(2)))}
-                      className="text-[10px] font-bold text-[#003B6F] dark:text-blue-400 hover:underline"
-                    >
-                      Preencher Pendência
-                    </button>
-                  )}
-                </div>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-3 text-neutral-400 font-bold text-sm">R$</span>
-                  <input
-                    type="text"
-                    value={amountInput}
-                    onChange={(e) => setAmountInput(applyCurrencyMask(e.target.value))}
-                    placeholder="0,00"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 text-neutral-900 dark:text-white font-bold text-base focus:ring-2 focus:ring-[#003B6F] outline-none transition-all"
-                  />
-                </div>
-              </div>
-
-              {/* OBSERVAÇÃO / JUSTIFICATIVA */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1.5">
-                  Observação / Trâmite (Opcional)
-                </label>
-                <input
-                  type="text"
-                  value={observationInput}
-                  onChange={(e) => setObservationInput(e.target.value)}
-                  placeholder="Ex: Cobertura de folha mensal"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 text-neutral-900 dark:text-white text-xs font-medium focus:ring-2 focus:ring-[#003B6F] outline-none transition-all"
-                />
-              </div>
-
-              {/* VALIDAÇÃO CA03: ALERTA DE SALDO INSUFICIENTE NA ORIGEM */}
-              {isInsufficientBalance && (
-                <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl text-rose-700 dark:text-rose-300 text-xs font-medium flex items-start gap-2.5 animate-in slide-in-from-top-2 duration-200">
-                  <ShieldAlert size={20} className="shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
-                  <div>
-                    <strong className="block font-bold uppercase tracking-wider text-[11px] text-rose-800 dark:text-rose-200">
-                      Alerta de Validação [CA03]
-                    </strong>
-                    Saldo insuficiente na conta de origem para esta operação.
-                  </div>
-                </div>
-              )}
-
-              {/* VALIDAÇÃO CA04: ALERTA DE SUPERÁVIT NO DESTINO */}
-              {willCauseSurplus && !isInsufficientBalance && (
-                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-2xl text-amber-800 dark:text-amber-300 text-xs font-medium flex items-start gap-2 animate-in fade-in">
-                  <AlertTriangle size={18} className="shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
-                  <div>
-                    <strong className="block font-bold text-[11px] uppercase">Aviso de Superávit [CA04]</strong>
-                    O valor informado excede a necessidade pendente deste destino em {formatCurrency(surplusAmountAlert)}.
-                  </div>
-                </div>
-              )}
-
-              {/* BOTÃO SUBMIT */}
+            <div className="flex items-center gap-2">
               <button
-                type="submit"
-                disabled={isSaving || !selectedOriginId || !selectedDestinationId || isInsufficientBalance || numericAmount <= 0}
-                className={`w-full py-3.5 rounded-2xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-md ${
-                  isSaving || !selectedOriginId || !selectedDestinationId || isInsufficientBalance || numericAmount <= 0
-                    ? 'bg-neutral-200 dark:bg-neutral-800 text-neutral-400 cursor-not-allowed shadow-none'
-                    : 'bg-[#003B6F] hover:bg-[#002b52] text-white active:scale-[0.99]'
+                type="button"
+                onClick={() => setHideEmptyOrigins(prev => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                  hideEmptyOrigins
+                    ? 'bg-blue-50 dark:bg-blue-950/50 text-[#003B6F] dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                    : 'bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-800 hover:border-neutral-300'
                 }`}
               >
-                <ArrowRight size={18} /> {isSaving ? 'Salvando...' : 'Confirmar Alocação de Saldo'}
+                {hideEmptyOrigins ? `Zeradas ocultas (${hiddenEmptyOriginsCount})` : 'Ocultar zeradas'}
               </button>
+              <button
+                type="button"
+                onClick={() => setShowAddOriginModal(true)}
+                className="flex items-center gap-1 px-3 py-1.5 bg-[#003B6F] hover:bg-[#002b52] text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+                title="Adicionar Nova Conta de Origem"
+              >
+                <Plus size={14} />
+                <span>Nova Conta</span>
+              </button>
+            </div>
+          </div>
 
-            </form>
+          {/* FAIXA CONTEXTUAL DO DESTINO EM FOCO */}
+          <div className={`mb-3 px-3.5 py-2.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 ${
+            selectedDestObj
+              ? currentSelectedDestTotals.isLiquidated
+                ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900'
+                : 'bg-indigo-50/60 dark:bg-indigo-950/25 border-indigo-200/80 dark:border-indigo-900/60'
+              : 'bg-neutral-50 dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800'
+          }`}>
+            {selectedDestObj ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Target size={15} className={currentSelectedDestTotals.isLiquidated ? 'text-emerald-600 shrink-0' : 'text-indigo-600 dark:text-indigo-400 shrink-0'} />
+                  <span className="text-xs text-neutral-600 dark:text-neutral-300 truncate">
+                    Alvo atual:{' '}
+                    <strong className="text-neutral-900 dark:text-white">
+                      {selectedDestObj.code} — {selectedDestObj.name}
+                    </strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {currentSelectedDestTotals.isLiquidated ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded-full text-[11px] font-black">
+                        <CheckCircle2 size={12} /> 100% Liquidada
+                      </span>
+                      {nextPendingDestination && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDestinationId(nextPendingDestination.id);
+                            setExpandedPartialOriginId(null);
+                          }}
+                          className="px-2.5 py-1 bg-[#003B6F] hover:bg-[#002b52] text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors"
+                        >
+                          <span>Próxima ({nextPendingDestination.code})</span>
+                          <ArrowRight size={12} />
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs font-black font-['Montserrat'] text-indigo-900 dark:text-indigo-200">
+                      Falta: {formatCurrency(currentSelectedDestTotals.pendingDemand)}
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <span className="text-xs text-neutral-500">
+                Cadastre ou selecione uma demanda de destino à direita para habilitar o envio em 1 clique.
+              </span>
+            )}
+          </div>
+
+          {/* LISTA COMPACTA DE CONTAS DE ORIGEM */}
+          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
+            {origins.length === 0 && !isLoading && (
+              <div className="text-center py-10 px-4 border-2 border-dashed border-neutral-200 dark:border-neutral-800 rounded-2xl">
+                <div className="w-11 h-11 bg-blue-50 dark:bg-blue-950/50 text-[#003B6F] dark:text-blue-400 rounded-2xl flex items-center justify-center mx-auto mb-2">
+                  <Wallet size={22} />
+                </div>
+                <h4 className="font-bold text-sm text-neutral-800 dark:text-neutral-200">
+                  Nenhuma Conta de Origem em {formatMonthLabel(selectedCompetence)}
+                </h4>
+                <p className="text-xs text-neutral-500 mt-1 max-w-xs mx-auto">
+                  Cadastre as contas bancárias desta competência ou copie a estrutura do mês anterior.
+                </p>
+                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={handleCopyPreviousMonthOrigins}
+                    className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold text-xs rounded-xl transition-all inline-flex items-center gap-1.5"
+                  >
+                    <Copy size={14} /> Copiar de {formatMonthLabel(previousCompetence)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddOriginModal(true)}
+                    className="px-4 py-2 bg-[#003B6F] hover:bg-[#002b52] text-white font-bold text-xs rounded-xl shadow-sm transition-all inline-flex items-center gap-1.5"
+                  >
+                    <Plus size={14} /> Adicionar Conta
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {origins.length > 0 && visibleOrigins.length === 0 && (
+              <div className="text-center py-8 px-4 border border-dashed border-neutral-200 dark:border-neutral-800 rounded-2xl">
+                <p className="text-xs font-semibold text-neutral-500">
+                  Todas as {origins.length} contas de origem estão com saldo zerado.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setHideEmptyOrigins(false)}
+                  className="mt-2 text-xs font-bold text-[#003B6F] dark:text-blue-400 hover:underline"
+                >
+                  Mostrar contas zeradas
+                </button>
+              </div>
+            )}
+
+            {visibleOrigins.map(origin => {
+              const { initial, totalDebited, remainingBalance } = getOriginTotals(origin.id);
+              const remainingPercent = initial > 0 ? Math.max(0, Math.min(100, (remainingBalance / initial) * 100)) : 0;
+              const isEmpty = remainingBalance <= 0;
+              const isLow = remainingBalance > 0 && remainingBalance <= initial * 0.1;
+              const quickSendAmount = selectedDestObj && !currentSelectedDestTotals.isLiquidated
+                ? Math.max(0, Math.min(remainingBalance, currentSelectedDestTotals.pendingDemand))
+                : 0;
+              const isPartialOpen = expandedPartialOriginId === origin.id;
+              const isThisOriginSaving = savingOriginId === origin.id;
+
+              return (
+                <div
+                  key={origin.id}
+                  onClick={() => {
+                    if (!isEmpty && selectedDestObj && !isPartialOpen) {
+                      handleTogglePartialOrigin(origin.id);
+                    }
+                  }}
+                  className={`p-3 rounded-2xl border transition-all ${
+                    isPartialOpen
+                      ? 'border-[#003B6F] dark:border-blue-500 bg-blue-50/35 dark:bg-blue-950/20 shadow-sm ring-1 ring-[#003B6F]/15'
+                      : isEmpty
+                        ? 'border-neutral-100 dark:border-neutral-800/70 bg-neutral-50/40 dark:bg-neutral-900/30 opacity-65'
+                        : 'border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/35 dark:bg-neutral-900/40 hover:border-blue-300 dark:hover:border-blue-800 cursor-pointer'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    {/* INFO DA CONTA */}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded text-[10px] font-black uppercase shrink-0">
+                          {origin.code}
+                        </span>
+                        <h4 className="font-bold text-sm text-neutral-900 dark:text-white truncate">
+                          {origin.name}
+                        </h4>
+                        {origin.bank && (
+                          <span className="text-[11px] text-neutral-400 truncate hidden md:inline">
+                            • {origin.bank}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1.5 flex items-center gap-2.5">
+                        <div className="h-1.5 w-24 sm:w-28 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden shrink-0">
+                          <div
+                            className={`h-full transition-all duration-500 rounded-full ${
+                              isEmpty ? 'bg-rose-500' : isLow ? 'bg-amber-500' : 'bg-[#003B6F] dark:bg-blue-500'
+                            }`}
+                            style={{ width: `${remainingPercent}%` }}
+                          />
+                        </div>
+                        <span className="text-[11px] text-neutral-500 truncate">
+                          Inicial {formatCurrency(initial)}
+                          {totalDebited > 0 && (
+                            <span className="text-rose-600 dark:text-rose-400 font-semibold"> • -{formatCurrency(totalDebited)}</span>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* SALDO + AÇÕES DIRETAS */}
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                      <div className="text-left sm:text-right mr-1">
+                        <span className="text-[9px] text-neutral-400 uppercase font-bold block leading-none">Disponível</span>
+                        <span className={`text-sm font-black font-['Montserrat'] ${
+                          isEmpty ? 'text-rose-600 dark:text-rose-400' :
+                          isLow ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+                        }`}>
+                          {formatCurrency(remainingBalance)}
+                        </span>
+                      </div>
+
+                      {!isEmpty && selectedDestObj && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleTogglePartialOrigin(origin.id);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                            isPartialOpen
+                              ? 'bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-300 dark:hover:bg-neutral-700'
+                              : 'bg-[#003B6F] hover:bg-[#002b52] text-white shadow-xs active:scale-[0.98]'
+                          }`}
+                          title={isPartialOpen ? 'Fechar digitação' : `Digitar valor para transferir para ${selectedDestObj.name}`}
+                        >
+                          {isPartialOpen ? (
+                            <>
+                              <X size={13} />
+                              <span>Fechar</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>Transferir</span>
+                              <ArrowRight size={13} />
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {isEmpty && (
+                        <span className="px-2 py-1 bg-neutral-200/80 dark:bg-neutral-800 text-neutral-500 rounded-lg text-[10px] font-bold uppercase">
+                          Zerada
+                        </span>
+                      )}
+
+                      <div className="flex items-center gap-0.5 pl-1 border-l border-neutral-200 dark:border-neutral-800">
+                        <button
+                          type="button"
+                          onClick={(e) => handleEditOrigin(origin, e)}
+                          className="p-1.5 text-neutral-400 hover:text-[#003B6F] dark:hover:text-blue-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg transition-all"
+                          title="Editar Conta"
+                        >
+                          <Edit2 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteOrigin(origin.id, e)}
+                          className="p-1.5 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-all"
+                          title="Excluir Conta"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* MINI-FORMULÁRIO INLINE PARA VALOR PARCIAL / OBSERVAÇÃO */}
+                  {isPartialOpen && selectedDestObj && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (isInsufficientBalance || numericAmount <= 0) return;
+                        executeDirectAllocation(origin.id, selectedDestObj.id, numericAmount, observationInput);
+                      }}
+                      className="mt-2.5 pt-2.5 border-t border-blue-200/70 dark:border-blue-900/50 space-y-2 animate-in slide-in-from-top-1 duration-150"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                        <div className="sm:col-span-4 relative">
+                          <span className="absolute left-2.5 top-2 text-neutral-400 font-bold text-xs">R$</span>
+                          <input
+                            type="text"
+                            autoFocus
+                            value={amountInput}
+                            onChange={(e) => setAmountInput(applyCurrencyMask(e.target.value))}
+                            placeholder="Digite o valor..."
+                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white font-bold text-xs focus:ring-2 focus:ring-[#003B6F] outline-none"
+                          />
+                        </div>
+                        <div className="sm:col-span-5">
+                          <input
+                            type="text"
+                            value={observationInput}
+                            onChange={(e) => setObservationInput(e.target.value)}
+                            placeholder="Observação opcional..."
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white text-xs focus:ring-2 focus:ring-[#003B6F] outline-none"
+                          />
+                        </div>
+                        <div className="sm:col-span-3 flex gap-1.5">
+                          <button
+                            type="submit"
+                            disabled={isSaving || isInsufficientBalance || numericAmount <= 0}
+                            className="flex-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-neutral-300 dark:disabled:bg-neutral-800 disabled:text-neutral-500 text-white rounded-lg text-xs font-bold transition-colors"
+                          >
+                            {isThisOriginSaving ? 'Salvando...' : 'Confirmar'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="text-neutral-500">
+                          Destino: <strong className="text-neutral-800 dark:text-neutral-200">{selectedDestObj.code} — {selectedDestObj.name}</strong>
+                        </span>
+                        <div className="flex items-center gap-2.5">
+                          {quickSendAmount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setAmountInput(applyCurrencyMask(quickSendAmount.toFixed(2)))}
+                              className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                              title="Preencher o menor valor entre o saldo disponível e a pendência do destino"
+                            >
+                              Preencher máx. ({formatCurrency(quickSendAmount)})
+                            </button>
+                          )}
+                          {remainingBalance > 0 && remainingBalance !== quickSendAmount && (
+                            <button
+                              type="button"
+                              onClick={() => setAmountInput(applyCurrencyMask(remainingBalance.toFixed(2)))}
+                              className="text-[11px] font-bold text-[#003B6F] dark:text-blue-400 hover:underline"
+                              title="Preencher 100% do saldo disponível desta conta"
+                            >
+                              Todo saldo ({formatCurrency(remainingBalance)})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isInsufficientBalance && (
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1">
+                          <ShieldAlert size={13} /> Saldo insuficiente nesta conta (máx. {formatCurrency(remainingBalance)}).
+                        </p>
+                      )}
+                      {willCauseSurplus && !isInsufficientBalance && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400 font-semibold flex items-center gap-1">
+                          <AlertTriangle size={13} /> Excede a pendência de {selectedDestObj.code} em {formatCurrency(surplusAmountAlert)} (superávit).
+                        </p>
+                      )}
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* COLUNA DIREITA (5/12): DEMANDAS DE DESTINO (ESCOLHER O ALVO) */}
+        <div className="xl:col-span-5 bg-white dark:bg-[#171717] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-5 shadow-sm flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-neutral-100 dark:border-neutral-800">
+            <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400 font-bold">
+              <div className="p-2 bg-emerald-50 dark:bg-emerald-900/30 rounded-xl">
+                <Target size={18} />
+              </div>
+              <div>
+                <h3 className="text-base font-black tracking-tight font-['Montserrat'] text-neutral-900 dark:text-white">
+                  2. Demandas de Destino (Alvo)
+                </h3>
+                <p className="text-[11px] text-neutral-500 font-normal">
+                  Clique na demanda que deseja cobrir agora
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOnlyPendingDestinations(prev => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                  onlyPendingDestinations
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                    : 'bg-neutral-50 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 border-neutral-200 dark:border-neutral-800 hover:border-neutral-300'
+                }`}
+              >
+                {onlyPendingDestinations ? `Liquidadas ocultas (${hiddenLiquidatedDestsCount})` : 'Só pendentes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddDestModal(true)}
+                className="flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors shadow-xs"
+                title="Adicionar Nova Demanda Manual"
+              >
+                <Plus size={14} />
+                <span>Nova</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
+            {destinations.length === 0 && !isLoading && (
+              <div className="text-center py-8 px-4 border-2 border-dashed border-neutral-200 dark:border-neutral-800 rounded-2xl">
+                <div className="w-11 h-11 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 rounded-2xl flex items-center justify-center mx-auto mb-2">
+                  <FileSpreadsheet size={22} />
+                </div>
+                <h4 className="font-bold text-sm text-neutral-800 dark:text-neutral-200">
+                  Nenhuma Demanda de Destino
+                </h4>
+                <p className="text-xs text-neutral-500 mt-1 max-w-xs mx-auto">
+                  Importe automaticamente as 4 demandas dos extratos de {formatMonthLabel(selectedCompetence)}:
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleSyncWithExtratos()}
+                  disabled={isSyncingExtratos}
+                  className="mt-3.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-xs rounded-xl shadow-md transition-all inline-flex items-center gap-2"
+                >
+                  <Zap size={14} />
+                  <span>Importar 4 Demandas dos Extratos</span>
+                </button>
+              </div>
+            )}
+
+            {destinations.length > 0 && visibleDestinations.length === 0 && (
+              <div className="text-center py-8 px-4 border border-dashed border-emerald-200 dark:border-emerald-900 rounded-2xl bg-emerald-50/30 dark:bg-emerald-950/20">
+                <CheckCircle2 size={28} className="mx-auto text-emerald-500 mb-2" />
+                <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  Todas as demandas estão 100% liquidadas!
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOnlyPendingDestinations(false)}
+                  className="mt-2 text-xs font-bold text-neutral-600 dark:text-neutral-300 hover:underline"
+                >
+                  Mostrar demandas liquidadas
+                </button>
+              </div>
+            )}
+
+            {visibleDestinations.map(dest => {
+              const { totalRequired, totalAllocated, pendingDemand, progressPercent, isLiquidated, surplus } = getDestinationTotals(dest.id);
+              const isSelected = selectedDestinationId === dest.id;
+              const linkedCategory = getDestinationExtratoCategory(dest);
+              const categorySummary = linkedCategory ? extratoSummaries[linkedCategory] : null;
+              const isSyncedWithExtrato = categorySummary && totalRequired === categorySummary.total && categorySummary.total > 0;
+
+              return (
+                <div
+                  key={dest.id}
+                  onClick={() => {
+                    setSelectedDestinationId(dest.id);
+                    setExpandedPartialOriginId(null);
+                  }}
+                  className={`p-3 rounded-2xl border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/25 shadow-sm ring-2 ring-emerald-500/20'
+                      : 'border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/35 dark:bg-neutral-900/40 hover:border-emerald-300 dark:hover:border-emerald-800'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 rounded text-[10px] font-black uppercase">
+                          {dest.code}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                          dest.priority === 'Alta' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300' :
+                          dest.priority === 'Média' ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300' :
+                          'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                        }`}>
+                          {dest.priority}
+                        </span>
+                        {isSelected && (
+                          <span className="px-1.5 py-0.5 bg-emerald-600 text-white rounded text-[9px] font-black uppercase tracking-wider">
+                            Alvo Atual
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="font-bold text-sm text-neutral-900 dark:text-white mt-1 truncate">
+                        {dest.name}
+                      </h4>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="text-right">
+                        {isLiquidated ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#00A86B]/15 text-[#00A86B] border border-[#00A86B]/30 rounded-full text-[10px] font-black">
+                            <CheckCircle2 size={11} /> Liquidada
+                          </span>
+                        ) : (
+                          <>
+                            <span className="text-[9px] text-neutral-400 uppercase font-bold block leading-none">Falta</span>
+                            <span className="text-sm font-black font-['Montserrat'] text-neutral-900 dark:text-white">
+                              {formatCurrency(pendingDemand)}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-0.5 pl-1 border-l border-neutral-200 dark:border-neutral-800">
+                        <button
+                          type="button"
+                          onClick={(e) => handleEditDest(dest, e)}
+                          className="p-1 text-neutral-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-md transition-all"
+                          title="Editar Demanda"
+                        >
+                          <Edit2 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteDest(dest.id, e)}
+                          className="p-1 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-md transition-all"
+                          title="Excluir Demanda"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* BARRA COMPACTA DE COBERTURA */}
+                  <div className="mt-2">
+                    <div className="h-1.5 w-full bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-500 rounded-full ${
+                          isLiquidated ? 'bg-[#00A86B]' : 'bg-gradient-to-r from-blue-500 to-emerald-500'
+                        }`}
+                        style={{ width: `${Math.min(100, progressPercent)}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-neutral-500 mt-1 gap-2">
+                      <span className="truncate">
+                        <strong className="text-emerald-600 dark:text-emerald-400">{formatCurrency(totalAllocated)}</strong> / {formatCurrency(totalRequired)} ({progressPercent.toFixed(0)}%)
+                      </span>
+                      {categorySummary && !isSyncedWithExtrato && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSyncWithExtratos(linkedCategory!);
+                          }}
+                          className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 shrink-0"
+                          title="Atualizar total da demanda para o valor apurado no extrato"
+                        >
+                          <RefreshCw size={10} /> Extrato: {formatCurrency(categorySummary.total)}
+                        </button>
+                      )}
+                      {categorySummary && isSyncedWithExtrato && (
+                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-0.5 shrink-0">
+                          <Link2 size={10} /> Extrato OK
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* MINI-RESUMO DE ORIGENS ALOCADAS NESTE DESTINO (COM ESTORNO RÁPIDO) */}
+                  {(() => {
+                    const destAllocs = allocations.filter(a => a.destinationId === dest.id);
+                    if (destAllocs.length === 0) return null;
+                    return (
+                      <div className="mt-2 pt-2 border-t border-neutral-100 dark:border-neutral-800/80 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-bold text-neutral-400 uppercase mr-0.5">Origens:</span>
+                        {destAllocs.map(alloc => {
+                          const orig = origins.find(o => o.id === alloc.originId);
+                          return (
+                            <span
+                              key={alloc.id}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-[10px] font-semibold text-neutral-700 dark:text-neutral-200"
+                              title={alloc.observation || `Transferido às ${alloc.timestamp}`}
+                            >
+                              <strong className="text-[#003B6F] dark:text-blue-400">{orig?.code || 'ORIG'}</strong>
+                              <span>{formatCurrency(alloc.amount)}</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveAllocation(alloc.id);
+                                }}
+                                className="ml-0.5 text-neutral-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                                title="Estornar este lançamento"
+                              >
+                                <X size={10} />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {surplus > 0 && (
+                    <div className="mt-1.5 px-2 py-1 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-400 rounded-lg text-[10px] flex items-center gap-1">
+                      <Info size={11} /> Superávit: +{formatCurrency(surplus)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -1603,9 +1892,9 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
         {allocations.length === 0 ? (
           <div className="text-center py-12 border-2 border-dashed border-neutral-200 dark:border-neutral-800 rounded-2xl">
             <Clock size={36} className="mx-auto text-neutral-300 dark:text-neutral-700 mb-3" />
-            <h4 className="font-bold text-neutral-700 dark:text-neutral-300 text-sm">Nenhum remanejamento realizado nesta sessão</h4>
+            <h4 className="font-bold text-neutral-700 dark:text-neutral-300 text-sm">Nenhum remanejamento registrado</h4>
             <p className="text-xs text-neutral-400 max-w-md mx-auto mt-1">
-              Selecione as contas de origem e destino acima para efetuar lançamentos ou clique em "Executar Exemplo do Requisito".
+              Selecione uma demanda de destino à direita e clique em <strong>Enviar</strong> nas contas de origem à esquerda para registrar sua primeira transferência.
             </p>
           </div>
         ) : (
@@ -1882,6 +2171,58 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
         </div>
       )}
 
+      {/* MODAL DE CONFIRMAÇÃO DE RESTAURAÇÃO DE SALDOS */}
+      {showResetConfirmModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-in fade-in">
+          <div className="bg-white dark:bg-[#1f1f1f] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-6 w-full max-w-sm shadow-2xl flex flex-col items-center text-center">
+            <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 flex items-center justify-center mb-4">
+              <RefreshCw size={30} />
+            </div>
+            <h3 className="text-xl font-black text-neutral-900 dark:text-white mb-2">
+              Restaurar Saldos Originais
+            </h3>
+            <p className="text-sm text-neutral-500 mb-6 leading-relaxed">
+              Deseja limpar todos os {allocations.length} remanejamento(s) de <strong>{formatMonthLabel(selectedCompetence)}</strong> e restaurar os saldos iniciais desta competência?
+              <br />
+              <span className="text-xs text-neutral-400">Os demais meses permanecerão intactos.</span>
+              <br />
+              <strong className="text-rose-500">Esta ação não pode ser desfeita.</strong>
+            </p>
+            <div className="flex justify-stretch w-full gap-3">
+              <button
+                type="button"
+                onClick={() => setShowResetConfirmModal(false)}
+                disabled={isSaving}
+                className="flex-1 px-4 py-3 bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 rounded-xl text-sm font-bold transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleResetAll}
+                disabled={isSaving}
+                className="flex-1 px-4 py-3 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-sm font-bold shadow-lg shadow-rose-600/20 transition-colors"
+              >
+                {isSaving ? 'Restaurando...' : 'Restaurar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
+
+    {/* RELATÓRIO IMPRIMÍVEL PARA TESOURARIA / BANCO (VISÍVEL APENAS NA IMPRESSÃO A4) */}
+    <RemanejamentoPrintReport
+      currentInstitution={currentInstitution}
+      competenceLabel={formatMonthLabel(selectedCompetence)}
+      origins={origins}
+      destinations={destinations}
+      allocations={allocations}
+      getOriginTotals={getOriginTotals}
+      getDestinationTotals={getDestinationTotals}
+      formatCurrency={formatCurrency}
+    />
+    </>
   );
 };
