@@ -6,7 +6,7 @@ import {
   ArrowRight, Info, Edit2, Link2, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { showToast } from '../../components/ui/Toast';
-import { Institution } from '../../types';
+import { Institution, AdminUser } from '../../types';
 import {
   getCurrentMonthId,
   formatMonthLabel,
@@ -234,30 +234,52 @@ const INITIAL_DESTINATION_DEMANDS: DestinationDemand[] = [];
 
 interface RemanejamentoSaldosProps {
   currentInstitution?: Institution | null;
+  currentUser?: AdminUser | null;
 }
 
-export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ currentInstitution }) => {
-  const instId = currentInstitution?.id || 'default';
+export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ currentInstitution, currentUser }) => {
+  const instId = currentInstitution?.id || currentUser?.institution_id || 'default';
   const [origins, setOrigins] = useState<OriginAccount[]>(INITIAL_ORIGIN_ACCOUNTS);
   const [destinations, setDestinations] = useState<DestinationDemand[]>(INITIAL_DESTINATION_DEMANDS);
   const [allocations, setAllocations] = useState<BalanceAllocation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Integração com Extratos da Secretaria de Finanças
   const [selectedCompetence, setSelectedCompetence] = useState<string>(() => getCurrentMonthId());
   const [monthlyHistory, setMonthlyHistory] = useState<Record<string, MonthlyRecord>>({});
   const [isSyncingExtratos, setIsSyncingExtratos] = useState<boolean>(false);
 
-  // Load from Supabase
+  // Load from Supabase (filtrado por institution_id para isolamento multi-tenant)
   useEffect(() => {
+    let isCancelled = false;
+
     const fetchData = async () => {
       setIsLoading(true);
       try {
         const [originsRes, destsRes, allocsRes] = await Promise.all([
-          supabase.from('fin_remanejamento_origens').select('*').order('created_at', { ascending: true }),
-          supabase.from('fin_remanejamento_destinos').select('*').order('created_at', { ascending: true }),
-          supabase.from('fin_remanejamento_alocacoes').select('*').order('created_at', { ascending: false })
+          supabase
+            .from('fin_remanejamento_origens')
+            .select('*')
+            .eq('institution_id', instId)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('fin_remanejamento_destinos')
+            .select('*')
+            .eq('institution_id', instId)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('fin_remanejamento_alocacoes')
+            .select('*')
+            .eq('institution_id', instId)
+            .order('created_at', { ascending: false })
         ]);
+
+        if (isCancelled) return;
+
+        if (originsRes.error) console.error('Erro ao carregar origens:', originsRes.error);
+        if (destsRes.error) console.error('Erro ao carregar destinos:', destsRes.error);
+        if (allocsRes.error) console.error('Erro ao carregar alocações:', allocsRes.error);
 
         if (originsRes.data) {
           setOrigins(originsRes.data.map(o => ({
@@ -277,11 +299,12 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
       } catch (error) {
         console.error('Erro ao carregar dados:', error);
       } finally {
-        setIsLoading(false);
+        if (!isCancelled) setIsLoading(false);
       }
     };
     fetchData();
-  }, []);
+    return () => { isCancelled = true; };
+  }, [instId]);
 
   // Carrega histórico de extratos da instituição (do localStorage e do Supabase)
   useEffect(() => {
@@ -380,6 +403,8 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
 
     let updatedCount = 0;
     let createdCount = 0;
+    let failedCount = 0;
+    let lastErrorMessage = '';
     const currentDestinations = [...destinations];
     const newDestinationsList = [...destinations];
 
@@ -388,15 +413,19 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
       const existingDest = currentDestinations.find(d => getDestinationExtratoCategory(d) === key);
 
       if (existingDest) {
-        try {
-          await supabase
-            .from('fin_remanejamento_destinos')
-            .update({
-              total_required: summary.total
-            })
-            .eq('id', existingDest.id);
-        } catch (err) {
-          console.warn('Falha ao atualizar destino remoto:', err);
+        const { error } = await supabase
+          .from('fin_remanejamento_destinos')
+          .update({
+            total_required: summary.total
+          })
+          .eq('id', existingDest.id)
+          .eq('institution_id', instId);
+
+        if (error) {
+          console.error('Falha ao atualizar destino remoto:', error);
+          failedCount++;
+          lastErrorMessage = error.message;
+          continue;
         }
 
         const idx = newDestinationsList.findIndex(d => d.id === existingDest.id);
@@ -417,46 +446,26 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
           institution_id: instId
         };
 
-        try {
-          const { data, error } = await supabase
-            .from('fin_remanejamento_destinos')
-            .insert(newRecord)
-            .select()
-            .single();
+        const { data, error } = await supabase
+          .from('fin_remanejamento_destinos')
+          .insert(newRecord)
+          .select()
+          .single();
 
-          if (data && !error) {
-            newDestinationsList.push({
-              id: data.id,
-              code: data.code || summary.code,
-              name: data.name,
-              department: data.department || summary.department,
-              totalRequired: Number(data.total_required),
-              priority: (data.priority as 'Alta' | 'Média' | 'Normal') || summary.priority
-            });
-            createdCount++;
-          } else {
-            const localId = `dest-extrato-${key}-${Date.now()}`;
-            newDestinationsList.push({
-              id: localId,
-              code: summary.code,
-              name: summary.name,
-              department: summary.department,
-              totalRequired: summary.total,
-              priority: summary.priority
-            });
-            createdCount++;
-          }
-        } catch {
-          const localId = `dest-extrato-${key}-${Date.now()}`;
+        if (data && !error) {
           newDestinationsList.push({
-            id: localId,
-            code: summary.code,
-            name: summary.name,
-            department: summary.department,
-            totalRequired: summary.total,
-            priority: summary.priority
+            id: data.id,
+            code: data.code || summary.code,
+            name: data.name,
+            department: data.department || summary.department,
+            totalRequired: Number(data.total_required),
+            priority: (data.priority as 'Alta' | 'Média' | 'Normal') || summary.priority
           });
           createdCount++;
+        } else {
+          console.error('Falha ao criar destino a partir do extrato:', error);
+          failedCount++;
+          lastErrorMessage = error?.message || 'Erro desconhecido ao salvar no banco';
         }
       }
     }
@@ -464,7 +473,11 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
     setDestinations(newDestinationsList);
     setIsSyncingExtratos(false);
 
-    if (targetCategoryKey) {
+    if (failedCount > 0 && updatedCount === 0 && createdCount === 0) {
+      showToast(`Não foi possível salvar a sincronização no banco: ${lastErrorMessage}`, 'error');
+    } else if (failedCount > 0) {
+      showToast(`Sincronização parcial (${updatedCount} atualizadas, ${createdCount} criadas, ${failedCount} com erro: ${lastErrorMessage}).`, 'warning');
+    } else if (targetCategoryKey) {
       const summary = extratoSummaries[targetCategoryKey];
       showToast(`${summary.name}: valor atualizado para ${formatCurrency(summary.total)} a partir dos extratos de ${formatMonthLabel(selectedCompetence)}.`, 'success');
     } else {
@@ -477,6 +490,27 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
   const [selectedDestinationId, setSelectedDestinationId] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
   const [observationInput, setObservationInput] = useState<string>('');
+
+  // Garante que sempre haja uma origem/destino válidos selecionados quando as listas são carregadas
+  useEffect(() => {
+    if (origins.length === 0) {
+      if (selectedOriginId !== '') setSelectedOriginId('');
+      return;
+    }
+    if (!selectedOriginId || !origins.some(o => o.id === selectedOriginId)) {
+      setSelectedOriginId(origins[0].id);
+    }
+  }, [origins, selectedOriginId]);
+
+  useEffect(() => {
+    if (destinations.length === 0) {
+      if (selectedDestinationId !== '') setSelectedDestinationId('');
+      return;
+    }
+    if (!selectedDestinationId || !destinations.some(d => d.id === selectedDestinationId)) {
+      setSelectedDestinationId(destinations[0].id);
+    }
+  }, [destinations, selectedDestinationId]);
 
   // Modais de Criação e Edição
   const [showAddOriginModal, setShowAddOriginModal] = useState<boolean>(false);
@@ -558,8 +592,13 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
   const handleExecuteAllocation = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!selectedOriginId || !selectedDestinationId) {
+      showToast('Selecione uma conta de origem e uma demanda de destino válidas.', 'warning');
+      return;
+    }
+
     if (numericAmount <= 0) {
-      alert('Informe um valor válido maior que zero.');
+      showToast('Informe um valor válido maior que zero.', 'warning');
       return;
     }
 
@@ -567,7 +606,7 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
       return; // Bloqueado pelo CA03
     }
     
-    setIsLoading(true);
+    setIsSaving(true);
     const timestampStr = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const observationStr = observationInput.trim() || 'Remanejamento de saldo para cobertura de necessidade';
 
@@ -575,6 +614,7 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
       const { data, error } = await supabase
         .from('fin_remanejamento_alocacoes')
         .insert({
+          institution_id: instId,
           origin_id: selectedOriginId,
           destination_id: selectedDestinationId,
           amount: numericAmount,
@@ -596,12 +636,13 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
         setAllocations(prev => [newAlloc, ...prev]);
         setAmountInput('');
         setObservationInput('');
+        showToast(`Remanejamento de ${formatCurrency(newAlloc.amount)} salvo com sucesso.`, 'success');
       } else {
-        console.error(error);
-        alert('Erro ao salvar alocação');
+        console.error('Erro ao salvar alocação:', error);
+        showToast(`Erro ao salvar alocação: ${error?.message || 'verifique sua conexão e permissões.'}`, 'error');
       }
     } finally {
-      setIsLoading(false);
+      setIsSaving(false);
     }
   };
 
@@ -650,7 +691,8 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
     if (!newOrigin.name || !newOrigin.initialBalance) return;
 
     const parsedBalance = parseBRLToNumber(newOrigin.initialBalance);
-    setIsLoading(true);
+    setIsSaving(true);
+    let saved = false;
 
     try {
       if (editingOriginId) {
@@ -662,7 +704,8 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
             bank: newOrigin.bank,
             initial_balance: parsedBalance
           })
-          .eq('id', editingOriginId);
+          .eq('id', editingOriginId)
+          .eq('institution_id', instId);
 
         if (!error) {
           setOrigins(prev => prev.map(o => o.id === editingOriginId ? {
@@ -672,14 +715,17 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
             bank: newOrigin.bank || o.bank,
             initialBalance: parsedBalance
           } : o));
+          saved = true;
+          showToast('Conta de origem atualizada com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao atualizar conta');
+          console.error('Erro ao atualizar conta:', error);
+          showToast(`Erro ao atualizar conta: ${error.message}`, 'error');
         }
       } else {
         const { data, error } = await supabase
           .from('fin_remanejamento_origens')
           .insert({
+            institution_id: instId,
             code: newOrigin.code || `CONTA-${origins.length + 1}`,
             name: newOrigin.name,
             bank: newOrigin.bank || 'Banco Convencional',
@@ -697,16 +743,21 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
             initialBalance: Number(data.initial_balance)
           };
           setOrigins(prev => [...prev, created]);
+          if (!selectedOriginId) setSelectedOriginId(created.id);
+          saved = true;
+          showToast('Conta de origem salva com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao criar conta');
+          console.error('Erro ao criar conta:', error);
+          showToast(`Erro ao criar conta: ${error?.message || 'verifique suas permissões.'}`, 'error');
         }
       }
     } finally {
-      setIsLoading(false);
-      setNewOrigin({ code: '', name: '', bank: '', initialBalance: '' });
-      setEditingOriginId(null);
-      setShowAddOriginModal(false);
+      setIsSaving(false);
+      if (saved) {
+        setNewOrigin({ code: '', name: '', bank: '', initialBalance: '' });
+        setEditingOriginId(null);
+        setShowAddOriginModal(false);
+      }
     }
   };
 
@@ -733,7 +784,8 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
     if (!newDest.name || !newDest.totalRequired) return;
 
     const parsedRequired = parseBRLToNumber(newDest.totalRequired);
-    setIsLoading(true);
+    setIsSaving(true);
+    let saved = false;
 
     try {
       if (editingDestId) {
@@ -746,7 +798,8 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
             total_required: parsedRequired,
             priority: newDest.priority
           })
-          .eq('id', editingDestId);
+          .eq('id', editingDestId)
+          .eq('institution_id', instId);
 
         if (!error) {
           setDestinations(prev => prev.map(d => d.id === editingDestId ? {
@@ -757,14 +810,17 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
             totalRequired: parsedRequired,
             priority: newDest.priority
           } : d));
+          saved = true;
+          showToast('Demanda de destino atualizada com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao atualizar demanda');
+          console.error('Erro ao atualizar demanda:', error);
+          showToast(`Erro ao atualizar demanda: ${error.message}`, 'error');
         }
       } else {
         const { data, error } = await supabase
           .from('fin_remanejamento_destinos')
           .insert({
+            institution_id: instId,
             code: newDest.code || `DEST-${destinations.length + 1}`,
             name: newDest.name,
             department: newDest.department || 'Geral',
@@ -781,19 +837,24 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
             name: data.name,
             department: data.department || '',
             totalRequired: Number(data.total_required),
-            priority: data.priority as any
+            priority: (data.priority as 'Alta' | 'Média' | 'Normal') || 'Normal'
           };
           setDestinations(prev => [...prev, created]);
+          if (!selectedDestinationId) setSelectedDestinationId(created.id);
+          saved = true;
+          showToast('Demanda de destino salva com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao criar demanda');
+          console.error('Erro ao criar demanda:', error);
+          showToast(`Erro ao criar demanda: ${error?.message || 'verifique suas permissões.'}`, 'error');
         }
       }
     } finally {
-      setIsLoading(false);
-      setNewDest({ code: '', name: '', department: '', totalRequired: '', priority: 'Normal' });
-      setEditingDestId(null);
-      setShowAddDestModal(false);
+      setIsSaving(false);
+      if (saved) {
+        setNewDest({ code: '', name: '', department: '', totalRequired: '', priority: 'Normal' });
+        setEditingDestId(null);
+        setShowAddDestModal(false);
+      }
     }
   };
 
@@ -816,41 +877,56 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
   };
 
   const confirmDeletion = async () => {
-    if (!itemToDelete) return;
+    if (!itemToDelete || !itemToDelete.id) return;
     
-    setIsLoading(true);
+    setIsSaving(true);
     try {
       if (itemToDelete.type === 'origin') {
-        const { error } = await supabase.from('fin_remanejamento_origens').delete().eq('id', itemToDelete.id);
+        const { error } = await supabase
+          .from('fin_remanejamento_origens')
+          .delete()
+          .eq('id', itemToDelete.id)
+          .eq('institution_id', instId);
         if (!error) {
           setOrigins(prev => prev.filter(o => o.id !== itemToDelete.id));
           setAllocations(prev => prev.filter(a => a.originId !== itemToDelete.id));
           if (selectedOriginId === itemToDelete.id) setSelectedOriginId('');
+          showToast('Conta de origem excluída com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao excluir conta.');
+          console.error('Erro ao excluir conta:', error);
+          showToast(`Erro ao excluir conta: ${error.message}`, 'error');
         }
       } else if (itemToDelete.type === 'dest') {
-        const { error } = await supabase.from('fin_remanejamento_destinos').delete().eq('id', itemToDelete.id);
+        const { error } = await supabase
+          .from('fin_remanejamento_destinos')
+          .delete()
+          .eq('id', itemToDelete.id)
+          .eq('institution_id', instId);
         if (!error) {
           setDestinations(prev => prev.filter(d => d.id !== itemToDelete.id));
           setAllocations(prev => prev.filter(a => a.destinationId !== itemToDelete.id));
           if (selectedDestinationId === itemToDelete.id) setSelectedDestinationId('');
+          showToast('Demanda de destino excluída com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao excluir demanda.');
+          console.error('Erro ao excluir demanda:', error);
+          showToast(`Erro ao excluir demanda: ${error.message}`, 'error');
         }
-      } else if (itemToDelete.type === 'allocation' && itemToDelete.id) {
-        const { error } = await supabase.from('fin_remanejamento_alocacoes').delete().eq('id', itemToDelete.id);
+      } else if (itemToDelete.type === 'allocation') {
+        const { error } = await supabase
+          .from('fin_remanejamento_alocacoes')
+          .delete()
+          .eq('id', itemToDelete.id)
+          .eq('institution_id', instId);
         if (!error) {
           setAllocations(prev => prev.filter(a => a.id !== itemToDelete.id));
+          showToast('Alocação estornada com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao remover alocação');
+          console.error('Erro ao remover alocação:', error);
+          showToast(`Erro ao remover alocação: ${error.message}`, 'error');
         }
       }
     } finally {
-      setIsLoading(false);
+      setIsSaving(false);
       setItemToDelete(null);
     }
   };
@@ -858,17 +934,21 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
   // RESET GERAL
   const handleResetAll = async () => {
     if (confirm('Deseja limpar todos os remanejamentos e restaurar os saldos originais?')) {
-      setIsLoading(true);
+      setIsSaving(true);
       try {
-        const { error } = await supabase.from('fin_remanejamento_alocacoes').delete().neq('id', '0');
+        const { error } = await supabase
+          .from('fin_remanejamento_alocacoes')
+          .delete()
+          .eq('institution_id', instId);
         if (!error) {
           setAllocations([]);
+          showToast('Saldos originais restaurados com sucesso.', 'success');
         } else {
-          console.error(error);
-          alert('Erro ao restaurar saldos.');
+          console.error('Erro ao restaurar saldos:', error);
+          showToast(`Erro ao restaurar saldos: ${error.message}`, 'error');
         }
       } finally {
-        setIsLoading(false);
+        setIsSaving(false);
       }
     }
   };
@@ -1355,6 +1435,9 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
                   onChange={(e) => setSelectedOriginId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 text-neutral-900 dark:text-white text-sm font-semibold focus:ring-2 focus:ring-[#003B6F] outline-none transition-all"
                 >
+                  {origins.length === 0 && (
+                    <option value="">Nenhuma conta de origem cadastrada</option>
+                  )}
                   {origins.map(o => {
                     const { remainingBalance } = getOriginTotals(o.id);
                     return (
@@ -1380,6 +1463,9 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
                   onChange={(e) => setSelectedDestinationId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 text-neutral-900 dark:text-white text-sm font-semibold focus:ring-2 focus:ring-[#003B6F] outline-none transition-all"
                 >
+                  {destinations.length === 0 && (
+                    <option value="">Nenhuma demanda de destino cadastrada</option>
+                  )}
                   {destinations.map(d => {
                     const { pendingDemand, isLiquidated } = getDestinationTotals(d.id);
                     const linkedCat = getDestinationExtratoCategory(d);
@@ -1482,14 +1568,14 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
               {/* BOTÃO SUBMIT */}
               <button
                 type="submit"
-                disabled={isInsufficientBalance || numericAmount <= 0}
+                disabled={isSaving || !selectedOriginId || !selectedDestinationId || isInsufficientBalance || numericAmount <= 0}
                 className={`w-full py-3.5 rounded-2xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-md ${
-                  isInsufficientBalance || numericAmount <= 0
+                  isSaving || !selectedOriginId || !selectedDestinationId || isInsufficientBalance || numericAmount <= 0
                     ? 'bg-neutral-200 dark:bg-neutral-800 text-neutral-400 cursor-not-allowed shadow-none'
                     : 'bg-[#003B6F] hover:bg-[#002b52] text-white active:scale-[0.99]'
                 }`}
               >
-                <ArrowRight size={18} /> Confirmar Alocação de Saldo
+                <ArrowRight size={18} /> {isSaving ? 'Salvando...' : 'Confirmar Alocação de Saldo'}
               </button>
 
             </form>
@@ -1656,9 +1742,10 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#003B6F] text-white rounded-xl text-xs font-bold"
+                  disabled={isSaving}
+                  className="px-4 py-2 bg-[#003B6F] disabled:opacity-60 text-white rounded-xl text-xs font-bold"
                 >
-                  Salvar Conta
+                  {isSaving ? 'Salvando...' : 'Salvar Conta'}
                 </button>
               </div>
             </form>
@@ -1750,9 +1837,10 @@ export const RemanejamentoSaldos: React.FC<RemanejamentoSaldosProps> = ({ curren
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#00A86B] text-white rounded-xl text-xs font-bold"
+                  disabled={isSaving}
+                  className="px-4 py-2 bg-[#00A86B] disabled:opacity-60 text-white rounded-xl text-xs font-bold"
                 >
-                  Salvar Demanda
+                  {isSaving ? 'Salvando...' : 'Salvar Demanda'}
                 </button>
               </div>
             </form>

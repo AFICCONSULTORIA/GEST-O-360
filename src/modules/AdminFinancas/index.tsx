@@ -120,6 +120,7 @@ export const FinanceModules: React.FC<FinanceModulesProps> = ({
             >
               <RemanejamentoSaldos
                 currentInstitution={currentInstitution}
+                currentUser={currentUser}
               />
             </motion.div>
           )}
