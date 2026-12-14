@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
+import {
+  checkRateLimitAsync,
+  isPayloadTooLarge,
+  resolveAllowedOrigin,
+} from '../_utils/security.js';
+
+const MAX_BODY_BYTES = 16_384;
 
 type SpecialActionType = 'unlock_user' | 'reset_user_password';
 
@@ -36,11 +43,20 @@ function generateStrongTemporaryPassword(): string {
 
 async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<SpecialActionBody> {
   if (req.body && typeof req.body === 'object') {
+    if (isPayloadTooLarge(req.body, MAX_BODY_BYTES)) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
     return req.body as SpecialActionBody;
   }
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? (JSON.parse(raw) as SpecialActionBody) : {};
@@ -50,6 +66,16 @@ export default async function handler(
   req: IncomingMessage & { body?: unknown },
   res: VercelLikeResponse
 ): Promise<void> {
+  const allowedOrigin = resolveAllowedOrigin(
+    typeof req.headers?.origin === 'string' ? req.headers.origin : null
+  );
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+
   if (req.method === 'OPTIONS') {
     sendJson(res, 204, {});
     return;
@@ -102,13 +128,8 @@ export default async function handler(
     }
 
     // 2. Rate limit distribuído por autor (máx. 10 ações especiais a cada 5 min)
-    const { data: allowedRate } = await adminClient.rpc('check_public_rpc_rate_limit', {
-      p_action: 'support_special_action',
-      p_identifier: actor.id,
-      p_max_attempts: 10,
-      p_window_seconds: 300
-    });
-    if (allowedRate === false) {
+    const allowedRate = await checkRateLimitAsync(`support-special-action:${actor.id}`, 10, 300_000);
+    if (!allowedRate) {
       sendJson(res, 429, {
         error: 'Muitas ações especiais em sequência. Aguarde alguns minutos e tente novamente.'
       });
@@ -222,12 +243,36 @@ export default async function handler(
 
       temporaryPassword = generateStrongTemporaryPassword();
       const { error: resetErr } = await adminClient.auth.admin.updateUserById(authTarget.id, {
-        password: temporaryPassword
+        password: temporaryPassword,
+        user_metadata: {
+          must_change_password: true,
+          password_reset_at: new Date().toISOString()
+        }
       });
       if (resetErr) {
         sendJson(res, 500, { error: 'Não foi possível redefinir a senha do usuário.' });
         return;
       }
+
+      // Força troca de senha no próximo login e revoga sessões anteriores (best-effort)
+      await adminClient
+        .from('admin_users')
+        .update({ last_login: 'Nunca' })
+        .eq('id', targetAdmin.id)
+        .eq('institution_id', institutionId);
+
+      await fetch(
+        `${supabaseUrl.replace(/\/+$/, '')}/auth/v1/admin/users/${encodeURIComponent(authTarget.id)}/logout`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: serviceRoleKey,
+            Authorization: `Bearer ${serviceRoleKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ scope: 'global' })
+        }
+      ).catch(() => {});
     }
 
     // 6. S8: Verifica explicitamente o resultado da auditoria imutável (aborta/reverte se falhar)
@@ -267,6 +312,10 @@ export default async function handler(
       ...(temporaryPassword ? { temporaryPassword } : {})
     });
   } catch (err) {
+    if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+      sendJson(res, 413, { error: 'Payload excede o limite permitido.' });
+      return;
+    }
     console.error('[api/support/special-action] Erro interno:', err instanceof Error ? err.name : 'Error');
     sendJson(res, 500, { error: 'Erro interno ao executar ação especial de suporte.' });
   }

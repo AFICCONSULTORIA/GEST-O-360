@@ -1,5 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
+import {
+  checkRateLimitAsync,
+  isPayloadTooLarge,
+  resolveAllowedOrigin,
+} from '../_utils/security.js';
+
+const MAX_BODY_BYTES = 16_384;
 
 type FamilyAction = 'activate' | 'login' | 'logout' | 'portal' | 'acknowledge';
 
@@ -41,11 +48,20 @@ function getClientIp(req: IncomingMessage): string {
 
 async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<FamilyPortalBody> {
   if (req.body && typeof req.body === 'object') {
+    if (isPayloadTooLarge(req.body, MAX_BODY_BYTES)) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
     return req.body as FamilyPortalBody;
   }
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? (JSON.parse(raw) as FamilyPortalBody) : {};
@@ -55,6 +71,16 @@ export default async function handler(
   req: IncomingMessage & { body?: unknown },
   res: VercelLikeResponse
 ): Promise<void> {
+  const allowedOrigin = resolveAllowedOrigin(
+    typeof req.headers?.origin === 'string' ? req.headers.origin : null
+  );
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+
   if (req.method === 'OPTIONS') {
     sendJson(res, 204, {});
     return;
@@ -86,13 +112,8 @@ export default async function handler(
     const ip = getClientIp(req);
 
     if (action === 'activate' || action === 'login') {
-      const { data: allowedRate } = await adminClient.rpc('check_public_rpc_rate_limit', {
-        p_action: `family_portal_${action}`,
-        p_identifier: ip,
-        p_max_attempts: 10,
-        p_window_seconds: 300
-      });
-      if (allowedRate === false) {
+      const allowedRate = await checkRateLimitAsync(`family-portal-${action}:${ip}`, 10, 300_000);
+      if (!allowedRate) {
         sendJson(res, 429, {
           error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.'
         });
@@ -190,6 +211,10 @@ export default async function handler(
       return;
     }
   } catch (err) {
+    if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+      sendJson(res, 413, { error: 'Payload excede o limite permitido.' });
+      return;
+    }
     console.error('[education/family-portal] Erro interno:', err instanceof Error ? err.name : 'unknown');
     sendJson(res, 500, { error: 'Erro interno no Portal da Família. Tente novamente.' });
   }

@@ -66,6 +66,7 @@ export const FleetLogsTab: React.FC<FleetLogsTabProps> = ({
               className="px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer"
             >
               <option value="all">Todas as Operações ({auditLogs.length})</option>
+              <option value="TROCA_VEICULO">Troca de Veículo (Correção de Placa)</option>
               <option value="EDICAO_ABASTECIMENTO">Edição de Dados (Data Preservada)</option>
               <option value="ALTERACAO_DATA">Alteração Manual de Data</option>
               <option value="ALTERACAO_DOTACAO">Alteração de Ficha Orçamentária</option>
@@ -159,15 +160,17 @@ export const FleetLogsTab: React.FC<FleetLogsTabProps> = ({
             ) : (
               paginatedAuditLogs.map((log) => {
                 const badgeStyle =
-                  log.action_type === 'ALTERACAO_DATA'
-                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300'
-                    : log.action_type === 'EDICAO_ABASTECIMENTO'
-                      ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border-blue-300'
-                      : log.action_type === 'ALTERACAO_DOTACAO'
-                        ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border-purple-300'
-                        : log.action_type === 'EXCLUSAO_ORDEM' || log.action_type === 'GLOSA_ORDEM'
-                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300'
-                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300';
+                  log.action_type === 'TROCA_VEICULO'
+                    ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border-indigo-300'
+                    : log.action_type === 'ALTERACAO_DATA'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300'
+                      : log.action_type === 'EDICAO_ABASTECIMENTO'
+                        ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border-blue-300'
+                        : log.action_type === 'ALTERACAO_DOTACAO'
+                          ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border-purple-300'
+                          : log.action_type === 'EXCLUSAO_ORDEM' || log.action_type === 'GLOSA_ORDEM'
+                            ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300';
 
                 return (
                   <tr

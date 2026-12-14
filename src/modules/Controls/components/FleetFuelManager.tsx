@@ -136,7 +136,8 @@ import {
   getFleetFuelAuditLogsFromSupabase,
   recordFleetFuelAuditLog,
   updateFuelOrderDate,
-  updateFuelOrderFuelType
+  updateFuelOrderFuelType,
+  updateFuelOrderVehicle
 } from '../../../lib/api/fleetFuelAudit';
 import { formatCPF, formatThousands, parseThousands } from '../../../lib/masks';
 import { exportToExcel } from '../../../lib/excelExport';
@@ -187,6 +188,13 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
   const [isEditingOrderFuel, setIsEditingOrderFuel] = useState(false);
   const [orderFuelEditInput, setOrderFuelEditInput] = useState<FuelType>('diesel_s10');
   const [savingOrderFuel, setSavingOrderFuel] = useState(false);
+  const [isEditingOrderVehicle, setIsEditingOrderVehicle] = useState(false);
+  const [orderVehicleEditId, setOrderVehicleEditId] = useState('');
+  const [orderVehicleSearch, setOrderVehicleSearch] = useState('');
+  const [orderVehicleSyncBudget, setOrderVehicleSyncBudget] = useState(true);
+  const [orderVehicleSyncFuel, setOrderVehicleSyncFuel] = useState(false);
+  const [orderVehicleSwapReason, setOrderVehicleSwapReason] = useState('');
+  const [savingOrderVehicle, setSavingOrderVehicle] = useState(false);
 
   // Dados
   const [vehicles, setVehicles] = useState<FleetVehicle[]>([]);
@@ -332,6 +340,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
 
   // Formulário: Lançamento de Canhoto / Execução
   const [executionForm, setExecutionForm] = useState({
+    vehicle_id: '',
     custom_order_number: '',
     supplied_at: '',
     fuel_type: 'diesel_s10' as FuelType,
@@ -1774,6 +1783,12 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
     setFraudClearObservation('');
     setIsEditingOrderDate(false);
     setIsEditingOrderFuel(false);
+    setIsEditingOrderVehicle(false);
+    setOrderVehicleEditId(order.vehicle_id || '');
+    setOrderVehicleSearch('');
+    setOrderVehicleSyncBudget(true);
+    setOrderVehicleSyncFuel(false);
+    setOrderVehicleSwapReason('');
     setOrderFuelEditInput((order.fuel_type || 'diesel_s10') as FuelType);
     const rawOrderDate = (order as any).fueling_date || order.supplied_at || order.created_at;
     setOrderDateEditInput(extractOrderDateYYYYMMDD(rawOrderDate));
@@ -1843,6 +1858,61 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       showToast(err.message || 'Erro ao alterar tipo de combustível.', 'error');
     } finally {
       setSavingOrderFuel(false);
+    }
+  };
+
+  // Salvar troca de veículo (correção de placa informada errada) direto na Janela da Ordem
+  const handleQuickSaveOrderVehicle = async () => {
+    if (!selectedOrderForAction || !orderVehicleEditId) return;
+    const targetVeh = vehicles.find(item => item.id === orderVehicleEditId);
+    if (!targetVeh) {
+      showToast('Selecione um veículo válido da frota.', 'warning');
+      return;
+    }
+    const oldVeh = selectedOrderForAction.vehicle || vehicles.find(item => item.id === selectedOrderForAction.vehicle_id);
+    if (orderVehicleEditId === selectedOrderForAction.vehicle_id && selectedOrderForAction.target_type !== 'galao') {
+      setIsEditingOrderVehicle(false);
+      return;
+    }
+
+    setSavingOrderVehicle(true);
+    try {
+      const targetFuelPrice =
+        biddedPrices[targetVeh.fuel_type]?.price ||
+        CONTRACTUAL_BIDDED_PRICES[targetVeh.fuel_type]?.price ||
+        Number(selectedOrderForAction.bidded_unit_price || selectedOrderForAction.unit_price || 6.19);
+
+      const updated = await updateFuelOrderVehicle(
+        selectedOrderForAction.id,
+        targetVeh.id,
+        {
+          targetVehicle: targetVeh,
+          syncBudgetClassification: orderVehicleSyncBudget,
+          syncFuelType: orderVehicleSyncFuel,
+          newUnitPrice: targetFuelPrice,
+          reason: orderVehicleSwapReason.trim() || undefined,
+          actorName: currentUser?.name || 'Gestor da Frota',
+          actorRole: currentUser?.role || 'Responsável pela Frota',
+          institutionId: currentInstitution?.id || currentUser?.institution_id || 'inst_1'
+        }
+      );
+
+      setSelectedOrderForAction(updated as any);
+      setOrders(prev =>
+        prev.map(o => (o.id === updated.id || o.order_number === updated.order_number ? (updated as any) : o))
+      );
+      setIsEditingOrderVehicle(false);
+      setOrderVehicleSearch('');
+      setOrderVehicleSwapReason('');
+      showToast(
+        `Veículo da Ordem ${updated.order_number} alterado de ${oldVeh?.plate || 'anterior'} para ${targetVeh.plate} (${targetVeh.model}) e registrado no Log de Auditoria!`,
+        'success'
+      );
+      loadData(true);
+    } catch (err: any) {
+      showToast(err.message || 'Erro ao trocar veículo da ordem.', 'error');
+    } finally {
+      setSavingOrderVehicle(false);
     }
   };
 
@@ -2115,6 +2185,7 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       6.19;
     setSelectedOrderForAction(order);
     setExecutionForm({
+      vehicle_id: order.vehicle_id || '',
       custom_order_number: order.order_number || '',
       supplied_at: extractOrderDateYYYYMMDD(rawOrderDate) || new Date().toISOString().slice(0, 10),
       fuel_type: resolvedFuel,
@@ -2387,15 +2458,18 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
   const executeSaveExecution = async (ignoreFraudRisk: boolean = false, fraudJustification: string = '') => {
     if (!selectedOrderForAction) return;
 
+    const isVehicleSwappedInForm = Boolean(executionForm.vehicle_id && executionForm.vehicle_id !== selectedOrderForAction.vehicle_id);
     const isGalaoOrder =
-      selectedOrderForAction.target_type === 'galao' ||
-      selectedOrderForAction.vehicle?.plate === 'GALÃO' ||
-      Boolean(selectedOrderForAction.emergency_call_reason?.startsWith('[GALÃO]'));
+      !isVehicleSwappedInForm &&
+      (selectedOrderForAction.target_type === 'galao' ||
+        selectedOrderForAction.vehicle?.plate === 'GALÃO' ||
+        Boolean(selectedOrderForAction.emergency_call_reason?.startsWith('[GALÃO]')));
 
     const currentKm = isGalaoOrder ? 0 : Number(executionForm.current_odometer);
 
     try {
       const res = await validateAndCompleteFuelOrder(selectedOrderForAction.id, {
+        vehicle_id: executionForm.vehicle_id || undefined,
         current_odometer: currentKm,
         liters_supplied: Number(executionForm.liters_supplied) || selectedOrderForAction.liters_authorized,
         fuel_type: executionForm.fuel_type,
@@ -2477,10 +2551,12 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
     e.preventDefault();
     if (!selectedOrderForAction) return;
 
+    const isVehicleSwappedInForm = Boolean(executionForm.vehicle_id && executionForm.vehicle_id !== selectedOrderForAction.vehicle_id);
     const isGalaoOrder =
-      selectedOrderForAction.target_type === 'galao' ||
-      selectedOrderForAction.vehicle?.plate === 'GALÃO' ||
-      Boolean(selectedOrderForAction.emergency_call_reason?.startsWith('[GALÃO]'));
+      !isVehicleSwappedInForm &&
+      (selectedOrderForAction.target_type === 'galao' ||
+        selectedOrderForAction.vehicle?.plate === 'GALÃO' ||
+        Boolean(selectedOrderForAction.emergency_call_reason?.startsWith('[GALÃO]')));
 
     const currentKm = isGalaoOrder ? 0 : Number(executionForm.current_odometer);
     if (!isGalaoOrder && (isNaN(currentKm) || currentKm <= 0)) {
@@ -2488,12 +2564,18 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
       return;
     }
 
-    const v = selectedOrderForAction.vehicle || vehicles.find(item => item.id === selectedOrderForAction.vehicle_id);
+    const v =
+      (executionForm.vehicle_id ? vehicles.find(item => item.id === executionForm.vehicle_id) : undefined) ||
+      selectedOrderForAction.vehicle ||
+      vehicles.find(item => item.id === selectedOrderForAction.vehicle_id);
     const suppliedLiters = Number(executionForm.liters_supplied) || selectedOrderForAction.liters_authorized;
 
     if (!isGalaoOrder) {
+      const previewPrevOdo = isVehicleSwappedInForm
+        ? (Number(v?.current_odometer || 0) < currentKm ? Number(v?.current_odometer || 0) : 0)
+        : selectedOrderForAction.previous_odometer;
       const previewAudit = calculateRealtimeMetrics(
-        selectedOrderForAction.previous_odometer,
+        previewPrevOdo,
         currentKm,
         suppliedLiters,
         v?.expected_consumption || 8,
@@ -5731,6 +5813,52 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
               </div>
 
               <form onSubmit={handleSaveExecution} className="mt-4 space-y-4">
+                {/* Veículo Abastecido (permite corrigir quando o motorista informou a placa errada) */}
+                {!(
+                  selectedOrderForAction.target_type === 'galao' ||
+                  selectedOrderForAction.vehicle?.plate === 'GALÃO' ||
+                  selectedOrderForAction.emergency_call_reason?.startsWith('[GALÃO]')
+                ) && (
+                  <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-xl border border-indigo-200 dark:border-indigo-800/70 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                        <Car size={14} className="text-indigo-600 dark:text-indigo-400" />
+                        Veículo Abastecido (Placa)
+                      </label>
+                      {executionForm.vehicle_id && executionForm.vehicle_id !== selectedOrderForAction.vehicle_id && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-600 text-white">
+                          Troca de Veículo
+                        </span>
+                      )}
+                    </div>
+                    <select
+                      value={executionForm.vehicle_id}
+                      onChange={e => {
+                        const nextId = e.target.value;
+                        const nextVeh = vehicles.find(item => item.id === nextId);
+                        setExecutionForm(prev => ({
+                          ...prev,
+                          vehicle_id: nextId,
+                          budget_classification_id: nextVeh?.budget_classification_id || prev.budget_classification_id
+                        }));
+                      }}
+                      className="w-full px-3 py-2 bg-white dark:bg-neutral-900 border border-indigo-200 dark:border-indigo-700 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {[...vehicles]
+                        .filter(item => item.plate !== 'GALÃO')
+                        .sort((a, b) => (a.plate || '').localeCompare(b.plate || ''))
+                        .map(item => (
+                          <option key={item.id} value={item.id}>
+                            {item.plate} • {item.model} ({item.department || 'Frota'} • Tanque {item.tank_capacity}L)
+                          </option>
+                        ))}
+                    </select>
+                    <span className="text-[10px] text-indigo-700/80 dark:text-indigo-300/80 block">
+                      Use este campo caso o motorista tenha informado a placa errada. A troca fica registrada na trilha de auditoria.
+                    </span>
+                  </div>
+                )}
+
                 {/* Número da Autorização / Talão Físico + Data do Abastecimento (Editáveis) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-neutral-50 dark:bg-neutral-800/60 rounded-xl border border-neutral-200 dark:border-neutral-700">
                   <div>
@@ -5918,10 +6046,17 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
 
                 {/* PAINEL MATEMÁTICO DE AUDITORIA EM TEMPO REAL (ANTIFRAUDE) */}
                 {(() => {
-                  const v = selectedOrderForAction.vehicle || vehicles.find(item => item.id === selectedOrderForAction.vehicle_id);
-                  const isFirstRecord = !selectedOrderForAction.previous_odometer || selectedOrderForAction.previous_odometer <= 0;
-                  const deltaOdo = (!isFirstRecord && executionForm.current_odometer > selectedOrderForAction.previous_odometer)
-                    ? executionForm.current_odometer - selectedOrderForAction.previous_odometer
+                  const v =
+                    (executionForm.vehicle_id ? vehicles.find(item => item.id === executionForm.vehicle_id) : undefined) ||
+                    selectedOrderForAction.vehicle ||
+                    vehicles.find(item => item.id === selectedOrderForAction.vehicle_id);
+                  const isSwapped = Boolean(executionForm.vehicle_id && executionForm.vehicle_id !== selectedOrderForAction.vehicle_id);
+                  const effectivePrevOdo = isSwapped
+                    ? (Number(v?.current_odometer || 0) < executionForm.current_odometer ? Number(v?.current_odometer || 0) : 0)
+                    : selectedOrderForAction.previous_odometer;
+                  const isFirstRecord = !effectivePrevOdo || effectivePrevOdo <= 0;
+                  const deltaOdo = (!isFirstRecord && executionForm.current_odometer > effectivePrevOdo)
+                    ? executionForm.current_odometer - effectivePrevOdo
                     : 0;
                   const expectedLiters = (v && v.expected_consumption > 0 && deltaOdo > 0)
                     ? (deltaOdo / v.expected_consumption)
@@ -6353,29 +6488,177 @@ export const FleetFuelManager: React.FC<FleetFuelManagerProps> = ({ currentUser,
                 </div>
 
                 {/* Resumo do Veículo, Condutor e Dotação */}
-                <div className="p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200/80 dark:border-neutral-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                  <div className="flex items-center gap-3">
-                    <MercosulPlate plate={v?.plate} size="sm" />
-                    <div>
-                      <h4 className="text-sm font-black text-neutral-900 dark:text-white">
-                        {v?.model || 'Veículo Municipal'}
-                      </h4>
-                      <p className="text-xs text-neutral-500">
-                        {v?.department || 'Secretaria Municipal'} • Condutor: <strong className="text-neutral-700 dark:text-neutral-200">{ord.driver_name}</strong>
-                      </p>
+                <div className="p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200/80 dark:border-neutral-800 space-y-3">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                    <div className="flex items-center gap-3">
+                      <MercosulPlate plate={v?.plate} size="sm" />
+                      <div>
+                        <h4 className="text-sm font-black text-neutral-900 dark:text-white">
+                          {v?.model || 'Veículo Municipal'}
+                        </h4>
+                        <p className="text-xs text-neutral-500">
+                          {v?.department || 'Secretaria Municipal'} • Condutor: <strong className="text-neutral-700 dark:text-neutral-200">{ord.driver_name}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOrderVehicleEditId(ord.vehicle_id || '');
+                          setOrderVehicleSearch('');
+                          setOrderVehicleSyncBudget(true);
+                          setOrderVehicleSyncFuel(false);
+                          setOrderVehicleSwapReason('');
+                          setIsEditingOrderVehicle(prev => !prev);
+                        }}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer flex items-center gap-1.5 transition-colors"
+                        title="Trocar o veículo vinculado a este abastecimento (ex.: motorista passou a placa errada)"
+                      >
+                        <RefreshCw size={13} />
+                        <span>Trocar Veículo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAuditModalOpen(false);
+                          handleOpenBudgetModal(ord);
+                        }}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100/80 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 hover:bg-amber-200 cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Layers size={13} />
+                        <span>{activeBc?.invoice_sheet ? `Ficha ${activeBc.invoice_sheet}` : 'Definir Ficha'}</span>
+                      </button>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsAuditModalOpen(false);
-                      handleOpenBudgetModal(ord);
-                    }}
-                    className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100/80 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 hover:bg-amber-200 cursor-pointer flex items-center gap-1.5"
-                  >
-                    <Layers size={13} />
-                    <span>{activeBc?.invoice_sheet ? `Ficha ${activeBc.invoice_sheet}` : 'Definir Ficha'}</span>
-                  </button>
+
+                  {/* Painel inline para Trocar Veículo (Correção de Placa) */}
+                  {isEditingOrderVehicle && (() => {
+                    const normalizedSearch = orderVehicleSearch.trim().toLowerCase();
+                    const candidateVehicles = [...vehicles]
+                      .filter(item => item.plate !== 'GALÃO')
+                      .filter(item => {
+                        if (!normalizedSearch) return true;
+                        return (
+                          (item.plate || '').toLowerCase().includes(normalizedSearch) ||
+                          (item.model || '').toLowerCase().includes(normalizedSearch) ||
+                          (item.department || '').toLowerCase().includes(normalizedSearch) ||
+                          (item.prefix_code || '').toLowerCase().includes(normalizedSearch)
+                        );
+                      })
+                      .sort((a, b) => (a.plate || '').localeCompare(b.plate || ''));
+                    const selectedTargetVeh = vehicles.find(item => item.id === orderVehicleEditId);
+                    const fuelDiffers = Boolean(
+                      selectedTargetVeh &&
+                      selectedTargetVeh.fuel_type &&
+                      selectedTargetVeh.fuel_type !== ord.fuel_type
+                    );
+
+                    return (
+                      <div className="pt-3 border-t border-indigo-200/70 dark:border-indigo-800/60 space-y-2.5 bg-indigo-50/60 dark:bg-indigo-950/30 p-3 rounded-xl">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                            <Car size={14} className="text-indigo-600 dark:text-indigo-400" />
+                            Trocar Veículo Abastecido (Correção de Placa)
+                          </span>
+                          <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                            Registrado no Log de Auditoria
+                          </span>
+                        </div>
+
+                        <div className="relative">
+                          <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                          <input
+                            type="text"
+                            value={orderVehicleSearch}
+                            onChange={e => setOrderVehicleSearch(e.target.value)}
+                            placeholder="Filtrar por placa, modelo ou secretaria..."
+                            className="w-full pl-8 pr-3 py-1.5 bg-white dark:bg-neutral-900 border border-indigo-200 dark:border-indigo-700 rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        </div>
+
+                        <select
+                          value={orderVehicleEditId}
+                          onChange={e => {
+                            const nextId = e.target.value;
+                            setOrderVehicleEditId(nextId);
+                            setOrderVehicleSyncFuel(false);
+                          }}
+                          className="w-full px-3 py-2 bg-white dark:bg-neutral-900 border border-indigo-300 dark:border-indigo-700 rounded-xl text-xs font-bold text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                        >
+                          <option value="">-- Selecione o veículo correto --</option>
+                          {candidateVehicles.map(item => (
+                            <option key={item.id} value={item.id}>
+                              {item.plate} • {item.model} ({item.department || 'Frota'} • {formatFuelLabel(item.fuel_type)} • Tanque {item.tank_capacity}L)
+                              {item.id === ord.vehicle_id ? ' [Atual]' : ''}
+                            </option>
+                          ))}
+                        </select>
+
+                        {selectedTargetVeh && selectedTargetVeh.id !== ord.vehicle_id && (
+                          <div className="space-y-1.5 text-[11px] text-neutral-700 dark:text-neutral-300">
+                            {selectedTargetVeh.budget_classification_id && (
+                              <label className="flex items-center gap-2 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={orderVehicleSyncBudget}
+                                  onChange={e => setOrderVehicleSyncBudget(e.target.checked)}
+                                  className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                                />
+                                <span>
+                                  Atualizar ficha orçamentária para a dotação de <strong>{selectedTargetVeh.plate}</strong>
+                                </span>
+                              </label>
+                            )}
+
+                            {fuelDiffers && (
+                              <label className="flex items-center gap-2 cursor-pointer select-none text-amber-800 dark:text-amber-300">
+                                <input
+                                  type="checkbox"
+                                  checked={orderVehicleSyncFuel}
+                                  onChange={e => setOrderVehicleSyncFuel(e.target.checked)}
+                                  className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                                />
+                                <span>
+                                  O veículo {selectedTargetVeh.plate} usa <strong>{formatFuelLabel(selectedTargetVeh.fuel_type)}</strong> (ordem está em {formatFuelLabel(ord.fuel_type)}). Atualizar combustível e recalcular valor?
+                                </span>
+                              </label>
+                            )}
+                          </div>
+                        )}
+
+                        <input
+                          type="text"
+                          value={orderVehicleSwapReason}
+                          onChange={e => setOrderVehicleSwapReason(e.target.value)}
+                          placeholder="Motivo da troca (opcional, ex.: motorista informou placa errada)"
+                          className="w-full px-3 py-1.5 bg-white dark:bg-neutral-900 border border-indigo-200 dark:border-indigo-700 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingOrderVehicle(false)}
+                            className="px-3 py-1.5 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white text-xs font-bold cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              savingOrderVehicle ||
+                              !orderVehicleEditId ||
+                              (orderVehicleEditId === ord.vehicle_id && ord.target_type !== 'galao')
+                            }
+                            onClick={handleQuickSaveOrderVehicle}
+                            className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-xs font-black cursor-pointer transition-colors"
+                          >
+                            {savingOrderVehicle ? 'Salvando...' : 'Confirmar Troca de Veículo'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* 4 Cards de Conferência Rápida (Combustível, Valor, KM e Rendimento) */}

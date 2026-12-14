@@ -1,6 +1,54 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
+import {
+  checkRateLimitAsync,
+  isPayloadTooLarge,
+  resolveAllowedOrigin,
+} from '../_utils/security.js';
+
+const MAX_BODY_BYTES = 16_384;
+const ALLOWED_PROVISIONER_ROLES = new Set([
+  'super admin',
+  'super_admin',
+  'superadmin',
+  'admin',
+  'administrador',
+  'prefeito',
+  'secretario',
+  'secretário',
+  'secretario de educacao',
+  'secretário de educação',
+  'diretor',
+  'diretor escolar',
+  'coordenador',
+  'coordenador pedagogico',
+  'coordenador pedagógico',
+  'gestor',
+  'gestor escolar',
+]);
+
+function normalizeRole(role?: string | null): string {
+  return String(role || '').trim().toLowerCase();
+}
+
+function isSuperAdminRole(role?: string | null): boolean {
+  const r = normalizeRole(role);
+  return r === 'super admin' || r === 'super_admin' || r === 'superadmin';
+}
+
+function canProvisionStaff(role?: string | null): boolean {
+  const r = normalizeRole(role);
+  if (!r) return false;
+  if (ALLOWED_PROVISIONER_ROLES.has(r)) return true;
+  return (
+    r.includes('admin') ||
+    r.includes('diretor') ||
+    r.includes('coordenador') ||
+    r.includes('secretar') ||
+    r.includes('gestor')
+  );
+}
 
 interface ProvisionStaffBody {
   staffId?: string;
@@ -33,11 +81,20 @@ function generateStrongInitialPassword(): string {
 
 async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<ProvisionStaffBody> {
   if (req.body && typeof req.body === 'object') {
+    if (isPayloadTooLarge(req.body, MAX_BODY_BYTES)) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
     return req.body as ProvisionStaffBody;
   }
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? (JSON.parse(raw) as ProvisionStaffBody) : {};
@@ -47,6 +104,16 @@ export default async function handler(
   req: IncomingMessage & { body?: unknown },
   res: VercelLikeResponse
 ): Promise<void> {
+  const allowedOrigin = resolveAllowedOrigin(
+    typeof req.headers?.origin === 'string' ? req.headers.origin : null
+  );
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+
   if (req.method === 'OPTIONS') {
     sendJson(res, 204, {});
     return;
@@ -100,12 +167,51 @@ export default async function handler(
       .eq('status', 'Ativo')
       .maybeSingle();
 
-    if (!adminProfile) {
+    if (!adminProfile || !canProvisionStaff(adminProfile.role)) {
       sendJson(res, 403, { error: 'Apenas gestores autorizados podem provisionar contas de educadores.' });
       return;
     }
 
+    if (!(await checkRateLimitAsync(`provision-staff:${actor.id}`, 15, 60_000))) {
+      sendJson(res, 429, { error: 'Muitas solicitações de provisionamento. Aguarde um minuto.' });
+      return;
+    }
+
     const institutionId = String(adminProfile.institution_id || 'inst_1');
+    const actorIsSuper = isSuperAdminRole(adminProfile.role);
+
+    // Proteção contra Account Takeover cross-tenant / escalação para Super Admin:
+    // Verifica se o e-mail alvo pertence a um usuário administrativo de outra instituição ou Super Admin.
+    const { data: existingAdminTarget } = await adminClient
+      .from('admin_users')
+      .select('id, institution_id, role')
+      .ilike('email', cleanEmail)
+      .maybeSingle();
+
+    if (existingAdminTarget) {
+      if (isSuperAdminRole(existingAdminTarget.role) && !actorIsSuper) {
+        sendJson(res, 403, { error: 'Operação não permitida para este e-mail.' });
+        return;
+      }
+      const targetInst = String(existingAdminTarget.institution_id || '').trim();
+      if (!actorIsSuper && targetInst && targetInst !== institutionId) {
+        sendJson(res, 403, { error: 'Acesso negado: e-mail pertence a outra instituição.' });
+        return;
+      }
+    }
+
+    // Confirma que o educador alvo pertence à mesma instituição (evita alteração arbitrária de contas)
+    let staffQuery = adminClient
+      .from('edu_staff')
+      .select('id, institution_id, email')
+      .eq('institution_id', institutionId);
+    if (body.staffId) {
+      staffQuery = staffQuery.eq('id', body.staffId);
+    } else {
+      staffQuery = staffQuery.ilike('email', cleanEmail);
+    }
+    const { data: staffRecord } = await staffQuery.maybeSingle();
+
     const chosenPassword =
       body.password && body.password.trim().length >= 8
         ? body.password.trim()
@@ -120,9 +226,15 @@ export default async function handler(
         perPage: 200
       });
       if (listErr || !listData) break;
-      const batch = listData.users as Array<{ id: string; email?: string }>;
+      const batch = listData.users as Array<{ id: string; email?: string; user_metadata?: Record<string, unknown> }>;
       const existing = batch.find((u) => (u.email || '').trim().toLowerCase() === cleanEmail);
       if (existing) {
+        // Garante isolamento multi-tenant também pelos metadados da conta Auth
+        const existingInst = String(existing.user_metadata?.institution_id || '').trim();
+        if (!actorIsSuper && existingInst && existingInst !== institutionId) {
+          sendJson(res, 403, { error: 'Acesso negado: conta pertence a outra instituição.' });
+          return;
+        }
         authUserId = existing.id;
         break;
       }
@@ -148,6 +260,12 @@ export default async function handler(
       authUserId = createdUser.user.id;
       temporaryPassword = chosenPassword;
     } else if (body.password && body.password.trim().length >= 8) {
+      if (!staffRecord && !actorIsSuper) {
+        sendJson(res, 403, {
+          error: 'Não é permitido redefinir senha de uma conta que não está vinculada ao quadro de educadores desta instituição.'
+        });
+        return;
+      }
       const { error: updPassErr } = await adminClient.auth.admin.updateUserById(authUserId, {
         password: chosenPassword
       });
@@ -179,6 +297,10 @@ export default async function handler(
       temporaryPassword
     });
   } catch (err) {
+    if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+      sendJson(res, 413, { error: 'Payload excede o limite permitido.' });
+      return;
+    }
     console.error('[education/provision-staff-account] Erro interno:', err instanceof Error ? err.name : 'unknown');
     sendJson(res, 500, { error: 'Erro interno ao provisionar acesso do educador.' });
   }

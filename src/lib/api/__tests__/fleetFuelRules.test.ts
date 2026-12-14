@@ -34,6 +34,8 @@ import {
   formatDateBRFromRaw,
   parseExcelDate,
   registerLegacyFuelOrdersBatch,
+  updateFuelOrderVehicle,
+  getFleetFuelAuditLogs,
 } from '../fleetFuelAudit';
 
 describe('calculateRealtimeMetrics: matriz antifraude de combustível', () => {
@@ -314,5 +316,181 @@ describe('Guarda anti-duplicação na emissão de requisições de abastecimento
         litersAuthorized: 120,
       }),
     ).toBe(false);
+  });
+});
+
+describe('updateFuelOrderVehicle: troca de veículo (correção de placa informada errada)', () => {
+  const createMemoryStorage = () => {
+    const store = new Map<string, string>();
+    return {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => { store.set(k, String(v)); },
+      removeItem: (k: string) => { store.delete(k); },
+      clear: () => { store.clear(); },
+    };
+  };
+
+  it('troca o veículo da ordem, recalcula consumo/semáforo, sincroniza ficha e registra log TROCA_VEICULO', async () => {
+    const memStorage = createMemoryStorage();
+    vi.stubGlobal('localStorage', memStorage);
+
+    const wrongVehicle = {
+      id: 'veh-wrong',
+      institution_id: 'inst_1',
+      plate: 'AAA-1111',
+      model: 'Gol 1.0',
+      department: 'Obras',
+      fuel_type: 'gasolina' as const,
+      tank_capacity: 50,
+      metric_type: 'km' as const,
+      expected_consumption: 12,
+      current_odometer: 90000,
+      status: 'ativo' as const,
+      budget_classification_id: '00000000-0000-4000-8000-000000000011',
+      created_at: '2026-01-01T00:00:00.000Z',
+    };
+    const rightVehicle = {
+      id: 'veh-right',
+      institution_id: 'inst_1',
+      plate: 'BBB-2222',
+      model: 'Strada Endurance',
+      department: 'Saúde',
+      fuel_type: 'gasolina' as const,
+      tank_capacity: 55,
+      metric_type: 'km' as const,
+      expected_consumption: 10,
+      current_odometer: 10000,
+      status: 'ativo' as const,
+      budget_classification_id: '00000000-0000-4000-8000-000000000057',
+      created_at: '2026-01-01T00:00:00.000Z',
+    };
+    const order = {
+      id: 'ord-swap-1',
+      institution_id: 'inst_1',
+      order_number: '0022500',
+      vehicle_id: wrongVehicle.id,
+      vehicle: wrongVehicle,
+      driver_name: 'Carlos Motorista',
+      station_name: 'Posto Central',
+      fuel_type: 'gasolina' as const,
+      bidded_unit_price: 6.29,
+      unit_price: 6.29,
+      liters_authorized: 30,
+      liters_supplied: 30,
+      total_authorized_value: 188.7,
+      total_value: 188.7,
+      previous_odometer: 90000,
+      current_odometer: 10300,
+      anomaly_level: 'bloqueio_critico' as const,
+      anomaly_reason: 'Odômetro regressivo',
+      supply_mode: 'litragem_fixa' as const,
+      authorized_by_name: 'Gestor',
+      authorized_by_role: 'Responsável pela Frota',
+      budget_classification_id: wrongVehicle.budget_classification_id,
+      status: 'abastecido' as const,
+      created_at: '2026-04-10T12:00:00.000Z',
+      supplied_at: '2026-04-10T12:00:00.000Z',
+    };
+
+    memStorage.setItem('gestao360_real_vehicles', JSON.stringify([wrongVehicle, rightVehicle]));
+    memStorage.setItem('gestao360_real_orders', JSON.stringify([order]));
+
+    const updated = await updateFuelOrderVehicle(order.id, rightVehicle.id, {
+      targetVehicle: rightVehicle,
+      syncBudgetClassification: true,
+      reason: 'Motorista informou placa errada na bomba',
+      actorName: 'Gestor Teste',
+      actorRole: 'Responsável pela Frota',
+      institutionId: 'inst_1',
+    });
+
+    expect(updated.vehicle_id).toBe(rightVehicle.id);
+    expect(updated.vehicle?.plate).toBe('BBB-2222');
+    expect(updated.previous_odometer).toBe(10000);
+    expect(updated.calculated_km_per_liter).toBe(10); // (10300 - 10000) / 30 = 10 km/L
+    expect(updated.anomaly_level).toBe('none');
+    expect(updated.budget_classification_id).toBe(rightVehicle.budget_classification_id);
+
+    const logs = getFleetFuelAuditLogs('inst_1');
+    expect(logs[0]).toMatchObject({
+      action_type: 'TROCA_VEICULO',
+      order_number: '0022500',
+      vehicle_plate: 'BBB-2222',
+    });
+    expect(logs[0].changes.some(c => c.field === 'vehicle_id' && c.oldValue.includes('AAA-1111') && c.newValue.includes('BBB-2222'))).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it('respeita trava física de tanque ao trocar para veículo com tanque menor em ordem ainda autorizada', async () => {
+    const memStorage = createMemoryStorage();
+    vi.stubGlobal('localStorage', memStorage);
+
+    const truck = {
+      id: 'veh-truck',
+      institution_id: 'inst_1',
+      plate: 'CAM-1000',
+      model: 'Caminhão Caçamba',
+      department: 'Obras',
+      fuel_type: 'diesel_s10' as const,
+      tank_capacity: 200,
+      metric_type: 'km' as const,
+      expected_consumption: 3.5,
+      current_odometer: 50000,
+      status: 'ativo' as const,
+      created_at: '2026-01-01T00:00:00.000Z',
+    };
+    const moto = {
+      id: 'veh-moto',
+      institution_id: 'inst_1',
+      plate: 'MOT-0001',
+      model: 'Honda Bros 160',
+      department: 'Fiscalização',
+      fuel_type: 'gasolina' as const,
+      tank_capacity: 12,
+      metric_type: 'km' as const,
+      expected_consumption: 35,
+      current_odometer: 8000,
+      status: 'ativo' as const,
+      created_at: '2026-01-01T00:00:00.000Z',
+    };
+    const order = {
+      id: 'ord-swap-2',
+      institution_id: 'inst_1',
+      order_number: '0022501',
+      vehicle_id: truck.id,
+      vehicle: truck,
+      driver_name: 'João',
+      station_name: 'Posto Central',
+      fuel_type: 'diesel_s10' as const,
+      bidded_unit_price: 6.19,
+      unit_price: 6.19,
+      liters_authorized: 80,
+      total_authorized_value: 495.2,
+      total_value: 495.2,
+      previous_odometer: 50000,
+      anomaly_level: 'none' as const,
+      supply_mode: 'litragem_fixa' as const,
+      authorized_by_name: 'Gestor',
+      authorized_by_role: 'Responsável pela Frota',
+      status: 'autorizado_pendente' as const,
+      created_at: '2026-04-10T12:00:00.000Z',
+    };
+
+    memStorage.setItem('gestao360_real_vehicles', JSON.stringify([truck, moto]));
+    memStorage.setItem('gestao360_real_orders', JSON.stringify([order]));
+
+    const updated = await updateFuelOrderVehicle(order.id, moto.id, {
+      targetVehicle: moto,
+      syncFuelType: true,
+      newUnitPrice: 6.29,
+      institutionId: 'inst_1',
+    });
+
+    expect(updated.vehicle_id).toBe(moto.id);
+    expect(updated.fuel_type).toBe('gasolina');
+    expect(updated.total_value).toBe(Number((80 * 6.29).toFixed(2)));
+    expect(updated.anomaly_level).toBe('bloqueio_critico');
+    expect(updated.anomaly_reason).toMatch(/capacidade nominal do tanque/i);
+    vi.unstubAllGlobals();
   });
 });

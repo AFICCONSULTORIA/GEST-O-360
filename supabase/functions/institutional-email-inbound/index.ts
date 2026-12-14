@@ -83,7 +83,7 @@ async function verifyResendSignature(
     .map((part) => part.split(',')[1])
     .filter(Boolean);
 
-  return candidates.some((c) => c === expectedSig);
+  return candidates.some((c) => timingSafeEqualStrings(c, expectedSig));
 }
 
 serve(async (req: Request) => {
@@ -199,7 +199,8 @@ serve(async (req: Request) => {
       .eq('status', 'active');
 
     if (accErr) {
-      return new Response(JSON.stringify({ ok: false, error: accErr.message }), {
+      console.error('[institutional-email-inbound] Erro ao consultar contas:', accErr.code || 'db_error');
+      return new Response(JSON.stringify({ ok: false, error: 'Erro interno ao consultar contas de e-mail.' }), {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -257,7 +258,8 @@ serve(async (req: Request) => {
       .insert(rowsToInsert);
 
     if (insertErr) {
-      return new Response(JSON.stringify({ ok: false, error: insertErr.message }), {
+      console.error('[institutional-email-inbound] Erro ao gravar mensagem:', insertErr.code || 'db_error');
+      return new Response(JSON.stringify({ ok: false, error: 'Erro interno ao armazenar mensagem recebida.' }), {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -268,9 +270,9 @@ serve(async (req: Request) => {
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Erro interno no webhook inbound.';
+    console.error('[institutional-email-inbound] Erro interno:', err instanceof Error ? err.name : 'UnknownError');
     return new Response(
-      JSON.stringify({ ok: false, error: message }),
+      JSON.stringify({ ok: false, error: 'Erro interno no webhook inbound.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

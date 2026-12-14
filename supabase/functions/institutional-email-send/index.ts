@@ -16,7 +16,6 @@ function resolveAllowedOrigin(originHeader: string | null): string {
     if (
       host === 'gestao360sistema.com.br' ||
       host.endsWith('.gestao360sistema.com.br') ||
-      host.endsWith('.vercel.app') ||
       host === 'localhost' ||
       host === '127.0.0.1'
     ) {
@@ -115,6 +114,44 @@ serve(async (req: Request) => {
     });
   }
 
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!serviceRoleKey) {
+    return new Response(JSON.stringify({ ok: false, error: 'Configuração administrativa Supabase ausente.' }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const adminClient = createClient(supabaseUrl, serviceRoleKey);
+  const callerEmail = (userData.user.email || '').trim().toLowerCase();
+  const { data: activeStaff } = await adminClient
+    .from('admin_users')
+    .select('id, status')
+    .or(callerEmail ? `id.eq.${userData.user.id},email.ilike.${callerEmail}` : `id.eq.${userData.user.id}`)
+    .eq('status', 'Ativo')
+    .limit(1)
+    .maybeSingle();
+
+  if (!activeStaff) {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Apenas servidores ativos podem enviar e-mails institucionais.' }),
+      { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+
+  const { data: rateAllowed } = await adminClient.rpc('check_public_rpc_rate_limit', {
+    p_bucket: 'edge:institutional-email-send',
+    p_subject: userData.user.id,
+    p_max_attempts: 25,
+    p_window_seconds: 300,
+  });
+  if (rateAllowed === false) {
+    return new Response(
+      JSON.stringify({ ok: false, error: 'Limite de envios de e-mail atingido. Aguarde alguns minutos.' }),
+      { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+
   try {
     const body: SendRequestBody = await req.json();
     const { from, to, cc, subject, text, html, reply_to, attachments } = body;
@@ -206,13 +243,13 @@ serve(async (req: Request) => {
     const resendJson = await resendResp.json().catch(() => ({}));
 
     if (!resendResp.ok) {
+      console.error('[institutional-email-send] Falha no provedor Resend:', resendResp.status);
       return new Response(
         JSON.stringify({
           ok: false,
-          error: resendJson?.message || resendJson?.error || `Resend HTTP ${resendResp.status}`,
-          details: resendJson,
+          error: 'Não foi possível concluir o envio do e-mail no provedor.',
         }),
-        { status: resendResp.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        { status: resendResp.status >= 400 && resendResp.status < 500 ? 400 : 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
@@ -221,9 +258,9 @@ serve(async (req: Request) => {
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Erro interno ao enviar e-mail.';
+    console.error('[institutional-email-send] Erro interno:', err instanceof Error ? err.name : 'UnknownError');
     return new Response(
-      JSON.stringify({ ok: false, error: message }),
+      JSON.stringify({ ok: false, error: 'Erro interno ao enviar e-mail.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

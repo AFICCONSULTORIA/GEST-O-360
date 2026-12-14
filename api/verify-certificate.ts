@@ -1,5 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient } from '@supabase/supabase-js';
+import { checkRateLimitAsync, resolveAllowedOrigin } from './_utils/security.js';
+
+function getClientIp(req: IncomingMessage): string {
+  const fwd = req.headers?.['x-forwarded-for'];
+  const raw = Array.isArray(fwd) ? fwd[0] : fwd || req.socket?.remoteAddress || 'unknown';
+  return String(raw).split(',')[0].trim().slice(0, 64) || 'unknown';
+}
 
 interface VercelLikeResponse extends ServerResponse {
   status?: (code: number) => VercelLikeResponse;
@@ -37,12 +44,28 @@ export default async function handler(
   req: IncomingMessage,
   res: VercelLikeResponse
 ): Promise<void> {
+  const allowedOrigin = resolveAllowedOrigin(
+    typeof req.headers?.origin === 'string' ? req.headers.origin : null
+  );
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
+
   if (req.method === 'OPTIONS') {
     sendJson(res, 204, {});
     return;
   }
   if (req.method !== 'GET') {
     sendJson(res, 405, { error: 'Método não permitido.' });
+    return;
+  }
+
+  const ip = getClientIp(req);
+  if (!(await checkRateLimitAsync(`verify-certificate:${ip}`, 20, 60_000))) {
+    sendJson(res, 429, { error: 'Muitas consultas em sequência. Aguarde um minuto e tente novamente.' });
     return;
   }
 

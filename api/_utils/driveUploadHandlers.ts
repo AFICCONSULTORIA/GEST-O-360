@@ -21,6 +21,80 @@ import {
   restHeaders,
 } from './driveHandlerContext.js';
 
+const BLOCKED_UPLOAD_EXTENSIONS = new Set([
+  'html',
+  'htm',
+  'xhtml',
+  'svg',
+  'svgz',
+  'js',
+  'mjs',
+  'cjs',
+  'jsx',
+  'ts',
+  'tsx',
+  'php',
+  'phtml',
+  'asp',
+  'aspx',
+  'jsp',
+  'exe',
+  'dll',
+  'msi',
+  'bat',
+  'cmd',
+  'sh',
+  'bash',
+  'ps1',
+  'vbs',
+  'vbe',
+  'wsf',
+  'scr',
+  'com',
+  'jar',
+  'hta',
+  'cpl',
+  'reg',
+]);
+
+const BLOCKED_UPLOAD_MIME_TYPES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'application/javascript',
+  'text/javascript',
+  'application/x-javascript',
+  'application/x-php',
+  'text/x-php',
+  'application/x-msdownload',
+  'application/x-dosexec',
+  'application/x-sh',
+  'application/x-csh',
+  'application/x-bat',
+  'application/java-archive',
+]);
+
+export function sanitizeMimeType(raw: string): string {
+  const cleaned = raw.replace(/[\r\n\t\x00-\x1f\x7f]/g, '').trim().toLowerCase();
+  if (!cleaned || !/^[a-z0-9.+-]+\/[a-z0-9.+_-]+$/.test(cleaned)) {
+    return 'application/octet-stream';
+  }
+  return cleaned;
+}
+
+export function isBlockedUploadFile(fileName: string, mimeType: string): boolean {
+  const cleanMime = sanitizeMimeType(mimeType);
+  if (BLOCKED_UPLOAD_MIME_TYPES.has(cleanMime)) return true;
+
+  const trimmed = fileName.trim().toLowerCase();
+  const lastDot = trimmed.lastIndexOf('.');
+  if (lastDot >= 0 && lastDot < trimmed.length - 1) {
+    const ext = trimmed.slice(lastDot + 1);
+    if (BLOCKED_UPLOAD_EXTENSIONS.has(ext)) return true;
+  }
+  return false;
+}
+
 export async function handleUpload(ctx: HandlerContext) {
   const { req, res } = ctx;
   const institutionId = bodyString(req, 'institutionId', 'inst_1', 120);
@@ -28,13 +102,19 @@ export async function handleUpload(ctx: HandlerContext) {
   const targetFolderUuid = isUuid(req.body?.folderId) ? req.body.folderId : null;
   const tags = cleanTagList(req.body?.tags);
   const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : '';
-  const mimeType = bodyString(req, 'mimeType', 'application/octet-stream', 160);
+  const mimeType = sanitizeMimeType(bodyString(req, 'mimeType', 'application/octet-stream', 160));
   const base64Data = req.body?.base64Data;
   const description = typeof req.body?.description === 'string' ? req.body.description.slice(0, 500) : '';
   const uploadedByName = bodyString(req, 'uploadedByName', 'Servidor Público', 120);
 
   if (!fileName || typeof base64Data !== 'string' || !base64Data) {
     return res.status(400).json({ error: 'Nome do arquivo e conteúdo em Base64 são obrigatórios.' });
+  }
+
+  if (isBlockedUploadFile(fileName, mimeType)) {
+    return res.status(400).json({
+      error: 'Tipo de arquivo não permitido por segurança (arquivos executáveis, scripts ou HTML/SVG ativos são bloqueados).',
+    });
   }
 
   if (isPayloadTooLarge(base64Data, 4_400_000)) {
@@ -115,12 +195,17 @@ export async function handleUploadInit(ctx: HandlerContext) {
   const institutionName = bodyString(req, 'institutionName', 'Prefeitura Municipal', 120);
   const folderId = isUuid(req.body?.folderId) ? req.body.folderId : null;
   const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim().slice(0, 200) : '';
-  const mimeType = bodyString(req, 'mimeType', 'application/octet-stream', 160);
+  const mimeType = sanitizeMimeType(bodyString(req, 'mimeType', 'application/octet-stream', 160));
   const description = typeof req.body?.description === 'string' ? req.body.description.slice(0, 500) : '';
   const size = Number(req.body?.size);
 
   if (!fileName) {
     return res.status(400).json({ error: 'Nome do arquivo é obrigatório.' });
+  }
+  if (isBlockedUploadFile(fileName, mimeType)) {
+    return res.status(400).json({
+      error: 'Tipo de arquivo não permitido por segurança (arquivos executáveis, scripts ou HTML/SVG ativos são bloqueados).',
+    });
   }
   if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_UPLOAD_BYTES) {
     return res.status(413).json({ error: 'O arquivo excede o limite de 50 MB por envio.' });

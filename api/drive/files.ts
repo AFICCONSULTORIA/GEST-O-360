@@ -302,9 +302,24 @@ async function handleDownloadChunk(ctx: HandlerContext, downloadId: string) {
     (Number(fileResp.headers.get('content-length')) || Number(row.size_bytes) || body.length);
 
   const safeName = (row.file_name || 'arquivo').replace(/[^\w.\-() ]+/g, '_');
-  const isInline = String(req.query?.inline || '') === '1';
-  res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
-  res.setHeader('Content-Disposition', `${isInline ? 'inline' : 'attachment'}; filename="${safeName}"`);
+  const requestedInline = String(req.query?.inline || '') === '1';
+  const rawMime = String(row.mime_type || 'application/octet-stream').trim().toLowerCase();
+  // Allowlist estrita para visualização inline (evita Stored XSS via HTML/SVG/JS no mesmo domínio)
+  const isSafeInlineMime =
+    rawMime === 'application/pdf' ||
+    rawMime === 'image/png' ||
+    rawMime === 'image/jpeg' ||
+    rawMime === 'image/webp' ||
+    rawMime === 'image/gif' ||
+    rawMime === 'text/plain' ||
+    rawMime.startsWith('audio/') ||
+    rawMime.startsWith('video/');
+  const effectiveInline = requestedInline && isSafeInlineMime;
+  const effectiveContentType = isSafeInlineMime ? rawMime : 'application/octet-stream';
+
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Type', effectiveContentType);
+  res.setHeader('Content-Disposition', `${effectiveInline ? 'inline' : 'attachment'}; filename="${safeName}"`);
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges');

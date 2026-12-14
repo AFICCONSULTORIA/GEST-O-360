@@ -260,6 +260,7 @@ export interface OrderCompletionPayload {
   audit_justification?: string;
   supplied_at?: string;
   driver_name?: string;
+  vehicle_id?: string;
   vehicle_plate?: string;
   custom_order_number?: string; // Permite alterar o número da autorização ao corrigir
   order_number?: string;
@@ -278,6 +279,7 @@ export type FleetFuelAuditActionType =
   | 'ALTERACAO_DATA'
   | 'ALTERACAO_COMBUSTIVEL'
   | 'ALTERACAO_DOTACAO'
+  | 'TROCA_VEICULO'
   | 'EMISSAO_ORDEM'
   | 'HOMOLOGACAO_TCE'
   | 'REABERTURA_ORDEM'
@@ -958,13 +960,16 @@ export async function validateAndCompleteFuelOrder(
 
   // 2. Buscar veículo (com fallback para supabaseAnon e fallback seguro para nunca perder as fotos)
   let vehicles = getLocalVehicles();
-  let vehicle = vehicles.find(v => v.id === order!.vehicle_id) || order.vehicle;
+  const originalVehicle = vehicles.find(v => v.id === order!.vehicle_id) || order.vehicle;
+  const requestedVehicleId = completionData.vehicle_id?.trim() || order.vehicle_id;
+  const isVehicleSwap = Boolean(completionData.vehicle_id && completionData.vehicle_id !== order.vehicle_id);
+  let vehicle = vehicles.find(v => v.id === requestedVehicleId) || (!isVehicleSwap ? order.vehicle : undefined);
 
-  if (!vehicle && order.vehicle_id) {
+  if (!vehicle && requestedVehicleId) {
     try {
-      let { data, error } = await supabase.from('fleet_vehicles').select('*').eq('id', order.vehicle_id).maybeSingle();
+      let { data, error } = await supabase.from('fleet_vehicles').select('*').eq('id', requestedVehicleId).maybeSingle();
       if (error || !data) {
-        const anonVeh = await supabaseAnon.from('fleet_vehicles').select('*').eq('id', order.vehicle_id).maybeSingle();
+        const anonVeh = await supabaseAnon.from('fleet_vehicles').select('*').eq('id', requestedVehicleId).maybeSingle();
         if (anonVeh.data) data = anonVeh.data;
       }
       if (data) vehicle = data as FleetVehicle;
@@ -973,7 +978,7 @@ export async function validateAndCompleteFuelOrder(
 
   if (!vehicle) {
     vehicle = {
-      id: order.vehicle_id,
+      id: requestedVehicleId,
       institution_id: order.institution_id || 'inst_1',
       plate: completionData.vehicle_plate?.trim().toUpperCase() || 'FROTA',
       model: 'Veículo Oficial',
@@ -989,13 +994,30 @@ export async function validateAndCompleteFuelOrder(
   }
 
   const isGalaoOrder =
-    order.target_type === 'galao' ||
-    vehicle.plate === 'GALÃO' ||
-    Boolean(order.emergency_call_reason?.startsWith('[GALÃO]'));
+    !isVehicleSwap &&
+    (order.target_type === 'galao' ||
+      vehicle.plate === 'GALÃO' ||
+      Boolean(order.emergency_call_reason?.startsWith('[GALÃO]')));
 
   const suppliedLiters = completionData.liters_supplied && completionData.liters_supplied > 0
     ? completionData.liters_supplied
     : order.liters_authorized;
+
+  // Se houve troca de veículo, recalcula o odômetro anterior com base no histórico do novo veículo
+  let effectivePreviousOdometer = order.previous_odometer;
+  if (isVehicleSwap && !isGalaoOrder) {
+    const targetCurrentOdo = Number(completionData.current_odometer || 0);
+    const priorOrdersForNewVehicle = orders.filter(
+      o => o.id !== order!.id && o.vehicle_id === vehicle!.id && Number(o.current_odometer || 0) > 0 && (targetCurrentOdo <= 0 || Number(o.current_odometer || 0) < targetCurrentOdo)
+    );
+    if (priorOrdersForNewVehicle.length > 0) {
+      effectivePreviousOdometer = Math.max(...priorOrdersForNewVehicle.map(o => Number(o.current_odometer || 0)));
+    } else if (Number(vehicle.current_odometer || 0) > 0 && (targetCurrentOdo <= 0 || Number(vehicle.current_odometer || 0) < targetCurrentOdo)) {
+      effectivePreviousOdometer = Number(vehicle.current_odometer || 0);
+    } else {
+      effectivePreviousOdometer = 0;
+    }
+  }
 
   // 3. Execução dos cálculos e motor antifraude (galões são isentos de odômetro)
   const audit: ConsumptionAuditCalculation = isGalaoOrder
@@ -1009,7 +1031,7 @@ export async function validateAndCompleteFuelOrder(
         is_blocked: false
       }
     : calculateRealtimeMetrics(
-        order.previous_odometer,
+        effectivePreviousOdometer,
         completionData.current_odometer,
         suppliedLiters,
         vehicle.expected_consumption || 8,
@@ -1133,6 +1155,18 @@ export async function validateAndCompleteFuelOrder(
       newValue: updatedDriverName
     });
   }
+  if (isVehicleSwap) {
+    const oldVehLabel = originalVehicle
+      ? `${originalVehicle.plate} • ${originalVehicle.model}`
+      : (order.galao_label || order.vehicle_id || '-');
+    const newVehLabel = `${vehicle.plate} • ${vehicle.model}`;
+    fieldChanges.push({
+      field: 'vehicle_id',
+      label: 'Veículo / Placa',
+      oldValue: oldVehLabel,
+      newValue: newVehLabel
+    });
+  }
   const oldBudgetSheet = order.budget_classification?.invoice_sheet || order.budget_classification_id || '-';
   const newBudgetSheet = resolvedBudget?.invoice_sheet || resolvedBudgetId || '-';
   if (oldBudgetSheet !== newBudgetSheet && completionData.budget_classification_id !== undefined) {
@@ -1181,7 +1215,10 @@ export async function validateAndCompleteFuelOrder(
     ...order,
     order_number: finalOrderNumber,
     fuel_type: updatedFuelType,
+    vehicle_id: vehicle.id,
     vehicle,
+    target_type: isVehicleSwap ? 'veiculo' : order.target_type,
+    previous_odometer: effectivePreviousOdometer,
     driver_name: updatedDriverName,
     liters_supplied: suppliedLiters,
     current_odometer: completionData.current_odometer,
@@ -1207,7 +1244,7 @@ export async function validateAndCompleteFuelOrder(
   };
 
   // 6. Se o odômetro avançou, atualiza o odômetro do veículo na frota
-  if (!isGalaoOrder && completionData.current_odometer >= order.previous_odometer && vehicle.id) {
+  if (!isGalaoOrder && completionData.current_odometer >= effectivePreviousOdometer && vehicle.id) {
     vehicle.current_odometer = completionData.current_odometer;
     try {
       const vehUpdate = await supabase
@@ -1241,6 +1278,8 @@ export async function validateAndCompleteFuelOrder(
   // 7. Persistir a atualização da ordem no Supabase (resiliente contra RLS, overflow numérico e queda de sessão)
   const updatePayload: Record<string, any> = {
     order_number: updatedOrder.order_number,
+    vehicle_id: updatedOrder.vehicle_id,
+    previous_odometer: updatedOrder.previous_odometer,
     fuel_type: updatedOrder.fuel_type,
     driver_name: updatedOrder.driver_name,
     liters_supplied: updatedOrder.liters_supplied,
@@ -2628,6 +2667,345 @@ export async function updateFuelOrderFuelType(
       notes: `Combustível alterado de ${oldFuelType} para ${newFuelType} (preço unitário R$ ${safePrice.toFixed(3)}/L).`
     });
   }
+
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gestao360_fuel_order_updated', {
+        detail: { orderId: updatedOrder.id, orderNumber: updatedOrder.order_number, order: updatedOrder }
+      }));
+    }
+  } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
+
+  return updatedOrder;
+}
+
+export interface UpdateFuelOrderVehicleOptions {
+  /** Se true (padrão), atualiza a ficha orçamentária da ordem para a dotação do novo veículo (quando configurada). */
+  syncBudgetClassification?: boolean;
+  /** Se true, atualiza também o tipo de combustível para o padrão do novo veículo e recalcula o valor total. */
+  syncFuelType?: boolean;
+  /** Preço unitário licitado do combustível do novo veículo (usado quando syncFuelType=true). */
+  newUnitPrice?: number;
+  /** Motivo da correção de placa/veículo para registro no Log de Auditoria. */
+  reason?: string;
+  actorName?: string;
+  actorRole?: string;
+  institutionId?: string;
+  /** Objeto do veículo de destino já carregado em memória. */
+  targetVehicle?: FleetVehicle;
+}
+
+/**
+ * Permite trocar o veículo vinculado a uma ordem de abastecimento (ex.: quando o motorista
+ * informou a placa errada no momento da requisição ou na bomba).
+ * Recalcula odômetro anterior, média de consumo e semáforo antifraude para o novo veículo,
+ * opcionalmente sincroniza ficha orçamentária e tipo de combustível, e grava log imutável de auditoria.
+ */
+export async function updateFuelOrderVehicle(
+  orderId: string,
+  newVehicleId: string,
+  options: UpdateFuelOrderVehicleOptions = {}
+): Promise<TwoWayFuelOrder> {
+  if (!newVehicleId || !newVehicleId.trim()) {
+    throw new Error('Selecione o veículo correto para realizar a troca.');
+  }
+
+  const orders = getLocalOrders();
+  const orderIdx = orders.findIndex(o => o.id === orderId || o.order_number === orderId);
+  let baseOrder: TwoWayFuelOrder | null = orderIdx !== -1 ? orders[orderIdx] : null;
+
+  if (!baseOrder) {
+    try {
+      const { data } = await supabase
+        .from('fuel_supply_orders')
+        .select('*, vehicle:fleet_vehicles(*)')
+        .or(`id.eq.${orderId},order_number.eq.${orderId}`)
+        .maybeSingle();
+      if (data) baseOrder = data as TwoWayFuelOrder;
+    } catch (caughtErr) { reportError('fleetFuelAudit:rede', caughtErr); }
+  }
+
+  if (!baseOrder) {
+    throw new Error('Ordem de abastecimento não localizada.');
+  }
+
+  const localVehicles = getLocalVehicles();
+  let targetVehicle: FleetVehicle | undefined =
+    options.targetVehicle && options.targetVehicle.id === newVehicleId
+      ? options.targetVehicle
+      : localVehicles.find(v => v.id === newVehicleId);
+
+  if (!targetVehicle) {
+    try {
+      let { data, error } = await supabase
+        .from('fleet_vehicles')
+        .select('*')
+        .eq('id', newVehicleId)
+        .maybeSingle();
+      if (error || !data) {
+        const anonRes = await supabaseAnon
+          .from('fleet_vehicles')
+          .select('*')
+          .eq('id', newVehicleId)
+          .maybeSingle();
+        if (anonRes.data) data = anonRes.data;
+      }
+      if (data) targetVehicle = data as FleetVehicle;
+    } catch (caughtErr) { reportError('fleetFuelAudit:rede', caughtErr); }
+  }
+
+  if (!targetVehicle) {
+    throw new Error('Veículo de destino não encontrado no cadastro da frota.');
+  }
+
+  const wasGalao =
+    baseOrder.target_type === 'galao' ||
+    baseOrder.vehicle?.plate === 'GALÃO' ||
+    Boolean(baseOrder.emergency_call_reason?.startsWith('[GALÃO]'));
+
+  if (baseOrder.vehicle_id === targetVehicle.id && !wasGalao) {
+    return baseOrder;
+  }
+
+  const oldVehicle = baseOrder.vehicle || localVehicles.find(v => v.id === baseOrder!.vehicle_id);
+  const oldVehicleLabel = wasGalao
+    ? (baseOrder.galao_label || 'Galão / Bombona')
+    : oldVehicle
+      ? `${oldVehicle.plate} • ${oldVehicle.model}`
+      : (baseOrder.vehicle_id || 'Veículo anterior');
+  const newVehicleLabel = `${targetVehicle.plate} • ${targetVehicle.model}`;
+
+  const changes: FleetFuelAuditFieldChange[] = [
+    {
+      field: 'vehicle_id',
+      label: 'Veículo / Placa',
+      oldValue: oldVehicleLabel,
+      newValue: newVehicleLabel
+    }
+  ];
+
+  // Sincronização opcional da Ficha Orçamentária (padrão: true quando o novo veículo possui ficha configurada)
+  const shouldSyncBudget = options.syncBudgetClassification !== false;
+  let resolvedBudgetId = baseOrder.budget_classification_id;
+  let resolvedBudget = baseOrder.budget_classification;
+
+  if (shouldSyncBudget && targetVehicle.budget_classification_id) {
+    const localBudgets = getLocalBudgetClassifications();
+    const matchedBudget =
+      targetVehicle.budget_classification ||
+      localBudgets.find(
+        b =>
+          b.id === targetVehicle!.budget_classification_id ||
+          b.invoice_sheet === targetVehicle!.budget_classification_id ||
+          b.id === toBudgetUUID(String(targetVehicle!.budget_classification_id))
+      );
+    const nextBudgetId = matchedBudget?.id || toBudgetUUID(targetVehicle.budget_classification_id);
+    if (nextBudgetId !== baseOrder.budget_classification_id) {
+      const oldSheet = baseOrder.budget_classification?.invoice_sheet || baseOrder.budget_classification_id || '-';
+      const newSheet = matchedBudget?.invoice_sheet || targetVehicle.budget_classification_id || '-';
+      changes.push({
+        field: 'budget_classification',
+        label: 'Ficha Orçamentária',
+        oldValue: String(oldSheet),
+        newValue: String(newSheet)
+      });
+      resolvedBudgetId = nextBudgetId;
+      resolvedBudget = matchedBudget;
+    }
+  }
+
+  // Sincronização opcional do Tipo de Combustível e recálculo financeiro
+  const shouldSyncFuel = Boolean(
+    options.syncFuelType && targetVehicle.fuel_type && targetVehicle.fuel_type !== baseOrder.fuel_type
+  );
+  const nextFuelType: FuelType = shouldSyncFuel ? targetVehicle.fuel_type : baseOrder.fuel_type;
+  const effectiveLiters = Number(baseOrder.liters_supplied || baseOrder.liters_authorized || 0);
+  const currentUnitPrice = Number(baseOrder.bidded_unit_price || baseOrder.unit_price || 6.19);
+  const nextUnitPrice = shouldSyncFuel && options.newUnitPrice && options.newUnitPrice > 0
+    ? Number(options.newUnitPrice)
+    : currentUnitPrice;
+  const nextTotalValue = shouldSyncFuel
+    ? Number((effectiveLiters * nextUnitPrice).toFixed(2))
+    : Number(baseOrder.total_value || baseOrder.total_authorized_value || (effectiveLiters * currentUnitPrice).toFixed(2));
+
+  if (shouldSyncFuel) {
+    changes.push({
+      field: 'fuel_type',
+      label: 'Tipo de Combustível',
+      oldValue: baseOrder.fuel_type || '-',
+      newValue: nextFuelType
+    });
+  }
+
+  // Recálculo do odômetro anterior, média de consumo e semáforo antifraude para o novo veículo
+  const hasRecordedOdometer = Boolean(baseOrder.current_odometer && Number(baseOrder.current_odometer) > 0);
+  let nextPreviousOdometer = Number(targetVehicle.current_odometer || 0);
+  let nextKmPerL = baseOrder.calculated_km_per_liter;
+  let nextDeviation = baseOrder.deviation_percent;
+  let nextAnomalyLevel: AnomalyLevel = baseOrder.anomaly_level || 'none';
+  let nextAnomalyReason = baseOrder.anomaly_reason;
+  let nextIsAnomaly = Boolean((baseOrder as any).is_anomaly);
+
+  if (hasRecordedOdometer) {
+    const recordedOdo = Number(baseOrder.current_odometer);
+    const priorOrders = orders.filter(
+      o =>
+        o.id !== baseOrder!.id &&
+        o.vehicle_id === targetVehicle!.id &&
+        Number(o.current_odometer || 0) > 0 &&
+        Number(o.current_odometer || 0) < recordedOdo
+    );
+    if (priorOrders.length > 0) {
+      nextPreviousOdometer = Math.max(...priorOrders.map(o => Number(o.current_odometer || 0)));
+    } else if (Number(targetVehicle.current_odometer || 0) > 0 && Number(targetVehicle.current_odometer || 0) < recordedOdo) {
+      nextPreviousOdometer = Number(targetVehicle.current_odometer || 0);
+    } else {
+      nextPreviousOdometer = 0;
+    }
+
+    const recalc = calculateRealtimeMetrics(
+      nextPreviousOdometer,
+      recordedOdo,
+      effectiveLiters,
+      targetVehicle.expected_consumption || 8,
+      Number(targetVehicle.tank_capacity || 0)
+    );
+    nextKmPerL = Math.min(Math.max(Number(recalc.calculated_km_per_liter || 0), -9999.99), 9999.99);
+    nextDeviation = Math.min(Math.max(Number(recalc.deviation_percent || 0), -999.99), 999.99);
+    nextAnomalyLevel = recalc.anomaly_level;
+    nextAnomalyReason = recalc.anomaly_reason;
+    nextIsAnomaly = recalc.anomaly_level !== 'none';
+  } else {
+    // Ordem ainda não abastecida (autorizada): verifica trava física do tanque do novo veículo
+    const tankCap = Number(targetVehicle.tank_capacity || 0);
+    if (tankCap > 0 && effectiveLiters > tankCap) {
+      nextAnomalyLevel = 'bloqueio_critico';
+      nextAnomalyReason = `Volume autorizado (${effectiveLiters}L) excede a capacidade nominal do tanque de ${targetVehicle.plate} (${tankCap}L).`;
+      nextIsAnomaly = true;
+    } else {
+      nextAnomalyLevel = 'none';
+      nextAnomalyReason = undefined;
+      nextIsAnomaly = false;
+    }
+  }
+
+  const updatedOrder: TwoWayFuelOrder = {
+    ...baseOrder,
+    vehicle_id: targetVehicle.id,
+    vehicle: targetVehicle,
+    target_type: 'veiculo',
+    galao_label: undefined,
+    fuel_type: nextFuelType,
+    unit_price: nextUnitPrice,
+    bidded_unit_price: shouldSyncFuel ? nextUnitPrice : baseOrder.bidded_unit_price,
+    total_authorized_value: nextTotalValue,
+    total_value: nextTotalValue,
+    previous_odometer: nextPreviousOdometer,
+    calculated_km_per_liter: nextKmPerL,
+    deviation_percent: nextDeviation,
+    anomaly_level: nextAnomalyLevel,
+    anomaly_reason: nextAnomalyReason,
+    budget_classification_id: resolvedBudgetId,
+    budget_classification: resolvedBudget
+  };
+  (updatedOrder as any).is_anomaly = nextIsAnomaly;
+  (updatedOrder as any).calculated_consumption = nextKmPerL;
+
+  if (orderIdx !== -1) {
+    orders[orderIdx] = updatedOrder;
+  } else {
+    orders.unshift(updatedOrder);
+  }
+  saveLocalOrders(orders);
+
+  const dbPatch: Record<string, any> = {
+    vehicle_id: targetVehicle.id,
+    previous_odometer: nextPreviousOdometer,
+    anomaly_level: nextAnomalyLevel,
+    anomaly_reason: nextAnomalyReason || null,
+    is_anomaly: nextIsAnomaly
+  };
+
+  if (wasGalao) {
+    dbPatch.target_type = 'veiculo';
+    dbPatch.galao_label = null;
+  }
+  if (hasRecordedOdometer) {
+    dbPatch.calculated_km_per_liter = nextKmPerL ?? null;
+    dbPatch.calculated_consumption = nextKmPerL ?? null;
+    dbPatch.deviation_percent = nextDeviation ?? null;
+  }
+  if (shouldSyncBudget && resolvedBudgetId && isValidUUID(resolvedBudgetId)) {
+    dbPatch.budget_classification_id = resolvedBudgetId;
+  }
+  if (shouldSyncFuel) {
+    dbPatch.fuel_type = nextFuelType;
+    dbPatch.unit_price = nextUnitPrice;
+    dbPatch.bidded_unit_price = nextUnitPrice;
+    dbPatch.total_authorized_value = nextTotalValue;
+    dbPatch.total_value = nextTotalValue;
+  }
+
+  try {
+    let { error } = await supabase
+      .from('fuel_supply_orders')
+      .update(dbPatch)
+      .eq('id', updatedOrder.id);
+
+    if (error) {
+      await supabaseAnon
+        .from('fuel_supply_orders')
+        .update(dbPatch)
+        .or(`id.eq.${updatedOrder.id},order_number.eq.${updatedOrder.order_number}`);
+    }
+  } catch (err) {
+    console.warn('[FleetFuelAudit] Aviso ao trocar veículo da ordem no Supabase:', err);
+  }
+
+  // Se a ordem já foi abastecida e tem odômetro superior ao cadastrado no novo veículo, atualiza o odômetro do novo veículo
+  if (hasRecordedOdometer && Number(baseOrder.current_odometer) > Number(targetVehicle.current_odometer || 0)) {
+    const newOdo = Number(baseOrder.current_odometer);
+    try {
+      const { error } = await supabase
+        .from('fleet_vehicles')
+        .update({ current_odometer: newOdo })
+        .eq('id', targetVehicle.id);
+      if (error) {
+        await supabaseAnon
+          .from('fleet_vehicles')
+          .update({ current_odometer: newOdo })
+          .eq('id', targetVehicle.id);
+      }
+    } catch (err) {
+      console.warn('[FleetFuelAudit] Aviso ao atualizar odômetro do novo veículo no Supabase:', err);
+    }
+
+    const vIdx = localVehicles.findIndex(v => v.id === targetVehicle!.id);
+    if (vIdx >= 0) {
+      localVehicles[vIdx] = { ...localVehicles[vIdx], current_odometer: newOdo };
+      saveLocalVehicles(localVehicles);
+    }
+  }
+
+  const rawDate = (updatedOrder as any).fueling_date || updatedOrder.supplied_at || updatedOrder.created_at;
+  const reasonText = options.reason?.trim()
+    ? `Motivo: ${options.reason.trim()} (Veículo alterado de ${oldVehicleLabel} para ${newVehicleLabel}).`
+    : `Veículo alterado de ${oldVehicleLabel} para ${newVehicleLabel} (correção de placa informada).`;
+
+  await recordFleetFuelAuditLog({
+    institution_id: options.institutionId || updatedOrder.institution_id || 'inst_1',
+    order_id: updatedOrder.id,
+    order_number: updatedOrder.order_number,
+    vehicle_plate: targetVehicle.plate,
+    vehicle_model: targetVehicle.model,
+    action_type: 'TROCA_VEICULO',
+    action_label: 'Troca de Veículo (Correção de Placa)',
+    actor_name: options.actorName || 'Gestor da Frota',
+    actor_role: options.actorRole || 'Responsável pela Frota',
+    fueling_date: formatDateBRFromRaw(rawDate),
+    changes,
+    notes: reasonText
+  });
 
   try {
     if (typeof window !== 'undefined') {

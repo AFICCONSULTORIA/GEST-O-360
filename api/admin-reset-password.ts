@@ -200,6 +200,17 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
       return res.status(502).json({ error: 'Não foi possível redefinir a senha no serviço de autenticação.' });
     }
 
+    // 3b. Invalida sessões ativas anteriores do usuário alvo (evita que sessões comprometidas continuem logadas)
+    await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(targetUserId)}/logout`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ scope: 'global' }),
+    }).catch(() => {});
+
     // 4. Marcar troca obrigatória no próximo login (last_login = 'Nunca')
     await fetch(`${supabaseUrl}/rest/v1/admin_users?id=eq.${encodeURIComponent(targetUserId)}`, {
       method: 'PATCH',
