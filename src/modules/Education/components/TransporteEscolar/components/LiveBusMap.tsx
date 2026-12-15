@@ -29,6 +29,11 @@ import {
   type LeafletLayerInstance,
   type LeafletMapInstance,
 } from '../utils/leafletLoader';
+import {
+  buildStopsCacheKey,
+  fetchRoadRouteGeometry,
+  type RoadRouteGeometry,
+} from '../utils/routeGeometry';
 
 interface LiveBusMapProps {
   buses: SchoolBus[];
@@ -94,9 +99,42 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
   const [followSelected, setFollowSelected] = useState<boolean>(!onPickCoordinate);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [infoCardBusId, setInfoCardBusId] = useState<string | null>(null);
+  const [roadRoute, setRoadRoute] = useState<RoadRouteGeometry | null>(null);
   const trailByBusRef = useRef<Record<string, Array<[number, number]>>>({});
 
   const useGoogleProvider = Boolean(apiKey);
+
+  // Calcula rota real seguindo curvas das ruas/estradas (OSRM) sempre que as paradas mudam
+  const orderedValidStops = useMemo(
+    () =>
+      stops
+        .filter((s) => s.lat != null && s.lng != null)
+        .sort((a, b) => a.order_index - b.order_index),
+    [stops]
+  );
+
+  const stopsSignature = useMemo(
+    () => buildStopsCacheKey(orderedValidStops.map((s) => ({ lat: s.lat!, lng: s.lng! }))),
+    [orderedValidStops]
+  );
+
+  useEffect(() => {
+    if (orderedValidStops.length < 2) {
+      setRoadRoute(null);
+      return;
+    }
+    let cancelled = false;
+    fetchRoadRouteGeometry(orderedValidStops.map((s) => ({ lat: s.lat!, lng: s.lng! }))).then(
+      (geom) => {
+        if (!cancelled) {
+          setRoadRoute(geom);
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [stopsSignature]);
 
   const selectedBusObj = useMemo(
     () => buses.find((b) => b.id === selectedBusId) || buses[0] || null,
@@ -252,16 +290,21 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
     });
 
     if (validStops.length >= 2) {
+      const pathCoords =
+        roadRoute && roadRoute.coordinates.length >= 2
+          ? roadRoute.coordinates.map(([lat, lng]) => ({ lat, lng }))
+          : validStops.map((s) => ({ lat: s.lat!, lng: s.lng! }));
+
       gPolylineRef.current = new g.maps.Polyline({
-        path: validStops.map((s) => ({ lat: s.lat!, lng: s.lng! })),
+        path: pathCoords,
         geodesic: true,
-        strokeColor: '#4f46e5',
-        strokeOpacity: 0.85,
-        strokeWeight: 4,
+        strokeColor: '#2563eb',
+        strokeOpacity: 0.92,
+        strokeWeight: 5,
         map,
       });
     }
-  }, [useGoogleProvider, mapReady, stops]);
+  }, [useGoogleProvider, mapReady, stops, roadRoute]);
 
   useEffect(() => {
     const g = window.google;
@@ -449,11 +492,27 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
       .sort((a, b) => a.order_index - b.order_index);
 
     if (validStops.length >= 2) {
-      const poly = L.polyline(
-        validStops.map((s) => [s.lat!, s.lng!]),
-        { color: '#4f46e5', weight: 4, opacity: 0.85 }
-      ).addTo(map);
-      lOverlaysRef.current.push(poly);
+      const routeCoords: Array<[number, number]> =
+        roadRoute && roadRoute.coordinates.length >= 2
+          ? roadRoute.coordinates
+          : validStops.map((s) => [s.lat!, s.lng!]);
+
+      // Traçado estilo GPS (contorno azul-escuro + linha azul-brilhante seguindo curvas reais)
+      const casing = L.polyline(routeCoords, {
+        color: '#1e3a8a',
+        weight: 8,
+        opacity: 0.75,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+      const inner = L.polyline(routeCoords, {
+        color: '#3b82f6',
+        weight: 4.5,
+        opacity: 0.98,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
+      lOverlaysRef.current.push(casing, inner);
     }
 
     validStops.forEach((stop) => {
@@ -539,7 +598,7 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
           map.panTo([bus.last_lat!, bus.last_lng!]);
         }
       });
-  }, [useGoogleProvider, mapReady, buses, stops, selectedBusId, onSelectBus, followSelected]);
+  }, [useGoogleProvider, mapReady, buses, stops, selectedBusId, onSelectBus, followSelected, roadRoute]);
 
   const handleSaveKey = (e: React.FormEvent) => {
     e.preventDefault();
@@ -830,6 +889,15 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
               Usar Mapa Interativo Gratuito (Ruas / Satélite)
             </button>
           )}
+        </div>
+      )}
+
+      {/* Badge de Distância e Tempo Real da Rota GPS (OSRM) */}
+      {roadRoute?.isRoadSnapped && roadRoute.distanceKm != null && (
+        <div className="absolute bottom-3 right-3 z-[400] bg-blue-600/95 text-white backdrop-blur-sm px-3 py-1.5 rounded-xl shadow-md flex items-center gap-2 text-[11px] font-black">
+          <span>🛣️ Rota GPS:</span>
+          <span>{roadRoute.distanceKm.toFixed(1).replace('.', ',')} km</span>
+          {roadRoute.durationMin != null && <span>• ~{roadRoute.durationMin} min</span>}
         </div>
       )}
 

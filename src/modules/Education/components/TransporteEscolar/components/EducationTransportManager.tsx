@@ -4,17 +4,22 @@ import {
   Bus,
   Clock,
   Copy,
+  Edit3,
   ExternalLink,
   Gauge,
   MapPin,
   Navigation,
+  Phone,
   Plus,
   Radio,
   RefreshCw,
   Route as RouteIcon,
   Search,
   Smartphone,
+  Trash2,
+  User,
   Users,
+  X,
 } from 'lucide-react';
 import { showToast } from '../../../../../components/ui/Toast';
 import { transportService } from '../services/transportService';
@@ -58,6 +63,7 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
 
   // Forms state
   const [showBusForm, setShowBusForm] = useState(false);
+  const [editingBusId, setEditingBusId] = useState<string | null>(null);
   const [busForm, setBusForm] = useState({
     prefix: '',
     plate: '',
@@ -66,10 +72,12 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
     driver_name: '',
     driver_phone: '',
     monitor_name: '',
+    monitor_phone: '',
     tracker_device_id: '',
   });
 
   const [showRouteForm, setShowRouteForm] = useState(false);
+  const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [routeForm, setRouteForm] = useState({
     name: '',
     code: '',
@@ -91,7 +99,9 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
   });
 
   const [showStudentForm, setShowStudentForm] = useState(false);
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
   const [studentSearch, setStudentSearch] = useState('');
+  const [studentRouteFilter, setStudentRouteFilter] = useState('');
   const [studentForm, setStudentForm] = useState({
     student_name: '',
     student_cpf: '',
@@ -218,14 +228,8 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
     return `há ${Math.floor(diffMin / 60)}h`;
   };
 
-  const handleSaveBus = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!busForm.prefix || !busForm.plate || !busForm.driver_name) return;
-    await transportService.saveBus(institutionId, {
-      ...busForm,
-      tracker_status: busForm.tracker_device_id ? 'offline' : 'offline',
-      status: 'ativo',
-    });
+  const resetBusForm = () => {
+    setEditingBusId(null);
     setBusForm({
       prefix: '',
       plate: '',
@@ -234,23 +238,53 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
       driver_name: '',
       driver_phone: '',
       monitor_name: '',
+      monitor_phone: '',
       tracker_device_id: '',
     });
-    setShowBusForm(false);
-    showToast('Ônibus cadastrado na frota escolar!', 'success');
+  };
+
+  const handleEditBus = (bus: SchoolBus) => {
+    setEditingBusId(bus.id);
+    setBusForm({
+      prefix: bus.prefix || '',
+      plate: bus.plate || '',
+      model: bus.model || '',
+      capacity: bus.capacity || 44,
+      driver_name: bus.driver_name || '',
+      driver_phone: bus.driver_phone || '',
+      monitor_name: bus.monitor_name || '',
+      monitor_phone: bus.monitor_phone || '',
+      tracker_device_id: bus.tracker_device_id || '',
+    });
+    setShowBusForm(true);
+  };
+
+  const handleDeleteBus = async (bus: SchoolBus) => {
+    if (!window.confirm(`Excluir o veículo ${bus.prefix} (${bus.plate})?`)) return;
+    await transportService.deleteBus(institutionId, bus.id);
+    showToast(`Veículo ${bus.prefix} removido.`, 'success');
     await refreshData();
   };
 
-  const handleSaveRoute = async (e: React.FormEvent) => {
+  const handleSaveBus = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!routeForm.name || !routeForm.code || !routeForm.school_name) return;
-    const saved = await transportService.saveRoute(institutionId, {
-      ...routeForm,
-      direction: 'ida_volta',
-      bus_id: routeForm.bus_id || null,
-      status: 'ativa',
+    if (!busForm.prefix || !busForm.plate || !busForm.driver_name) return;
+    const existing = editingBusId ? buses.find((b) => b.id === editingBusId) : null;
+    await transportService.saveBus(institutionId, {
+      ...(existing || {}),
+      ...busForm,
+      id: editingBusId || undefined,
+      tracker_status: existing?.tracker_status || 'offline',
+      status: existing?.status || 'ativo',
     });
-    setSelectedRouteForStops(saved.id);
+    resetBusForm();
+    setShowBusForm(false);
+    showToast(editingBusId ? 'Veículo e motorista atualizados!' : 'Veículo cadastrado na frota escolar!', 'success');
+    await refreshData();
+  };
+
+  const resetRouteForm = () => {
+    setEditingRouteId(null);
     setRouteForm({
       name: '',
       code: '',
@@ -260,38 +294,75 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
       departure_time: '06:30',
       arrival_time: '07:20',
     });
+  };
+
+  const handleEditRoute = (route: SchoolRoute) => {
+    setEditingRouteId(route.id);
+    setRouteForm({
+      name: route.name,
+      code: route.code,
+      shift: route.shift,
+      school_name: route.school_name,
+      bus_id: route.bus_id || '',
+      departure_time: route.departure_time || '06:30',
+      arrival_time: route.arrival_time || '07:20',
+    });
+    setShowRouteForm(true);
+  };
+
+  const handleDeleteRoute = async (route: SchoolRoute) => {
+    if (!window.confirm(`Excluir a linha ${route.code} — ${route.name} e seus pontos?`)) return;
+    await transportService.deleteRoute(institutionId, route.id);
+    if (selectedRouteForStops === route.id) setSelectedRouteForStops('');
+    showToast(`Linha ${route.code} removida.`, 'success');
+    await refreshData();
+  };
+
+  const handleSaveRoute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!routeForm.name || !routeForm.code || !routeForm.school_name) return;
+    const saved = await transportService.saveRoute(institutionId, {
+      ...routeForm,
+      id: editingRouteId || undefined,
+      direction: 'ida_volta',
+      bus_id: routeForm.bus_id || null,
+      status: 'ativa',
+    });
+    setSelectedRouteForStops(saved.id);
+    resetRouteForm();
     setShowRouteForm(false);
-    showToast('Rota escolar criada!', 'success');
+    showToast(editingRouteId ? 'Linha escolar atualizada!' : 'Linha escolar criada!', 'success');
     await refreshData();
   };
 
   const handleAddStop = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRouteForStops || !stopForm.name) return;
-    const existingCount = stops.filter((s) => s.route_id === selectedRouteForStops).length;
+    const existingStops = stops.filter((s) => s.route_id === selectedRouteForStops);
+    const maxOrder = existingStops.reduce((acc, s) => Math.max(acc, s.order_index), 0);
     await transportService.saveStop(institutionId, {
       route_id: selectedRouteForStops,
       name: stopForm.name,
       reference_note: stopForm.reference_note,
-      order_index: existingCount + 1,
+      order_index: maxOrder + 1,
       estimated_time: stopForm.estimated_time,
       is_rural: stopForm.is_rural,
       lat: stopForm.lat ? Number(stopForm.lat) : null,
       lng: stopForm.lng ? Number(stopForm.lng) : null,
     });
     setStopForm({ name: '', reference_note: '', estimated_time: '06:40', is_rural: true, lat: '', lng: '' });
-    showToast('Ponto de referência adicionado à rota!', 'success');
+    showToast('Ponto de parada adicionado à rota GPS!', 'success');
     await refreshData();
   };
 
-  const handleSaveStudent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!studentForm.student_name || !studentForm.birth_date || !studentForm.route_id) return;
-    await transportService.saveStudent(institutionId, {
-      ...studentForm,
-      stop_id: studentForm.stop_id || null,
-      active: true,
-    });
+  const handleDeleteStop = async (stop: SchoolStop) => {
+    await transportService.deleteStop(institutionId, stop.id);
+    showToast(`Ponto "${stop.name}" removido.`, 'success');
+    await refreshData();
+  };
+
+  const resetStudentForm = () => {
+    setEditingStudentId(null);
     setStudentForm({
       student_name: '',
       student_cpf: '',
@@ -306,12 +377,51 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
       uses_outbound: true,
       uses_inbound: true,
     });
+  };
+
+  const handleEditStudent = (s: SchoolTransportStudent) => {
+    setEditingStudentId(s.id);
+    setStudentForm({
+      student_name: s.student_name,
+      student_cpf: s.student_cpf || '',
+      guardian_name: s.guardian_name || '',
+      guardian_cpf: s.guardian_cpf || '',
+      guardian_phone: s.guardian_phone || '',
+      birth_date: s.birth_date || '',
+      school_name: s.school_name || '',
+      route_id: s.route_id || '',
+      stop_id: s.stop_id || '',
+      shift: s.shift || 'manha',
+      uses_outbound: s.uses_outbound,
+      uses_inbound: s.uses_inbound,
+    });
+    setShowStudentForm(true);
+  };
+
+  const handleDeleteStudent = async (s: SchoolTransportStudent) => {
+    if (!window.confirm(`Remover "${s.student_name}" do transporte escolar?`)) return;
+    await transportService.deleteStudent(institutionId, s.id);
+    showToast('Aluno removido do transporte.', 'success');
+    await refreshData();
+  };
+
+  const handleSaveStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!studentForm.student_name || !studentForm.birth_date || !studentForm.route_id) return;
+    await transportService.saveStudent(institutionId, {
+      ...studentForm,
+      id: editingStudentId || undefined,
+      stop_id: studentForm.stop_id || null,
+      active: true,
+    });
+    resetStudentForm();
     setShowStudentForm(false);
-    showToast('Aluno vinculado ao transporte escolar!', 'success');
+    showToast(editingStudentId ? 'Dados do aluno atualizados!' : 'Aluno vinculado ao transporte escolar!', 'success');
     await refreshData();
   };
 
   const filteredStudents = students.filter((s) => {
+    if (studentRouteFilter && s.route_id !== studentRouteFilter) return false;
     const q = studentSearch.toLowerCase();
     return (
       !q ||
@@ -339,8 +449,8 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
             [
               { id: 'realtime', label: 'Mapa & Tempo Real', icon: Radio },
               { id: 'monitor', label: 'Chamada do Monitor', icon: Smartphone },
-              { id: 'routes', label: 'Rotas & Pontos', icon: RouteIcon },
-              { id: 'fleet', label: 'Frota & Rastreadores', icon: Bus },
+              { id: 'routes', label: 'Linhas & Rotas GPS', icon: RouteIcon },
+              { id: 'fleet', label: 'Veículos & Motoristas', icon: Bus },
               { id: 'students', label: 'Alunos Vinculados', icon: Users },
             ] as const
           ).map((item) => (
@@ -716,345 +826,675 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
         />
       )}
 
-      {/* SUB-ABA 3: ROTAS & PONTOS DE REFERÊNCIA */}
-      {subTab === 'routes' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white dark:bg-neutral-900 p-6 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-neutral-900 dark:text-white">Rotas Cadastradas</h3>
-              <button
-                type="button"
-                onClick={() => setShowRouteForm((v) => !v)}
-                className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus size={14} /> Nova Rota
-              </button>
-            </div>
+      {/* SUB-ABA 3: LINHAS & ROTAS GPS */}
+      {subTab === 'routes' && (() => {
+        const activeRouteObj = routes.find((r) => r.id === selectedRouteForStops) || routes[0] || null;
+        const activeRouteStops = stops
+          .filter((s) => s.route_id === (activeRouteObj?.id || selectedRouteForStops))
+          .sort((a, b) => a.order_index - b.order_index);
 
-            {showRouteForm && (
-              <form onSubmit={handleSaveRoute} className="p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800 space-y-3">
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    required
-                    placeholder="Código (R-03)"
-                    value={routeForm.code}
-                    onChange={(e) => setRouteForm({ ...routeForm, code: e.target.value })}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                  />
-                  <input
-                    required
-                    placeholder="Nome da Linha / Rota"
-                    value={routeForm.name}
-                    onChange={(e) => setRouteForm({ ...routeForm, name: e.target.value })}
-                    className="col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    required
-                    placeholder="Escola de Destino"
-                    value={routeForm.school_name}
-                    onChange={(e) => setRouteForm({ ...routeForm, school_name: e.target.value })}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                  />
-                  <select
-                    value={routeForm.bus_id}
-                    onChange={(e) => setRouteForm({ ...routeForm, bus_id: e.target.value })}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                  >
-                    <option value="">Vincular Ônibus...</option>
-                    {buses.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.prefix} ({b.plate})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={routeForm.shift}
-                    onChange={(e) => setRouteForm({ ...routeForm, shift: e.target.value as TransportShift })}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                  >
-                    <option value="manha">Manhã</option>
-                    <option value="tarde">Tarde</option>
-                    <option value="noite">Noite</option>
-                    <option value="integral">Integral</option>
-                  </select>
-                  <input
-                    type="time"
-                    value={routeForm.departure_time}
-                    onChange={(e) => setRouteForm({ ...routeForm, departure_time: e.target.value })}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                  />
-                  <input
-                    type="time"
-                    value={routeForm.arrival_time}
-                    onChange={(e) => setRouteForm({ ...routeForm, arrival_time: e.target.value })}
-                    className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
-                >
-                  Salvar Rota
-                </button>
-              </form>
-            )}
-
-            <div className="space-y-2.5">
-              {routes.map((route) => {
-                const bus = buses.find((b) => b.id === route.bus_id);
-                const stopCount = stops.filter((s) => s.route_id === route.id).length;
-                return (
-                  <button
-                    key={route.id}
-                    type="button"
-                    onClick={() => setSelectedRouteForStops(route.id)}
-                    className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all ${
-                      selectedRouteForStops === route.id
-                        ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-500/10'
-                        : 'border-neutral-100 dark:border-neutral-800'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-black text-neutral-900 dark:text-white">
-                        {route.code} — {route.name}
-                      </span>
-                      <span className="text-[11px] font-bold uppercase text-indigo-600">{route.shift}</span>
-                    </div>
-                    <p className="text-xs text-neutral-500 mt-1">
-                      {route.school_name} • {route.departure_time} → {route.arrival_time} •{' '}
-                      {bus ? bus.prefix : 'Sem ônibus'} • {stopCount} ponto(s)
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="bg-white dark:bg-neutral-900 p-6 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-4">
-            <h3 className="text-base font-black text-neutral-900 dark:text-white">
-              Pontos de Referência da Rota
-            </h3>
-
-            <form onSubmit={handleAddStop} className="p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800 space-y-2.5">
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  required
-                  placeholder="Nome do ponto (ex: Porteira Faz. X)"
-                  value={stopForm.name}
-                  onChange={(e) => setStopForm({ ...stopForm, name: e.target.value })}
-                  className="col-span-2 px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                />
-                <input
-                  type="time"
-                  value={stopForm.estimated_time}
-                  onChange={(e) => setStopForm({ ...stopForm, estimated_time: e.target.value })}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-                />
-              </div>
-              <input
-                placeholder="Referência visual (ex: Ao lado da caixa d'água)"
-                value={stopForm.reference_note}
-                onChange={(e) => setStopForm({ ...stopForm, reference_note: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Latitude (clique no mapa abaixo)"
-                  value={stopForm.lat}
-                  onChange={(e) => setStopForm({ ...stopForm, lat: e.target.value })}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-mono"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Longitude (clique no mapa abaixo)"
-                  value={stopForm.lng}
-                  onChange={(e) => setStopForm({ ...stopForm, lng: e.target.value })}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-mono"
-                />
-              </div>
+        return (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            {/* Coluna Esquerda: Cadastro e Lista de Linhas (5 cols) */}
+            <div className="xl:col-span-5 bg-white dark:bg-neutral-900 p-5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-xs font-bold text-neutral-600 dark:text-neutral-300">
-                  <input
-                    type="checkbox"
-                    checked={stopForm.is_rural}
-                    onChange={(e) => setStopForm({ ...stopForm, is_rural: e.target.checked })}
-                  />
-                  Zona Rural (capturar GPS em campo pelo monitor)
-                </label>
+                <div>
+                  <h3 className="text-base font-black text-neutral-900 dark:text-white flex items-center gap-2">
+                    <RouteIcon size={17} className="text-indigo-600" />
+                    Linhas Escolares ({routes.length})
+                  </h3>
+                  <p className="text-xs text-neutral-500">
+                    Selecione uma linha para desenhar o trajeto GPS e os pontos de parada.
+                  </p>
+                </div>
                 <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
+                  type="button"
+                  onClick={() => {
+                    if (showRouteForm) {
+                      resetRouteForm();
+                      setShowRouteForm(false);
+                    } else {
+                      resetRouteForm();
+                      setShowRouteForm(true);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
-                  Adicionar Ponto
+                  {showRouteForm ? <X size={14} /> : <Plus size={14} />}
+                  {showRouteForm ? 'Fechar' : 'Nova Linha'}
                 </button>
               </div>
-            </form>
 
-            <LiveBusMap
-              buses={buses}
-              stops={stops.filter((s) => s.route_id === selectedRouteForStops)}
-              pickedCoordinate={
-                stopForm.lat && stopForm.lng
-                  ? { lat: Number(stopForm.lat), lng: Number(stopForm.lng) }
-                  : null
-              }
-              onPickCoordinate={(lat, lng) =>
-                setStopForm((prev) => ({
-                  ...prev,
-                  lat: String(lat),
-                  lng: String(lng),
-                }))
-              }
-              heightClass="h-[260px]"
-              initialZoom={14}
-            />
-
-            <div className="space-y-2">
-              {stops
-                .filter((s) => s.route_id === selectedRouteForStops)
-                .sort((a, b) => a.order_index - b.order_index)
-                .map((stop) => (
-                  <div
-                    key={stop.id}
-                    className="p-3.5 rounded-2xl border border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-black flex items-center justify-center">
-                        {stop.order_index}
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-neutral-900 dark:text-white">{stop.name}</p>
-                        <p className="text-[11px] text-neutral-500">
-                          {stop.estimated_time || '--:--'} {stop.reference_note ? `• ${stop.reference_note}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-[11px] font-bold text-neutral-400 flex items-center gap-1">
-                      <MapPin size={12} />
-                      {stop.lat != null ? `${stop.lat.toFixed(4)}, ${stop.lng?.toFixed(4)}` : 'GPS pendente'}
+              {showRouteForm && (
+                <form
+                  onSubmit={handleSaveRoute}
+                  className="p-4 rounded-2xl bg-indigo-50/50 dark:bg-indigo-500/10 border border-indigo-100 dark:border-indigo-800 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                      {editingRouteId ? 'Editar Linha Escolar' : 'Cadastrar Nova Linha'}
                     </span>
                   </div>
-                ))}
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Código *</label>
+                      <input
+                        required
+                        placeholder="Ex: L-01"
+                        value={routeForm.code}
+                        onChange={(e) => setRouteForm({ ...routeForm, code: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Nome da Linha / Região *</label>
+                      <input
+                        required
+                        placeholder="Ex: Linha Fazenda Boa Vista"
+                        value={routeForm.name}
+                        onChange={(e) => setRouteForm({ ...routeForm, name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Escola de Destino *</label>
+                      <input
+                        required
+                        placeholder="Ex: E.M. Monteiro Lobato"
+                        value={routeForm.school_name}
+                        onChange={(e) => setRouteForm({ ...routeForm, school_name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Veículo & Motorista</label>
+                      <select
+                        value={routeForm.bus_id}
+                        onChange={(e) => setRouteForm({ ...routeForm, bus_id: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                      >
+                        <option value="">Sem veículo vinculado</option>
+                        {buses.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.prefix} ({b.plate}) — {b.driver_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Turno</label>
+                      <select
+                        value={routeForm.shift}
+                        onChange={(e) => setRouteForm({ ...routeForm, shift: e.target.value as TransportShift })}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                      >
+                        <option value="manha">Manhã</option>
+                        <option value="tarde">Tarde</option>
+                        <option value="noite">Noite</option>
+                        <option value="integral">Integral</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Saída</label>
+                      <input
+                        type="time"
+                        value={routeForm.departure_time}
+                        onChange={(e) => setRouteForm({ ...routeForm, departure_time: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Chegada</label>
+                      <input
+                        type="time"
+                        value={routeForm.arrival_time}
+                        onChange={(e) => setRouteForm({ ...routeForm, arrival_time: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetRouteForm();
+                        setShowRouteForm(false);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold text-neutral-600 dark:text-neutral-300 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"
+                    >
+                      {editingRouteId ? 'Salvar Alterações' : 'Cadastrar Linha'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+                {routes.map((route) => {
+                  const bus = buses.find((b) => b.id === route.bus_id);
+                  const stopCount = stops.filter((s) => s.route_id === route.id).length;
+                  const studentCount = students.filter((s) => s.route_id === route.id).length;
+                  const isSelected = (activeRouteObj?.id || selectedRouteForStops) === route.id;
+
+                  return (
+                    <div
+                      key={route.id}
+                      onClick={() => setSelectedRouteForStops(route.id)}
+                      className={`p-4 rounded-2xl border cursor-pointer transition-all ${
+                        isSelected
+                          ? 'border-indigo-500 bg-indigo-50/60 dark:bg-indigo-500/10 shadow-xs'
+                          : 'border-neutral-100 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-lg bg-indigo-600 text-white text-[10px] font-black">
+                              {route.code}
+                            </span>
+                            <span className="text-sm font-black text-neutral-900 dark:text-white truncate">
+                              {route.name}
+                            </span>
+                          </div>
+                          <p className="text-xs text-neutral-500 mt-1">
+                            {route.school_name} • {route.departure_time} → {route.arrival_time}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => handleEditRoute(route)}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 cursor-pointer"
+                            title="Editar linha"
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRoute(route)}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                            title="Excluir linha"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 mt-2.5 pt-2 border-t border-neutral-100 dark:border-neutral-800 text-[11px] font-bold text-neutral-600 dark:text-neutral-400">
+                        <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-800 uppercase text-[10px]">
+                          {route.shift}
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <Bus size={11} className="text-indigo-500" />
+                          {bus ? `${bus.prefix} (${bus.driver_name})` : 'Sem veículo'}
+                        </span>
+                        <span className="ml-auto text-neutral-500">
+                          {stopCount} paradas • {studentCount} alunos
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Coluna Direita: Traçado GPS Curvado + Pontos da Linha (7 cols) */}
+            <div className="xl:col-span-7 bg-white dark:bg-neutral-900 p-5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    Traçado GPS por Ruas e Estradas
+                  </p>
+                  <h3 className="text-base font-black text-neutral-900 dark:text-white">
+                    {activeRouteObj ? `${activeRouteObj.code} — ${activeRouteObj.name}` : 'Selecione uma linha'}
+                  </h3>
+                </div>
+                <span className="px-2.5 py-1 rounded-xl bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 text-[11px] font-black">
+                  {activeRouteStops.length} ponto(s) no trajeto
+                </span>
+              </div>
+
+              <LiveBusMap
+                buses={buses.filter((b) => b.id === activeRouteObj?.bus_id)}
+                stops={activeRouteStops}
+                pickedCoordinate={
+                  stopForm.lat && stopForm.lng
+                    ? { lat: Number(stopForm.lat), lng: Number(stopForm.lng) }
+                    : null
+                }
+                onPickCoordinate={(lat, lng) =>
+                  setStopForm((prev) => ({
+                    ...prev,
+                    lat: String(lat),
+                    lng: String(lng),
+                  }))
+                }
+                heightClass="h-[340px]"
+                initialZoom={14}
+              />
+
+              {/* Formulário de Novo Ponto */}
+              <form
+                onSubmit={handleAddStop}
+                className="p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800/80 border border-neutral-200/70 dark:border-neutral-700 space-y-3"
+              >
+                <p className="text-xs font-black text-neutral-800 dark:text-neutral-100 flex items-center gap-1.5">
+                  <MapPin size={14} className="text-indigo-600" />
+                  Adicionar Ponto de Parada (clique no mapa acima para marcar o local exato)
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Nome do Ponto *</label>
+                    <input
+                      required
+                      placeholder="Ex: Porteira Fazenda Santa Maria / Praça Central"
+                      value={stopForm.name}
+                      onChange={(e) => setStopForm({ ...stopForm, name: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Horário Previsto</label>
+                    <input
+                      type="time"
+                      value={stopForm.estimated_time}
+                      onChange={(e) => setStopForm({ ...stopForm, estimated_time: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Referência Visual</label>
+                    <input
+                      placeholder="Ex: Próximo à caixa d'água"
+                      value={stopForm.reference_note}
+                      onChange={(e) => setStopForm({ ...stopForm, reference_note: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Latitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Clique no mapa"
+                      value={stopForm.lat}
+                      onChange={(e) => setStopForm({ ...stopForm, lat: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">Longitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Clique no mapa"
+                      value={stopForm.lng}
+                      onChange={(e) => setStopForm({ ...stopForm, lng: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <label className="flex items-center gap-2 text-xs font-bold text-neutral-600 dark:text-neutral-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={stopForm.is_rural}
+                      onChange={(e) => setStopForm({ ...stopForm, is_rural: e.target.checked })}
+                    />
+                    Zona Rural (permite captura GPS em campo)
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={!activeRouteObj}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus size={14} /> Adicionar Ponto na Rota
+                  </button>
+                </div>
+              </form>
+
+              {/* Sequência de Paradas */}
+              <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                {activeRouteStops.length === 0 ? (
+                  <p className="text-xs text-neutral-400 text-center py-6">
+                    Nenhum ponto cadastrado nesta linha. Clique no mapa acima para adicionar o primeiro ponto.
+                  </p>
+                ) : (
+                  activeRouteStops.map((stop) => (
+                    <div
+                      key={stop.id}
+                      className="p-3 rounded-2xl border border-neutral-100 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/40 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-7 h-7 rounded-full bg-indigo-600 text-white text-xs font-black flex items-center justify-center shrink-0">
+                          {stop.order_index}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-neutral-900 dark:text-white truncate">{stop.name}</p>
+                          <p className="text-[11px] text-neutral-500 truncate">
+                            {stop.estimated_time || '--:--'} {stop.reference_note ? `• ${stop.reference_note}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono font-bold text-neutral-400">
+                          <MapPin size={11} />
+                          {stop.lat != null ? `${stop.lat.toFixed(4)}, ${stop.lng?.toFixed(4)}` : 'Sem GPS'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStop(stop)}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                          title="Remover ponto"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* SUB-ABA 4: FROTA & RASTREADORES */}
+      {/* SUB-ABA 4: VEÍCULOS, MOTORISTAS & RASTREADORES */}
       {subTab === 'fleet' && (
         <div className="bg-white dark:bg-neutral-900 p-6 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-black text-neutral-900 dark:text-white">
-                Ônibus Próprios & Rastreadores GPS
+              <h3 className="text-base font-black text-neutral-900 dark:text-white flex items-center gap-2">
+                <Bus size={18} className="text-indigo-600" />
+                Cadastro de Veículos, Motoristas & Rastreadores ({buses.length})
               </h3>
               <p className="text-xs text-neutral-500">
-                Quando os rastreadores chegarem, configure o webhook/RPC{' '}
-                <code className="px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono text-[11px]">
-                  ingest_bus_tracker_telemetry
-                </code>{' '}
-                apontando o ID do equipamento.
+                Gerencie cada ônibus escolar, seu motorista titular, monitor e equipamento GPS.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setShowBusForm((v) => !v)}
-              className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              onClick={() => {
+                if (showBusForm) {
+                  resetBusForm();
+                  setShowBusForm(false);
+                } else {
+                  resetBusForm();
+                  setShowBusForm(true);
+                }
+              }}
+              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
             >
-              <Plus size={14} /> Cadastrar Ônibus
+              {showBusForm ? <X size={14} /> : <Plus size={14} />}
+              {showBusForm ? 'Fechar Formulário' : 'Cadastrar Veículo & Motorista'}
             </button>
           </div>
 
           {showBusForm && (
-            <form onSubmit={handleSaveBus} className="p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800 grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <input
-                required
-                placeholder="Prefixo (ONB-03)"
-                value={busForm.prefix}
-                onChange={(e) => setBusForm({ ...busForm, prefix: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                required
-                placeholder="Placa (ABC-1D23)"
-                value={busForm.plate}
-                onChange={(e) => setBusForm({ ...busForm, plate: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                required
-                placeholder="Modelo (Volare / Iveco)"
-                value={busForm.model}
-                onChange={(e) => setBusForm({ ...busForm, model: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                type="number"
-                placeholder="Capacidade"
-                value={busForm.capacity}
-                onChange={(e) => setBusForm({ ...busForm, capacity: Number(e.target.value) })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                required
-                placeholder="Nome do Motorista"
-                value={busForm.driver_name}
-                onChange={(e) => setBusForm({ ...busForm, driver_name: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                placeholder="Nome do Monitor Escolar"
-                value={busForm.monitor_name}
-                onChange={(e) => setBusForm({ ...busForm, monitor_name: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                placeholder="ID do Rastreador (IMEI / Serial)"
-                value={busForm.tracker_device_id}
-                onChange={(e) => setBusForm({ ...busForm, tracker_device_id: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
-              >
-                Salvar Ônibus
-              </button>
+            <form
+              onSubmit={handleSaveBus}
+              className="p-5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-700 pb-2.5">
+                <span className="text-xs font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  {editingBusId ? 'Editando Veículo e Motorista' : 'Novo Cadastro de Veículo e Motorista'}
+                </span>
+              </div>
+
+              {/* Bloco 1: Veículo */}
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-wider text-neutral-500 mb-2">
+                  1. Dados do Veículo
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Prefixo *</label>
+                    <input
+                      required
+                      placeholder="Ex: ONB-01"
+                      value={busForm.prefix}
+                      onChange={(e) => setBusForm({ ...busForm, prefix: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Placa *</label>
+                    <input
+                      required
+                      placeholder="Ex: ABC-1D23"
+                      value={busForm.plate}
+                      onChange={(e) => setBusForm({ ...busForm, plate: e.target.value.toUpperCase() })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Modelo / Marca *</label>
+                    <input
+                      required
+                      placeholder="Ex: Marcopolo Volare V8L"
+                      value={busForm.model}
+                      onChange={(e) => setBusForm({ ...busForm, model: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Capacidade (Lugares)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={busForm.capacity}
+                      onChange={(e) => setBusForm({ ...busForm, capacity: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Bloco 2: Motorista & Monitor */}
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-wider text-neutral-500 mb-2">
+                  2. Motorista & Monitor Escolar
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Nome do Motorista *</label>
+                    <input
+                      required
+                      placeholder="Nome completo"
+                      value={busForm.driver_name}
+                      onChange={(e) => setBusForm({ ...busForm, driver_name: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Telefone / WhatsApp Motorista</label>
+                    <input
+                      placeholder="(66) 99999-0000"
+                      value={busForm.driver_phone}
+                      onChange={(e) => setBusForm({ ...busForm, driver_phone: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Nome do Monitor</label>
+                    <input
+                      placeholder="Monitor(a) da linha"
+                      value={busForm.monitor_name}
+                      onChange={(e) => setBusForm({ ...busForm, monitor_name: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Telefone Monitor</label>
+                    <input
+                      placeholder="(66) 99999-0000"
+                      value={busForm.monitor_phone}
+                      onChange={(e) => setBusForm({ ...busForm, monitor_phone: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Bloco 3: Rastreador */}
+              <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+                <div className="flex-1 min-w-[240px] max-w-md">
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                    3. ID do Rastreador GPS (IMEI / Serial / Celular)
+                  </label>
+                  <input
+                    placeholder="Ex: TRK-ONB01 ou CEL-01"
+                    value={busForm.tracker_device_id}
+                    onChange={(e) => setBusForm({ ...busForm, tracker_device_id: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-mono font-bold"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetBusForm();
+                      setShowBusForm(false);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold text-neutral-600 dark:text-neutral-300 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"
+                  >
+                    {editingBusId ? 'Salvar Alterações' : 'Salvar Veículo'}
+                  </button>
+                </div>
+              </div>
             </form>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {buses.map((bus) => (
-              <div
-                key={bus.id}
-                className="p-4 rounded-2xl border border-neutral-200 dark:border-neutral-800 flex flex-col justify-between gap-3"
-              >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h4 className="text-sm font-black text-neutral-900 dark:text-white">
-                      {bus.prefix} • {bus.plate}
-                    </h4>
-                    <p className="text-xs text-neutral-500">
-                      {bus.model} ({bus.capacity} lugares)
-                    </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {buses.map((bus) => {
+              const linkedRoutes = routes.filter((r) => r.bus_id === bus.id);
+              const isOnline = bus.tracker_status === 'online' || bus.tracker_status === 'simulado';
+
+              return (
+                <div
+                  key={bus.id}
+                  className="p-5 rounded-2xl border border-neutral-200 dark:border-neutral-800 hover:border-indigo-300 dark:hover:border-indigo-700 transition-all flex flex-col justify-between gap-4 bg-white dark:bg-neutral-900"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 ${
+                          isOnline ? 'bg-emerald-600' : 'bg-indigo-600'
+                        }`}
+                      >
+                        <Bus size={20} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-sm font-black text-neutral-900 dark:text-white">
+                            {bus.prefix}
+                          </h4>
+                          <span className="px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-800 text-[10px] font-mono font-black text-neutral-700 dark:text-neutral-200">
+                            {bus.plate}
+                          </span>
+                        </div>
+                        <p className="text-xs text-neutral-500 truncate mt-0.5">
+                          {bus.model} • {bus.capacity} lugares
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEditBus(bus)}
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 cursor-pointer"
+                        title="Editar veículo e motorista"
+                      >
+                        <Edit3 size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBus(bus)}
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                        title="Excluir veículo"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-[11px] font-mono font-bold text-neutral-600 dark:text-neutral-300">
-                    {bus.tracker_device_id || 'Sem rastreador'}
-                  </span>
+
+                  {/* Motorista & Monitor */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-neutral-100 dark:border-neutral-800 text-xs">
+                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                      <p className="text-[10px] font-black uppercase text-neutral-400 flex items-center gap-1">
+                        <User size={10} /> Motorista
+                      </p>
+                      <p className="font-bold text-neutral-900 dark:text-white truncate mt-0.5">
+                        {bus.driver_name || 'Não definido'}
+                      </p>
+                      {bus.driver_phone && (
+                        <p className="text-[10px] text-neutral-500 flex items-center gap-1 mt-0.5">
+                          <Phone size={9} /> {bus.driver_phone}
+                        </p>
+                      )}
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                      <p className="text-[10px] font-black uppercase text-neutral-400 flex items-center gap-1">
+                        <User size={10} /> Monitor
+                      </p>
+                      <p className="font-bold text-neutral-900 dark:text-white truncate mt-0.5">
+                        {bus.monitor_name || 'Não definido'}
+                      </p>
+                      {bus.monitor_phone && (
+                        <p className="text-[10px] text-neutral-500 flex items-center gap-1 mt-0.5">
+                          <Phone size={9} /> {bus.monitor_phone}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Rodapé: Linhas Vinculadas + Rastreador */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800 text-[11px]">
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400 truncate max-w-[55%]">
+                      {linkedRoutes.length > 0
+                        ? linkedRoutes.map((r) => r.code).join(', ')
+                        : 'Sem linha vinculada'}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold ${
+                        isOnline
+                          ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500'
+                      }`}
+                    >
+                      {bus.tracker_device_id || 'Sem GPS'}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-xs text-neutral-600 dark:text-neutral-400 grid grid-cols-2 gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-                  <span>Motorista: <strong>{bus.driver_name}</strong></span>
-                  <span>Monitor: <strong>{bus.monitor_name || 'Não definido'}</strong></span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1063,100 +1503,157 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
       {subTab === 'students' && (
         <div className="bg-white dark:bg-neutral-900 p-6 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[240px] max-w-md">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
-              <input
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="Buscar aluno, responsável ou escola..."
-                className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowStudentForm((v) => !v)}
-              className="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus size={14} /> Vincular Aluno ao Transporte
-            </button>
-          </div>
-
-          {showStudentForm && (
-            <form onSubmit={handleSaveStudent} className="p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                required
-                placeholder="Nome completo do aluno"
-                value={studentForm.student_name}
-                onChange={(e) => setStudentForm({ ...studentForm, student_name: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                required
-                type="date"
-                title="Data de nascimento do aluno"
-                value={studentForm.birth_date}
-                onChange={(e) => setStudentForm({ ...studentForm, birth_date: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                placeholder="CPF do Aluno (opcional)"
-                value={studentForm.student_cpf}
-                onChange={(e) => setStudentForm({ ...studentForm, student_cpf: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                placeholder="Nome do Responsável"
-                value={studentForm.guardian_name}
-                onChange={(e) => setStudentForm({ ...studentForm, guardian_name: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                placeholder="CPF do Responsável (para acesso dos pais)"
-                value={studentForm.guardian_cpf}
-                onChange={(e) => setStudentForm({ ...studentForm, guardian_cpf: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
-              <input
-                required
-                placeholder="Escola"
-                value={studentForm.school_name}
-                onChange={(e) => setStudentForm({ ...studentForm, school_name: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              />
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="Buscar aluno, responsável ou escola..."
+                  className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold"
+                />
+              </div>
               <select
-                required
-                value={studentForm.route_id}
-                onChange={(e) => setStudentForm({ ...studentForm, route_id: e.target.value, stop_id: '' })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                value={studentRouteFilter}
+                onChange={(e) => setStudentRouteFilter(e.target.value)}
+                className="px-3 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
               >
-                <option value="">Selecione a Rota...</option>
+                <option value="">Todas as Linhas ({students.length})</option>
                 {routes.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.code} — {r.name}
                   </option>
                 ))}
               </select>
-              <select
-                value={studentForm.stop_id}
-                onChange={(e) => setStudentForm({ ...studentForm, stop_id: e.target.value })}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
-              >
-                <option value="">Selecione o Ponto de Referência...</option>
-                {stops
-                  .filter((s) => s.route_id === studentForm.route_id)
-                  .map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.order_index}. {s.name}
-                    </option>
-                  ))}
-              </select>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
-              >
-                Salvar Aluno
-              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (showStudentForm) {
+                  resetStudentForm();
+                  setShowStudentForm(false);
+                } else {
+                  resetStudentForm();
+                  setShowStudentForm(true);
+                }
+              }}
+              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+            >
+              {showStudentForm ? <X size={14} /> : <Plus size={14} />}
+              {showStudentForm ? 'Fechar' : 'Vincular Aluno'}
+            </button>
+          </div>
+
+          {showStudentForm && (
+            <form
+              onSubmit={handleSaveStudent}
+              className="p-5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 space-y-3"
+            >
+              <span className="text-xs font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                {editingStudentId ? 'Editar Vínculo do Aluno' : 'Vincular Aluno ao Transporte'}
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Nome do Aluno *</label>
+                  <input
+                    required
+                    placeholder="Nome completo"
+                    value={studentForm.student_name}
+                    onChange={(e) => setStudentForm({ ...studentForm, student_name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Data de Nascimento *</label>
+                  <input
+                    required
+                    type="date"
+                    value={studentForm.birth_date}
+                    onChange={(e) => setStudentForm({ ...studentForm, birth_date: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">CPF do Aluno</label>
+                  <input
+                    placeholder="Opcional"
+                    value={studentForm.student_cpf}
+                    onChange={(e) => setStudentForm({ ...studentForm, student_cpf: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Nome do Responsável</label>
+                  <input
+                    placeholder="Mãe / Pai / Responsável"
+                    value={studentForm.guardian_name}
+                    onChange={(e) => setStudentForm({ ...studentForm, guardian_name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">CPF do Responsável (Portal Pais)</label>
+                  <input
+                    placeholder="Usado no /transporte"
+                    value={studentForm.guardian_cpf}
+                    onChange={(e) => setStudentForm({ ...studentForm, guardian_cpf: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Escola *</label>
+                  <input
+                    required
+                    placeholder="Nome da escola"
+                    value={studentForm.school_name}
+                    onChange={(e) => setStudentForm({ ...studentForm, school_name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Linha / Rota *</label>
+                  <select
+                    required
+                    value={studentForm.route_id}
+                    onChange={(e) => setStudentForm({ ...studentForm, route_id: e.target.value, stop_id: '' })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  >
+                    <option value="">Selecione a Linha...</option>
+                    {routes.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.code} — {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Ponto de Embarque</label>
+                  <select
+                    value={studentForm.stop_id}
+                    onChange={(e) => setStudentForm({ ...studentForm, stop_id: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                  >
+                    <option value="">Selecione o Ponto...</option>
+                    {stops
+                      .filter((s) => s.route_id === studentForm.route_id)
+                      .sort((a, b) => a.order_index - b.order_index)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.order_index}. {s.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="flex items-end gap-2">
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"
+                  >
+                    {editingStudentId ? 'Salvar Alterações' : 'Salvar Aluno'}
+                  </button>
+                </div>
+              </div>
             </form>
           )}
 
@@ -1166,8 +1663,9 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
                 <tr className="border-b border-neutral-100 dark:border-neutral-800 text-neutral-400 uppercase font-black">
                   <th className="py-3 pr-4">Aluno</th>
                   <th className="py-3 pr-4">Responsável / CPF</th>
-                  <th className="py-3 pr-4">Rota & Ponto de Referência</th>
-                  <th className="py-3">Escola</th>
+                  <th className="py-3 pr-4">Linha & Ponto de Embarque</th>
+                  <th className="py-3 pr-4">Escola</th>
+                  <th className="py-3 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
@@ -1175,7 +1673,7 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
                   const route = routes.find((r) => r.id === s.route_id);
                   const stop = stops.find((st) => st.id === s.stop_id);
                   return (
-                    <tr key={s.id}>
+                    <tr key={s.id} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30">
                       <td className="py-3 pr-4">
                         <p className="font-bold text-neutral-900 dark:text-white">{s.student_name}</p>
                         <p className="text-[11px] text-neutral-400">Nasc.: {s.birth_date}</p>
@@ -1194,8 +1692,28 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
                         </p>
                         <p className="text-[11px] text-neutral-500">{stop?.name || 'Ponto não definido'}</p>
                       </td>
-                      <td className="py-3 font-semibold text-neutral-700 dark:text-neutral-300">
+                      <td className="py-3 pr-4 font-semibold text-neutral-700 dark:text-neutral-300">
                         {s.school_name}
+                      </td>
+                      <td className="py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEditStudent(s)}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 cursor-pointer"
+                            title="Editar aluno"
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStudent(s)}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                            title="Remover aluno"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

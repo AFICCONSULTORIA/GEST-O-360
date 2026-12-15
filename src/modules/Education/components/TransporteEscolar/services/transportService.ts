@@ -409,6 +409,76 @@ export const transportService = {
     return record;
   },
 
+  async deleteBus(institutionId: string, busId: string): Promise<void> {
+    const store = readLocalStore(institutionId);
+    store.buses = store.buses.filter((b) => b.id !== busId);
+    store.routes = store.routes.map((r) => (r.bus_id === busId ? { ...r, bus_id: null } : r));
+    writeLocalStore(institutionId, store);
+    if (!busId.startsWith('bus-demo-')) {
+      try {
+        await supabase
+          .from('school_transport_buses')
+          .delete()
+          .eq('id', busId)
+          .eq('institution_id', institutionId);
+      } catch {
+        // local already updated
+      }
+    }
+  },
+
+  async deleteRoute(institutionId: string, routeId: string): Promise<void> {
+    const store = readLocalStore(institutionId);
+    store.routes = store.routes.filter((r) => r.id !== routeId);
+    store.stops = store.stops.filter((s) => s.route_id !== routeId);
+    writeLocalStore(institutionId, store);
+    if (!routeId.startsWith('route-demo-')) {
+      try {
+        await supabase
+          .from('school_transport_routes')
+          .delete()
+          .eq('id', routeId)
+          .eq('institution_id', institutionId);
+      } catch {
+        // local already updated
+      }
+    }
+  },
+
+  async deleteStop(institutionId: string, stopId: string): Promise<void> {
+    const store = readLocalStore(institutionId);
+    store.stops = store.stops.filter((s) => s.id !== stopId);
+    writeLocalStore(institutionId, store);
+    if (!stopId.startsWith('stop-demo-')) {
+      try {
+        await supabase
+          .from('school_transport_stops')
+          .delete()
+          .eq('id', stopId)
+          .eq('institution_id', institutionId);
+      } catch {
+        // local already updated
+      }
+    }
+  },
+
+  async deleteStudent(institutionId: string, studentId: string): Promise<void> {
+    const store = readLocalStore(institutionId);
+    store.students = store.students.filter((s) => s.id !== studentId);
+    writeLocalStore(institutionId, store);
+    if (!studentId.startsWith('stu-demo-')) {
+      try {
+        await supabase
+          .from('school_transport_students')
+          .delete()
+          .eq('id', studentId)
+          .eq('institution_id', institutionId);
+      } catch {
+        // local already updated
+      }
+    }
+  },
+
   async saveRoute(institutionId: string, route: Omit<SchoolRoute, 'id' | 'institution_id'> & { id?: string }): Promise<SchoolRoute> {
     const store = readLocalStore(institutionId);
     const record: SchoolRoute = {
