@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Bus,
+  Clock,
+  Copy,
   ExternalLink,
+  Gauge,
   MapPin,
   Navigation,
   Plus,
@@ -49,6 +52,9 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
   const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
   const [autoRefreshLive, setAutoRefreshLive] = useState(true);
+  const [lastSyncTime, setLastSyncTime] = useState<string>('');
+  const [fleetFilter, setFleetFilter] = useState<'all' | 'online' | 'trip'>('all');
+  const [fleetSearch, setFleetSearch] = useState<string>('');
 
   // Forms state
   const [showBusForm, setShowBusForm] = useState(false);
@@ -112,6 +118,7 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
     if (!selectedRouteForStops && data.routes[0]?.id) {
       setSelectedRouteForStops(data.routes[0].id);
     }
+    setLastSyncTime(new Date().toLocaleTimeString('pt-BR'));
     setLoading(false);
   }, [institutionId, selectedRouteForStops]);
 
@@ -169,7 +176,47 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
 
   const selectedBus = buses.find((b) => b.id === selectedBusId) || buses[0] || null;
   const selectedBusRoute = routes.find((r) => r.bus_id === selectedBus?.id);
-  const selectedBusStops = stops.filter((s) => s.route_id === selectedBusRoute?.id);
+  const selectedBusStops = useMemo(
+    () =>
+      stops
+        .filter((s) => s.route_id === selectedBusRoute?.id)
+        .sort((a, b) => a.order_index - b.order_index),
+    [stops, selectedBusRoute?.id]
+  );
+  const selectedBusTrip = useMemo(
+    () => trips.find((t) => t.bus_id === selectedBus?.id && t.status === 'em_andamento') || null,
+    [trips, selectedBus?.id]
+  );
+
+  const filteredRealtimeBuses = useMemo(() => {
+    const q = fleetSearch.trim().toLowerCase();
+    return buses.filter((bus) => {
+      const isOnline = bus.tracker_status === 'online' || bus.tracker_status === 'simulado';
+      const hasTrip = trips.some((t) => t.bus_id === bus.id && t.status === 'em_andamento');
+      if (fleetFilter === 'online' && !isOnline) return false;
+      if (fleetFilter === 'trip' && !hasTrip) return false;
+      if (q) {
+        const route = routes.find((r) => r.bus_id === bus.id);
+        const match =
+          bus.prefix.toLowerCase().includes(q) ||
+          bus.plate.toLowerCase().includes(q) ||
+          (bus.driver_name || '').toLowerCase().includes(q) ||
+          (route?.name || '').toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    });
+  }, [buses, trips, routes, fleetFilter, fleetSearch]);
+
+  const formatSignalAge = (iso?: string | null): string => {
+    if (!iso) return 'Sem sinal';
+    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    if (diffSec < 10) return 'agora';
+    if (diffSec < 60) return `há ${diffSec}s`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `há ${diffMin} min`;
+    return `há ${Math.floor(diffMin / 60)}h`;
+  };
 
   const handleSaveBus = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -384,22 +431,30 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
 
       {/* SUB-ABA 1: TEMPO REAL & MAPA */}
       {subTab === 'realtime' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 bg-white dark:bg-neutral-900 p-5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Mapa Principal (8 colunas) */}
+          <div className="xl:col-span-8 bg-white dark:bg-neutral-900 p-4 sm:p-5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-black text-neutral-900 dark:text-white">
-                  Localização da Frota Escolar em Tempo Real
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-black text-neutral-900 dark:text-white">
+                    Central de Monitoramento GPS em Tempo Real
+                  </h3>
+                  {lastSyncTime && (
+                    <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-[10px] font-bold text-neutral-500">
+                      <Clock size={10} /> {lastSyncTime}
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-neutral-500">
-                  Clique em um ônibus no mapa para ver a rota e os pontos de parada.
+                  Acompanhe posição, velocidade e rastro ao vivo dos ônibus escolares em Torixoréu.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setAutoRefreshLive((v) => !v)}
-                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black flex items-center gap-1.5 border cursor-pointer transition-all ${
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-black flex items-center gap-1.5 border cursor-pointer transition-all ${
                     autoRefreshLive
                       ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                       : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 border-neutral-200 dark:border-neutral-700'
@@ -416,7 +471,7 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
                 <button
                   type="button"
                   onClick={refreshData}
-                  className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer"
+                  className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-300 cursor-pointer"
                   title="Atualizar posições agora"
                 >
                   <RefreshCw size={15} />
@@ -429,64 +484,219 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
               stops={selectedBusStops}
               selectedBusId={selectedBus?.id}
               onSelectBus={(id) => setSelectedBusId(id)}
-              heightClass="h-[430px]"
+              heightClass="h-[520px] xl:h-[600px]"
             />
           </div>
 
-          <div className="bg-white dark:bg-neutral-900 p-5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-4">
-            <h3 className="text-base font-black text-neutral-900 dark:text-white">
-              Ônibus & Viagens de Hoje
-            </h3>
+          {/* Painel Lateral de Frota + Telemetria Detalhada (4 colunas) */}
+          <div className="xl:col-span-4 space-y-4">
+            {/* Lista de Veículos com Busca e Filtros */}
+            <div className="bg-white dark:bg-neutral-900 p-4 sm:p-5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-neutral-900 dark:text-white flex items-center gap-2">
+                  <Bus size={16} className="text-indigo-600" />
+                  Frota Monitorada ({filteredRealtimeBuses.length})
+                </h3>
+                <div className="flex items-center gap-1 bg-neutral-100 dark:bg-neutral-800 p-0.5 rounded-xl text-[10px] font-black">
+                  {(
+                    [
+                      { id: 'all', label: 'Todos' },
+                      { id: 'online', label: 'Online' },
+                      { id: 'trip', label: 'Em Viagem' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFleetFilter(f.id)}
+                      className={`px-2 py-1 rounded-lg cursor-pointer transition-all ${
+                        fleetFilter === f.id
+                          ? 'bg-white dark:bg-neutral-700 text-indigo-600 dark:text-white shadow-xs'
+                          : 'text-neutral-500 hover:text-neutral-700'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-            <div className="space-y-3">
-              {buses.map((bus) => {
-                const route = routes.find((r) => r.bus_id === bus.id);
-                const trip = trips.find((t) => t.bus_id === bus.id && t.status === 'em_andamento');
-                const onboard = trip
-                  ? attendance.filter((a) => a.trip_id === trip.id && a.status === 'embarcou').length
-                  : 0;
-                const isSelected = selectedBus?.id === bus.id;
+              <div className="relative">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                <input
+                  type="text"
+                  value={fleetSearch}
+                  onChange={(e) => setFleetSearch(e.target.value)}
+                  placeholder="Filtrar por prefixo, placa ou motorista..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-medium text-neutral-800 dark:text-neutral-100"
+                />
+              </div>
 
-                return (
-                  <button
-                    key={bus.id}
-                    type="button"
-                    onClick={() => setSelectedBusId(bus.id)}
-                    className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-500/10'
-                        : 'border-neutral-100 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-black text-neutral-900 dark:text-white">
-                        {bus.prefix} • {bus.plate}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                          bus.tracker_status === 'online' || bus.tracker_status === 'simulado'
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                            : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+              <div className="space-y-2.5 max-h-[290px] overflow-y-auto pr-1">
+                {filteredRealtimeBuses.length === 0 ? (
+                  <p className="text-xs text-neutral-400 text-center py-6">
+                    Nenhum ônibus encontrado para este filtro.
+                  </p>
+                ) : (
+                  filteredRealtimeBuses.map((bus) => {
+                    const route = routes.find((r) => r.bus_id === bus.id);
+                    const trip = trips.find((t) => t.bus_id === bus.id && t.status === 'em_andamento');
+                    const onboard = trip
+                      ? attendance.filter((a) => a.trip_id === trip.id && a.status === 'embarcou').length
+                      : 0;
+                    const isSelected = selectedBus?.id === bus.id;
+                    const isOnline = bus.tracker_status === 'online' || bus.tracker_status === 'simulado';
+
+                    return (
+                      <button
+                        key={bus.id}
+                        type="button"
+                        onClick={() => setSelectedBusId(bus.id)}
+                        className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                          isSelected
+                            ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/10 shadow-xs'
+                            : 'border-neutral-100 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
                         }`}
                       >
-                        {bus.tracker_status === 'online' ? 'GPS Online' : 'Sem Sinal'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-500 mt-1 truncate">
-                      {route ? `${route.code} — ${route.name}` : 'Sem rota vinculada'}
-                    </p>
-                    <div className="flex items-center justify-between mt-2.5 text-[11px] font-bold text-neutral-600 dark:text-neutral-400">
-                      <span>Motorista: {bus.driver_name}</span>
-                      {trip ? (
-                        <span className="text-indigo-600 dark:text-indigo-400">{onboard} a bordo</span>
-                      ) : (
-                        <span>Estacionado</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                              }`}
+                            />
+                            <span className="text-xs font-black text-neutral-900 dark:text-white truncate">
+                              {bus.prefix} • {bus.plate}
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                              isOnline
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                            }`}
+                          >
+                            {isOnline ? `${Math.round(bus.last_speed_kmh || 0)} km/h` : 'Sem Sinal'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-neutral-500 mt-1 truncate">
+                          {route ? `${route.code} — ${route.name}` : 'Sem rota vinculada'}
+                        </p>
+                        <div className="flex items-center justify-between mt-2 text-[10px] font-bold text-neutral-500 dark:text-neutral-400">
+                          <span className="truncate max-w-[60%]">{bus.driver_name || '—'}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {trip && (
+                              <span className="text-indigo-600 dark:text-indigo-400">{onboard} a bordo</span>
+                            )}
+                            <span>{formatSignalAge(bus.last_signal_at)}</span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
+
+            {/* Painel de Telemetria & Paradas do Ônibus Selecionado */}
+            {selectedBus && (
+              <div className="bg-white dark:bg-neutral-900 p-4 sm:p-5 rounded-3xl border border-neutral-100 dark:border-neutral-800 shadow-sm space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      Telemetria do Veículo
+                    </p>
+                    <h4 className="text-sm font-black text-neutral-900 dark:text-white">
+                      {selectedBus.prefix} • {selectedBus.model || selectedBus.plate}
+                    </h4>
+                  </div>
+                  {selectedBus.last_lat != null && selectedBus.last_lng != null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`${selectedBus.last_lat}, ${selectedBus.last_lng}`);
+                        showToast('Coordenadas copiadas!', 'success');
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-[10px] font-black text-neutral-700 dark:text-neutral-200 flex items-center gap-1 cursor-pointer"
+                      title="Copiar latitude e longitude"
+                    >
+                      <Copy size={11} /> Coords
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="p-2.5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/80 border border-neutral-100 dark:border-neutral-800">
+                    <p className="text-[10px] font-bold text-neutral-400 uppercase flex items-center gap-1">
+                      <Gauge size={10} /> Veloc.
+                    </p>
+                    <p className="text-sm font-black text-neutral-900 dark:text-white mt-0.5">
+                      {Math.round(selectedBus.last_speed_kmh || 0)} km/h
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/80 border border-neutral-100 dark:border-neutral-800">
+                    <p className="text-[10px] font-bold text-neutral-400 uppercase flex items-center gap-1">
+                      <Radio size={10} /> Sinal
+                    </p>
+                    <p className="text-sm font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+                      {formatSignalAge(selectedBus.last_signal_at)}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-2xl bg-neutral-50 dark:bg-neutral-800/80 border border-neutral-100 dark:border-neutral-800">
+                    <p className="text-[10px] font-bold text-neutral-400 uppercase">Status</p>
+                    <p className="text-xs font-black text-indigo-600 dark:text-indigo-400 mt-1 truncate">
+                      {selectedBusTrip ? 'Em Rota' : (selectedBus.last_speed_kmh || 0) > 2 ? 'Movendo' : 'Parado'}
+                    </p>
+                  </div>
+                </div>
+
+                {selectedBus.last_lat != null && selectedBus.last_lng != null && (
+                  <p className="text-[11px] font-mono text-neutral-500 bg-neutral-50 dark:bg-neutral-800/60 px-3 py-1.5 rounded-xl flex items-center justify-between">
+                    <span>
+                      {selectedBus.last_lat.toFixed(6)}, {selectedBus.last_lng.toFixed(6)}
+                    </span>
+                    <a
+                      href={`https://www.google.com/maps?q=${selectedBus.last_lat},${selectedBus.last_lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-indigo-600 dark:text-indigo-400 font-sans font-bold hover:underline"
+                    >
+                      Maps ↗
+                    </a>
+                  </p>
+                )}
+
+                {selectedBusStops.length > 0 && (
+                  <div className="pt-1 border-t border-neutral-100 dark:border-neutral-800 space-y-2">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-neutral-400">
+                      Paradas da Rota ({selectedBusStops.length})
+                    </p>
+                    <div className="space-y-1.5 max-h-[150px] overflow-y-auto pr-1">
+                      {selectedBusStops.map((stop) => (
+                        <div
+                          key={stop.id}
+                          className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/50"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                              {stop.order_index}
+                            </span>
+                            <span className="font-semibold text-neutral-800 dark:text-neutral-200 truncate">
+                              {stop.name}
+                            </span>
+                          </div>
+                          {stop.estimated_time && (
+                            <span className="text-[10px] font-bold text-neutral-400 shrink-0">
+                              {stop.estimated_time}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

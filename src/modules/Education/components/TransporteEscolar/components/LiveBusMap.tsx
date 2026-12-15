@@ -1,5 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bus, ExternalLink, KeyRound, Layers, MapPin, RefreshCw, Satellite, X } from 'lucide-react';
+import {
+  Bus,
+  Crosshair,
+  ExternalLink,
+  Gauge,
+  KeyRound,
+  Layers,
+  MapPin,
+  Maximize2,
+  Minimize2,
+  Radio,
+  RefreshCw,
+  Satellite,
+  X,
+} from 'lucide-react';
 import type { SchoolBus, SchoolStop } from '../types';
 import {
   getGoogleMapsApiKey,
@@ -31,6 +45,17 @@ interface LiveBusMapProps {
 
 // Coordenada oficial: Torixoréu - MT (16°11'58"S, 52°33'20"O)
 const DEFAULT_MUNICIPALITY_CENTER: GoogleMapsLatLng = { lat: -16.1994, lng: -52.5556 };
+
+function formatSignalAge(iso?: string | null): string {
+  if (!iso) return 'Sem sinal';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 10) return 'agora';
+  if (diffSec < 60) return `há ${diffSec}s`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `há ${diffMin} min`;
+  const diffHr = Math.floor(diffMin / 60);
+  return `há ${diffHr}h`;
+}
 
 export const LiveBusMap: React.FC<LiveBusMapProps> = ({
   buses,
@@ -65,8 +90,36 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
   const [tileMode, setTileMode] = useState<'streets' | 'satellite'>(onPickCoordinate ? 'satellite' : 'streets');
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [followSelected, setFollowSelected] = useState<boolean>(!onPickCoordinate);
+  const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const trailByBusRef = useRef<Record<string, Array<[number, number]>>>({});
 
   const useGoogleProvider = Boolean(apiKey);
+
+  const selectedBusObj = useMemo(
+    () => buses.find((b) => b.id === selectedBusId) || buses[0] || null,
+    [buses, selectedBusId]
+  );
+
+  // Acumula rastro recente (breadcrumb) em memória para visualizar o trajeto ao vivo
+  useEffect(() => {
+    buses.forEach((b) => {
+      if (b.last_lat == null || b.last_lng == null) return;
+      const list = trailByBusRef.current[b.id] || [];
+      const last = list[list.length - 1];
+      if (!last || Math.abs(last[0] - b.last_lat) > 0.00003 || Math.abs(last[1] - b.last_lng) > 0.00003) {
+        trailByBusRef.current[b.id] = [...list.slice(-59), [b.last_lat, b.last_lng]];
+      }
+    });
+  }, [buses]);
+
+  // Redimensiona Leaflet quando alterna modo expandido (tela cheia)
+  useEffect(() => {
+    if (lMapInstanceRef.current) {
+      const timer = setTimeout(() => lMapInstanceRef.current?.invalidateSize(), 180);
+      return () => clearTimeout(timer);
+    }
+  }, [isExpanded]);
 
   const defaultCenter = useMemo<GoogleMapsLatLng>(() => {
     if (pickedCoordinate) return pickedCoordinate;
@@ -383,6 +436,20 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
       lOverlaysRef.current.push(m);
     });
 
+    // Rastro ao vivo do ônibus selecionado
+    if (selectedBusId) {
+      const trail = trailByBusRef.current[selectedBusId];
+      if (trail && trail.length >= 2) {
+        const trailPoly = L.polyline(trail, {
+          color: '#10b981',
+          weight: 5,
+          opacity: 0.85,
+          dashArray: '8 6',
+        }).addTo(map);
+        lOverlaysRef.current.push(trailPoly);
+      }
+    }
+
     buses
       .filter((b) => b.last_lat != null && b.last_lng != null)
       .forEach((bus) => {
@@ -390,11 +457,16 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
         const isSelected = selectedBusId === bus.id;
         const bg = isOnline ? '#059669' : '#d97706';
         const border = isSelected ? '#4f46e5' : '#ffffff';
+        const speedLabel = isOnline && bus.last_speed_kmh != null ? ` • ${Math.round(bus.last_speed_kmh)} km/h` : '';
+        const halo =
+          isOnline && isSelected
+            ? `<span style="position:absolute;inset:-6px;border-radius:999px;background:rgba(16,185,129,0.28);animation:ping 1.6s cubic-bezier(0,0,0.2,1) infinite;"></span>`
+            : '';
         const busIcon = L.divIcon({
           className: 'gestao360-bus-pin',
-          html: `<div style="background:${bg};color:#fff;font-weight:900;font-size:10px;padding:4px 8px;border-radius:999px;border:2.5px solid ${border};box-shadow:0 3px 8px rgba(0,0,0,0.35);white-space:nowrap;">🚌 ${bus.prefix}</div>`,
-          iconSize: [64, 26],
-          iconAnchor: [32, 13],
+          html: `<div style="position:relative;display:inline-flex;align-items:center;">${halo}<div style="position:relative;background:${bg};color:#fff;font-weight:900;font-size:10px;padding:4px 9px;border-radius:999px;border:2.5px solid ${border};box-shadow:0 4px 12px rgba(0,0,0,0.32);white-space:nowrap;">🚌 ${bus.prefix}${speedLabel}</div></div>`,
+          iconSize: [96, 28],
+          iconAnchor: [48, 14],
         });
         const m = L.marker([bus.last_lat!, bus.last_lng!], { icon: busIcon }).addTo(map);
         m.bindPopup?.(
@@ -408,11 +480,11 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
         m.on?.('click', () => onSelectBus?.(bus.id));
         lOverlaysRef.current.push(m);
 
-        if (isSelected) {
+        if (isSelected && followSelected) {
           map.panTo([bus.last_lat!, bus.last_lng!]);
         }
       });
-  }, [useGoogleProvider, mapReady, buses, stops, selectedBusId, onSelectBus]);
+  }, [useGoogleProvider, mapReady, buses, stops, selectedBusId, onSelectBus, followSelected]);
 
   const handleSaveKey = (e: React.FormEvent) => {
     e.preventDefault();
@@ -422,6 +494,7 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
   };
 
   const handleRecenterTorixoreu = () => {
+    setFollowSelected(false);
     if (useGoogleProvider && gMapInstanceRef.current) {
       gMapInstanceRef.current.panTo(DEFAULT_MUNICIPALITY_CENTER);
       gMapInstanceRef.current.setZoom(14);
@@ -430,12 +503,32 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
     }
   };
 
+  const handleFocusSelectedBus = () => {
+    if (!selectedBusObj || selectedBusObj.last_lat == null || selectedBusObj.last_lng == null) return;
+    setFollowSelected(true);
+    if (useGoogleProvider && gMapInstanceRef.current) {
+      gMapInstanceRef.current.panTo({ lat: selectedBusObj.last_lat, lng: selectedBusObj.last_lng });
+      gMapInstanceRef.current.setZoom(16);
+    } else if (lMapInstanceRef.current) {
+      lMapInstanceRef.current.setView([selectedBusObj.last_lat, selectedBusObj.last_lng], 16);
+    }
+  };
+
+  const selectedBusIsOnline =
+    selectedBusObj?.tracker_status === 'online' || selectedBusObj?.tracker_status === 'simulado';
+
   return (
-    <div className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-900`}>
+    <div
+      className={
+        isExpanded
+          ? 'fixed inset-4 z-[900] rounded-3xl overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-900 shadow-2xl'
+          : `relative w-full ${heightClass} rounded-2xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-900`
+      }
+    >
       <div ref={mapContainerRef} className="w-full h-full z-0" />
 
       {/* Controles flutuantes no canto superior direito */}
-      <div className="absolute top-3 right-3 z-[400] flex flex-wrap items-center gap-1.5">
+      <div className="absolute top-3 right-3 z-[400] flex flex-wrap items-center justify-end gap-1.5 max-w-[92%]">
         {!useGoogleProvider && (
           <div className="flex bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm p-1 rounded-xl border border-neutral-200 dark:border-neutral-700 shadow-sm text-[11px] font-bold">
             <button
@@ -463,6 +556,27 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
           </div>
         )}
 
+        {!onPickCoordinate && selectedBusObj && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!followSelected) {
+                handleFocusSelectedBus();
+              } else {
+                setFollowSelected(false);
+              }
+            }}
+            className={`px-2.5 py-1.5 rounded-xl border shadow-sm text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+              followSelected
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-white/95 dark:bg-neutral-900/95 text-neutral-700 dark:text-neutral-200 border-neutral-200 dark:border-neutral-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/60'
+            }`}
+            title="Mantém a câmera centralizada automaticamente no ônibus selecionado"
+          >
+            <Crosshair size={12} /> {followSelected ? 'Seguindo' : 'Seguir'}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={handleRecenterTorixoreu}
@@ -481,6 +595,15 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
         >
           <ExternalLink size={12} /> Google Maps
         </a>
+
+        <button
+          type="button"
+          onClick={() => setIsExpanded((v) => !v)}
+          className="p-1.5 rounded-xl bg-white/95 dark:bg-neutral-900/95 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700 shadow-sm cursor-pointer"
+          title={isExpanded ? 'Sair da tela expandida' : 'Expandir mapa em tela cheia'}
+        >
+          {isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        </button>
 
         <button
           type="button"
@@ -552,30 +675,77 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
         </div>
       )}
 
-      {/* Barra de Legenda / Dica de clique */}
-      <div className="absolute bottom-3 left-3 z-[400] bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 shadow-sm flex flex-wrap items-center gap-3 text-[10px] font-bold text-neutral-600 dark:text-neutral-300">
-        {onPickCoordinate ? (
-          <span className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
-            <MapPin size={12} />
-            Clique no mapa (use Satélite para zona rural) para preencher Latitude e Longitude
+      {/* HUD de Telemetria ao Vivo / Barra de Legenda */}
+      {onPickCoordinate ? (
+        <div className="absolute bottom-3 left-3 z-[400] bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 shadow-sm flex items-center gap-2 text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+          <MapPin size={13} />
+          Clique no mapa (use Satélite para zona rural) para preencher Latitude e Longitude
+        </div>
+      ) : selectedBusObj ? (
+        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-[400] bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md px-3.5 py-2.5 rounded-2xl border border-neutral-200 dark:border-neutral-700 shadow-lg flex flex-wrap items-center gap-x-4 gap-y-1.5 max-w-xl">
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                selectedBusIsOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+              }`}
+            />
+            <div>
+              <p className="text-xs font-black text-neutral-900 dark:text-white leading-tight">
+                {selectedBusObj.prefix} • {selectedBusObj.plate}
+              </p>
+              <p className="text-[10px] font-semibold text-neutral-500 dark:text-neutral-400 leading-tight">
+                {selectedBusObj.driver_name || 'Motorista não informado'}
+              </p>
+            </div>
+          </div>
+
+          <div className="h-6 w-px bg-neutral-200 dark:bg-neutral-700 hidden sm:block" />
+
+          <div className="flex items-center gap-3 text-[11px] font-bold">
+            <span className="flex items-center gap-1 text-neutral-800 dark:text-neutral-100">
+              <Gauge size={13} className="text-indigo-600" />
+              {Math.round(selectedBusObj.last_speed_kmh || 0)} km/h
+            </span>
+            <span
+              className={`flex items-center gap-1 ${
+                selectedBusIsOnline
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
+            >
+              <Radio size={12} />
+              {formatSignalAge(selectedBusObj.last_signal_at)}
+            </span>
+          </div>
+
+          <div className="hidden md:flex items-center gap-2 ml-auto text-[10px] font-bold text-neutral-500">
+            <span className="flex items-center gap-1">
+              <Bus size={11} className="text-emerald-600" /> Online
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-600" /> Offline
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-3 h-0.5 bg-emerald-500 inline-block" /> Rastro
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="absolute bottom-3 left-3 z-[400] bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-700 shadow-sm flex flex-wrap items-center gap-3 text-[10px] font-bold text-neutral-600 dark:text-neutral-300">
+          <span className="flex items-center gap-1">
+            <Bus size={12} className="text-emerald-600" />
+            GPS Online
           </span>
-        ) : (
-          <>
-            <span className="flex items-center gap-1">
-              <Bus size={12} className="text-emerald-600" />
-              GPS Online
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
-              Sem Sinal
-            </span>
-            <span className="flex items-center gap-1">
-              <MapPin size={11} className="text-indigo-600" />
-              Pontos da Rota
-            </span>
-          </>
-        )}
-      </div>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
+            Sem Sinal
+          </span>
+          <span className="flex items-center gap-1">
+            <MapPin size={11} className="text-indigo-600" />
+            Pontos da Rota
+          </span>
+        </div>
+      )}
     </div>
   );
 };
