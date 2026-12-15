@@ -72,7 +72,11 @@ export const PublicCrechePortal = ({ darkMode, currentInstitution }: PublicCrech
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const { data, error } = await supabase.from('creche_settings').select('*').single();
+        let query = supabase.from('creche_settings').select('*');
+        if (currentInstitution?.id) {
+          query = query.eq('institution_id', currentInstitution.id);
+        }
+        const { data, error } = await query.limit(1).maybeSingle();
         if (error && error.code !== 'PGRST116') throw error;
         
         if (data) {

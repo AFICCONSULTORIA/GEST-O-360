@@ -498,7 +498,7 @@ export async function uploadPremiacaoDocumentFile(
   file: File
 ): Promise<{ url: string; fileName: string }> {
   const sanitized = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const path = `edu-premiacoes/${institutionId}/${Date.now()}_${sanitized}`;
+  const path = `${institutionId}/edu-premiacoes/${Date.now()}_${sanitized}`;
   const { error } = await supabase.storage
     .from('document_attachments')
     .upload(path, file, { upsert: false });

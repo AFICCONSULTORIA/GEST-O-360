@@ -92,7 +92,55 @@ export const EducationCrecheAdmin: React.FC<EducationCrecheAdminProps> = ({
 }) => {
   const [settings, setSettings] = useState<CrecheSettingsData>(DEFAULT_CRECHE_SETTINGS);
   const [newDocText, setNewDocText] = useState('');
+  const [savingDocs, setSavingDocs] = useState(false);
   const [showDocsQrModal, setShowDocsQrModal] = useState(false);
+
+  const persistRequiredDocuments = async (nextDocs: string[], successMsg?: string) => {
+    const cleaned = nextDocs.map((d) => d.trim()).filter(Boolean);
+    setSavingDocs(true);
+    try {
+      const payload = {
+        institution_id: institutionId,
+        required_documents: cleaned,
+        updated_at: new Date().toISOString()
+      };
+
+      if (settings.id) {
+        const { error } = await supabase
+          .from('creche_settings')
+          .update(payload)
+          .eq('id', settings.id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase
+          .from('creche_settings')
+          .insert({
+            ...payload,
+            bercario_total: settings.bercarioTotal,
+            bercario_occupied: settings.bercarioOccupied,
+            maternal1_total: settings.maternal1Total,
+            maternal1_occupied: settings.maternal1Occupied,
+            maternal2_total: settings.maternal2Total,
+            maternal2_occupied: settings.maternal2Occupied,
+            decreto_url: settings.decretoUrl,
+            decreto_name: settings.decretoName,
+            decreto_description: settings.decretoDescription,
+            is_open: settings.isOpen,
+            ficha_url: settings.fichaUrl
+          })
+          .select()
+          .single();
+        if (error) throw error;
+        if (data) setSettings((prev) => ({ ...prev, id: data.id }));
+      }
+      if (successMsg) showToast(successMsg, 'success');
+    } catch (err: any) {
+      console.error('Erro ao salvar documentação exigida do CMEI:', err);
+      showToast(`Erro ao salvar documentação: ${err?.message || 'verifique sua conexão.'}`, 'error');
+    } finally {
+      setSavingDocs(false);
+    }
+  };
   const [docsQrDataUrl, setDocsQrDataUrl] = useState<string>('');
 
   const docsPublicUrl = typeof window !== 'undefined'
@@ -686,16 +734,27 @@ export const EducationCrecheAdmin: React.FC<EducationCrecheAdminProps> = ({
                   <FileText size={18} className="text-emerald-500" /> Documentação Exigida (Aba "Documentação" do Portal Público)
                 </h4>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                  Edite, adicione ou remova os documentos solicitados aos pais. Clique em <strong>Salvar Alterações</strong> no topo para publicar.
+                  As alterações abaixo são salvas automaticamente e refletem imediatamente no portal público do CMEI.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleOpenDocsQrModal}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all shrink-0 self-start sm:self-auto cursor-pointer"
-              >
-                <QrCode size={15} /> Gerar QR Code
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                <button
+                  type="button"
+                  disabled={savingDocs}
+                  onClick={() => persistRequiredDocuments(settings.requiredDocuments, 'Lista de documentos salva com sucesso!')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer"
+                >
+                  {savingDocs ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                  <span>{savingDocs ? 'Salvando...' : 'Salvar Lista'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenDocsQrModal}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer"
+                >
+                  <QrCode size={15} /> Gerar QR Code
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -710,6 +769,7 @@ export const EducationCrecheAdmin: React.FC<EducationCrecheAdminProps> = ({
                       next[idx] = e.target.value;
                       setSettings({ ...settings, requiredDocuments: next });
                     }}
+                    onBlur={() => persistRequiredDocuments(settings.requiredDocuments)}
                     className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl px-3.5 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                   <button
@@ -717,6 +777,7 @@ export const EducationCrecheAdmin: React.FC<EducationCrecheAdminProps> = ({
                     onClick={() => {
                       const next = settings.requiredDocuments.filter((_, i) => i !== idx);
                       setSettings({ ...settings, requiredDocuments: next });
+                      persistRequiredDocuments(next, 'Documento removido e lista salva!');
                     }}
                     className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition-colors"
                     title="Remover documento"
@@ -737,8 +798,10 @@ export const EducationCrecheAdmin: React.FC<EducationCrecheAdminProps> = ({
                     e.preventDefault();
                     const trimmed = newDocText.trim();
                     if (!trimmed) return;
-                    setSettings({ ...settings, requiredDocuments: [...settings.requiredDocuments, trimmed] });
+                    const next = [...settings.requiredDocuments, trimmed];
+                    setSettings({ ...settings, requiredDocuments: next });
                     setNewDocText('');
+                    persistRequiredDocuments(next, 'Documento adicionado e salvo!');
                   }
                 }}
                 placeholder="Digite o nome de um novo documento exigido (ex: Declaração de Trabalho)..."
@@ -746,13 +809,16 @@ export const EducationCrecheAdmin: React.FC<EducationCrecheAdminProps> = ({
               />
               <button
                 type="button"
+                disabled={savingDocs}
                 onClick={() => {
                   const trimmed = newDocText.trim();
                   if (!trimmed) return;
-                  setSettings({ ...settings, requiredDocuments: [...settings.requiredDocuments, trimmed] });
+                  const next = [...settings.requiredDocuments, trimmed];
+                  setSettings({ ...settings, requiredDocuments: next });
                   setNewDocText('');
+                  persistRequiredDocuments(next, 'Documento adicionado e salvo!');
                 }}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Plus size={15} /> Adicionar Documento
               </button>
