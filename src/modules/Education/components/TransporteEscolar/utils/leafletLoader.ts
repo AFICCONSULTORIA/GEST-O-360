@@ -50,37 +50,80 @@ export function loadLeaflet(): Promise<LeafletNamespace> {
   }
 
   leafletPromise = new Promise((resolve, reject) => {
-    if (!document.querySelector('link[data-gestao360-leaflet-css="true"]')) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-      link.dataset.gestao360LeafletCss = 'true';
-      document.head.appendChild(link);
-    }
-
-    const existingScript = document.querySelector('script[data-gestao360-leaflet-js="true"]');
-    if (existingScript) existingScript.remove();
-
-    const script = document.createElement('script');
-    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    script.async = true;
-    script.dataset.gestao360LeafletJs = 'true';
-
-    script.onload = () => {
-      if (window.L) {
-        resolve(window.L);
-      } else {
-        leafletPromise = null;
-        reject(new Error('Falha ao inicializar a biblioteca de mapas.'));
+    const injectTailwindFix = () => {
+      if (!document.querySelector('style[data-gestao360-leaflet-fix="true"]')) {
+        const style = document.createElement('style');
+        style.dataset.gestao360LeafletFix = 'true';
+        style.textContent = `
+          .leaflet-container { font-family: inherit; z-index: 0; background: #e5e7eb; }
+          .leaflet-container img,
+          .leaflet-container img.leaflet-tile {
+            max-width: none !important;
+            max-height: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border: 0 !important;
+          }
+          .leaflet-tile-pane img.leaflet-tile {
+            display: block !important;
+          }
+        `;
+        document.head.appendChild(style);
       }
     };
 
-    script.onerror = () => {
-      leafletPromise = null;
-      reject(new Error('Não foi possível carregar o mapa. Verifique sua conexão com a internet.'));
+    const ensureCssLoaded = (): Promise<void> =>
+      new Promise((resCss) => {
+        const existingLink = document.querySelector<HTMLLinkElement>(
+          'link[data-gestao360-leaflet-css="true"]'
+        );
+        if (existingLink) {
+          injectTailwindFix();
+          resCss();
+          return;
+        }
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        link.dataset.gestao360LeafletCss = 'true';
+        const done = () => {
+          injectTailwindFix();
+          resCss();
+        };
+        link.onload = done;
+        link.onerror = done;
+        document.head.appendChild(link);
+        // Fallback caso o navegador não dispare onload
+        setTimeout(done, 1500);
+      });
+
+    const loadJs = () => {
+      const existingScript = document.querySelector('script[data-gestao360-leaflet-js="true"]');
+      if (existingScript) existingScript.remove();
+
+      const script = document.createElement('script');
+      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+      script.async = true;
+      script.dataset.gestao360LeafletJs = 'true';
+
+      script.onload = () => {
+        if (window.L) {
+          resolve(window.L);
+        } else {
+          leafletPromise = null;
+          reject(new Error('Falha ao inicializar a biblioteca de mapas.'));
+        }
+      };
+
+      script.onerror = () => {
+        leafletPromise = null;
+        reject(new Error('Não foi possível carregar o mapa. Verifique sua conexão com a internet.'));
+      };
+
+      document.head.appendChild(script);
     };
 
-    document.head.appendChild(script);
+    ensureCssLoaded().then(loadJs);
   });
 
   return leafletPromise;

@@ -78,9 +78,10 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
   const gPickedMarkerRef = useRef<GoogleMarkerInstance | null>(null);
   const gPolylineRef = useRef<GooglePolylineInstance | null>(null);
 
-  // Refs Leaflet (Mapa Interativo Gratuito: Ruas OSM + Satélite Esri)
+  // Refs Leaflet (Mapa Interativo Gratuito: Ruas Carto/OSM + Satélite Esri)
   const lMapInstanceRef = useRef<LeafletMapInstance | null>(null);
   const lTileLayerRef = useRef<LeafletLayerInstance | null>(null);
+  const lLabelsLayerRef = useRef<LeafletLayerInstance | null>(null);
   const lOverlaysRef = useRef<LeafletLayerInstance[]>([]);
   const lPickedMarkerRef = useRef<LeafletLayerInstance | null>(null);
 
@@ -324,7 +325,10 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
         );
         lMapInstanceRef.current = map;
         setMapReady(true);
-        setTimeout(() => map.invalidateSize(), 150);
+        // Garante que o mapa calcule corretamente o tamanho após animações/layout
+        requestAnimationFrame(() => map.invalidateSize());
+        setTimeout(() => map.invalidateSize(), 200);
+        setTimeout(() => map.invalidateSize(), 600);
       })
       .catch((err: Error) => {
         if (!cancelled) {
@@ -333,8 +337,18 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
         }
       });
 
+    // ResizeObserver evita cortes/espaços cinzas quando a barra lateral ou layout muda
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        lMapInstanceRef.current?.invalidateSize();
+      });
+      resizeObserver.observe(mapContainerRef.current);
+    }
+
     return () => {
       cancelled = true;
+      resizeObserver?.disconnect();
       if (lMapInstanceRef.current) {
         lMapInstanceRef.current.remove();
         lMapInstanceRef.current = null;
@@ -342,7 +356,7 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
     };
   }, [useGoogleProvider]);
 
-  // Camada de mapa (Ruas vs Satélite)
+  // Camada de mapa (Ruas Carto Voyager vs Satélite Esri Híbrido)
   useEffect(() => {
     const L = window.L;
     const map = lMapInstanceRef.current;
@@ -352,18 +366,33 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
       lTileLayerRef.current.remove();
       lTileLayerRef.current = null;
     }
+    if (lLabelsLayerRef.current) {
+      lLabelsLayerRef.current.remove();
+      lLabelsLayerRef.current = null;
+    }
 
-    const tileUrl =
-      tileMode === 'satellite'
-        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    if (tileMode === 'satellite') {
+      lTileLayerRef.current = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { attribution: 'Satélite © Esri', maxZoom: 19, keepBuffer: 4 }
+      ).addTo(map);
+      lLabelsLayerRef.current = L.tileLayer(
+        'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 19, opacity: 0.9 }
+      ).addTo(map);
+    } else {
+      lTileLayerRef.current = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        {
+          attribution: '© OpenStreetMap © CARTO',
+          subdomains: 'abcd',
+          maxZoom: 20,
+          keepBuffer: 4,
+        }
+      ).addTo(map);
+    }
 
-    const attribution =
-      tileMode === 'satellite'
-        ? 'Satélite © Esri'
-        : '© OpenStreetMap';
-
-    lTileLayerRef.current = L.tileLayer(tileUrl, { attribution, maxZoom: 19 }).addTo(map);
+    setTimeout(() => map.invalidateSize(), 100);
   }, [useGoogleProvider, mapReady, tileMode]);
 
   // Clique para selecionar coordenada no Leaflet
