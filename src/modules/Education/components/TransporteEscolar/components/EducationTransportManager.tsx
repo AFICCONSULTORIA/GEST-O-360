@@ -48,6 +48,7 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
   const [attendance, setAttendance] = useState<SchoolAttendanceRecord[]>([]);
   const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
   const [simulating, setSimulating] = useState(false);
+  const [autoRefreshLive, setAutoRefreshLive] = useState(true);
 
   // Forms state
   const [showBusForm, setShowBusForm] = useState(false);
@@ -118,6 +119,15 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
     refreshData();
   }, [refreshData]);
 
+  // Atualização automática a cada 5s na aba Tempo Real para acompanhar GPS do celular/rastreadores ao vivo
+  useEffect(() => {
+    if (subTab !== 'realtime' || !autoRefreshLive || simulating) return;
+    const interval = setInterval(() => {
+      refreshData();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [subTab, autoRefreshLive, simulating, refreshData]);
+
   // Simulador de rastreador GPS para testes antes da compra dos aparelhos
   useEffect(() => {
     if (!simulating) return;
@@ -125,8 +135,8 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
     if (!onlineBus || !onlineBus.tracker_device_id) return;
 
     const interval = setInterval(async () => {
-      const baseLat = onlineBus.last_lat ?? -16.6789;
-      const baseLng = onlineBus.last_lng ?? -49.2552;
+      const baseLat = onlineBus.last_lat ?? -16.1994;
+      const baseLng = onlineBus.last_lng ?? -52.5556;
       const deltaLat = (Math.random() - 0.45) * 0.0018;
       const deltaLng = (Math.random() - 0.45) * 0.0018;
       const speed = Math.round(28 + Math.random() * 24);
@@ -306,6 +316,20 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setSubTab('monitor')}
+            className={`px-3.5 py-2 rounded-2xl text-xs font-black flex items-center gap-2 border cursor-pointer transition-all ${
+              subTab === 'monitor'
+                ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-300'
+                : 'bg-white dark:bg-neutral-800 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-500/10'
+            }`}
+            title="Usar o GPS do seu celular como rastreador para testar o mapa ao vivo"
+          >
+            <Smartphone size={14} />
+            GPS pelo Celular
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSimulating((s) => !s)}
             className={`px-3.5 py-2 rounded-2xl text-xs font-black flex items-center gap-2 border cursor-pointer transition-all ${
               simulating
@@ -371,14 +395,33 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
                   Clique em um ônibus no mapa para ver a rota e os pontos de parada.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={refreshData}
-                className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer"
-                title="Atualizar posições"
-              >
-                <RefreshCw size={15} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAutoRefreshLive((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black flex items-center gap-1.5 border cursor-pointer transition-all ${
+                    autoRefreshLive
+                      ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 border-neutral-200 dark:border-neutral-700'
+                  }`}
+                  title="Atualiza o mapa automaticamente a cada 5 segundos para acompanhar o GPS do celular ou rastreadores"
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      autoRefreshLive ? 'bg-emerald-500 animate-ping' : 'bg-neutral-400'
+                    }`}
+                  />
+                  {autoRefreshLive ? 'Ao vivo (5s)' : 'Pausado'}
+                </button>
+                <button
+                  type="button"
+                  onClick={refreshData}
+                  className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer"
+                  title="Atualizar posições agora"
+                >
+                  <RefreshCw size={15} />
+                </button>
+              </div>
             </div>
 
             <LiveBusMap

@@ -50,8 +50,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         monitor_phone: '(62) 99210-8832',
         tracker_device_id: 'TRK-ONB01-8891',
         tracker_status: 'online',
-        last_lat: -16.6789,
-        last_lng: -49.2552,
+        last_lat: -16.1994,
+        last_lng: -52.5556,
         last_speed_kmh: 42,
         last_ignition: true,
         last_signal_at: new Date().toISOString(),
@@ -70,8 +70,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         monitor_phone: '(62) 99455-1209',
         tracker_device_id: 'TRK-ONB02-8892',
         tracker_status: 'offline',
-        last_lat: -16.6912,
-        last_lng: -49.2714,
+        last_lat: -16.2045,
+        last_lng: -52.5612,
         last_speed_kmh: 0,
         last_ignition: false,
         last_signal_at: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
@@ -114,8 +114,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         name: 'Porteira Fazenda Santa Maria',
         reference_note: 'Ao lado da caixa d’água azul',
         order_index: 1,
-        lat: -16.665,
-        lng: -49.282,
+        lat: -16.1885,
+        lng: -52.5695,
         estimated_time: '06:20',
         is_rural: true,
       },
@@ -126,8 +126,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         name: 'Encruzilhada da Serra (Km 12)',
         reference_note: 'Ponto coberto na estrada de terra',
         order_index: 2,
-        lat: -16.674,
-        lng: -49.266,
+        lat: -16.1942,
+        lng: -52.5618,
         estimated_time: '06:35',
         is_rural: true,
       },
@@ -138,8 +138,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         name: 'Vila São Pedro - Praça Central',
         reference_note: 'Em frente ao posto de saúde',
         order_index: 3,
-        lat: -16.682,
-        lng: -49.251,
+        lat: -16.1994,
+        lng: -52.5556,
         estimated_time: '06:50',
         is_rural: false,
       },
@@ -150,8 +150,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         name: 'Sede Assentamento Esperança',
         reference_note: 'Galpão comunitário',
         order_index: 1,
-        lat: -16.695,
-        lng: -49.275,
+        lat: -16.2075,
+        lng: -52.5482,
         estimated_time: '12:20',
         is_rural: true,
       },
@@ -223,8 +223,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         driver_name: 'José Carlos Pereira',
         delay_minutes: 0,
         incident_note: null,
-        current_lat: -16.6789,
-        current_lng: -49.2552,
+        current_lat: -16.1994,
+        current_lng: -52.5556,
       },
     ],
     attendance: [
@@ -236,8 +236,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         stop_id: stop1Id,
         status: 'embarcou',
         boarded_at: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
-        boarded_lat: -16.665,
-        boarded_lng: -49.282,
+        boarded_lat: -16.1885,
+        boarded_lng: -52.5695,
         recorded_by: 'Ana Paula Ferreira',
       },
       {
@@ -248,8 +248,8 @@ function getDefaultStore(institutionId: string): LocalTransportStore {
         stop_id: stop2Id,
         status: 'embarcou',
         boarded_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
-        boarded_lat: -16.674,
-        boarded_lng: -49.266,
+        boarded_lat: -16.1942,
+        boarded_lng: -52.5618,
         recorded_by: 'Ana Paula Ferreira',
       },
       {
@@ -268,7 +268,35 @@ function readLocalStore(institutionId: string): LocalTransportStore {
   try {
     const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${institutionId}`);
     if (raw) {
-      return JSON.parse(raw) as LocalTransportStore;
+      const parsed = JSON.parse(raw) as LocalTransportStore;
+      // Migra coordenadas demo antigas de Goiânia (-49.x) para Torixoréu - MT (-52.5556)
+      const hasOldGoianiaDemo =
+        parsed.buses?.some((b) => b.id.includes('demo') && b.last_lng != null && b.last_lng > -50) ||
+        parsed.stops?.some((s) => s.id.includes('demo') && s.lng != null && s.lng > -50);
+      if (hasOldGoianiaDemo) {
+        const fresh = getDefaultStore(institutionId);
+        const busCoordMap = new Map(fresh.buses.map((b) => [b.id, { lat: b.last_lat, lng: b.last_lng }]));
+        const stopCoordMap = new Map(fresh.stops.map((s) => [s.id, { lat: s.lat, lng: s.lng }]));
+        parsed.buses = parsed.buses.map((b) => {
+          const target = busCoordMap.get(b.id);
+          return target && b.last_lng != null && b.last_lng > -50
+            ? { ...b, last_lat: target.lat, last_lng: target.lng }
+            : b;
+        });
+        parsed.stops = parsed.stops.map((s) => {
+          const target = stopCoordMap.get(s.id);
+          return target && s.lng != null && s.lng > -50
+            ? { ...s, lat: target.lat, lng: target.lng }
+            : s;
+        });
+        parsed.trips = parsed.trips.map((t) =>
+          t.current_lng != null && t.current_lng > -50
+            ? { ...t, current_lat: -16.1994, current_lng: -52.5556 }
+            : t
+        );
+        writeLocalStore(institutionId, parsed);
+      }
+      return parsed;
     }
   } catch {
     // ignore storage errors
@@ -769,6 +797,95 @@ export const transportService = {
       });
     } catch {
       // fallback already persisted locally
+    }
+  },
+
+  async updateBusLiveGps(
+    institutionId: string,
+    bus: SchoolBus,
+    lat: number,
+    lng: number,
+    speedKmh: number,
+    ignition = true
+  ): Promise<{ synced: boolean; isDemoBus: boolean; error?: string }> {
+    const store = readLocalStore(institutionId);
+    const nowIso = new Date().toISOString();
+    const isDemoBus = bus.id.startsWith('bus-demo-');
+
+    store.buses = store.buses.map((b) =>
+      b.id === bus.id
+        ? {
+            ...b,
+            last_lat: lat,
+            last_lng: lng,
+            last_speed_kmh: speedKmh,
+            last_ignition: ignition,
+            last_signal_at: nowIso,
+            tracker_status: 'online',
+          }
+        : b
+    );
+
+    store.trips = store.trips.map((t) =>
+      t.bus_id === bus.id && t.status === 'em_andamento'
+        ? { ...t, current_lat: lat, current_lng: lng }
+        : t
+    );
+    writeLocalStore(institutionId, store);
+
+    if (isDemoBus) {
+      return { synced: false, isDemoBus: true };
+    }
+
+    try {
+      let rpcOk = false;
+      if (bus.tracker_device_id) {
+        const { error: rpcErr } = await supabase.rpc('ingest_bus_tracker_telemetry', {
+          p_tracker_device_id: bus.tracker_device_id,
+          p_lat: lat,
+          p_lng: lng,
+          p_speed: speedKmh,
+          p_ignition: ignition,
+        });
+        if (!rpcErr) rpcOk = true;
+      }
+
+      if (!rpcOk) {
+        const { error: busErr } = await supabase
+          .from('school_transport_buses')
+          .update({
+            last_lat: lat,
+            last_lng: lng,
+            last_speed_kmh: speedKmh,
+            last_ignition: ignition,
+            last_signal_at: nowIso,
+            tracker_status: 'online',
+          })
+          .eq('id', bus.id)
+          .eq('institution_id', institutionId);
+
+        if (busErr) {
+          return { synced: false, isDemoBus: false, error: busErr.message };
+        }
+
+        await supabase
+          .from('school_transport_trips')
+          .update({
+            current_lat: lat,
+            current_lng: lng,
+          })
+          .eq('bus_id', bus.id)
+          .eq('institution_id', institutionId)
+          .eq('status', 'em_andamento');
+      }
+
+      return { synced: true, isDemoBus: false };
+    } catch (err) {
+      return {
+        synced: false,
+        isDemoBus: false,
+        error: err instanceof Error ? err.message : 'Falha de conexão com o servidor',
+      };
     }
   },
 
