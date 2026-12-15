@@ -25,7 +25,19 @@ export interface CrecheSettings {
   decretoDescription: string;
   isOpen: boolean;
   fichaUrl?: string;
+  requiredDocuments: string[];
 }
+
+const DEFAULT_REQUIRED_DOCUMENTS = [
+  'Certidão de Nascimento da criança',
+  'Carteira de Vacinação atualizada',
+  'Comprovante de Residência recente',
+  'Comprovante de Renda/Trabalho',
+  'Cartão do SUS da criança',
+  'Comprovante do NIS / CadÚnico',
+  'RG e CPF dos pais ou responsáveis',
+  'Laudo médico (se houver deficiência)'
+];
 
 export const DEFAULT_CRECHE_SETTINGS: CrecheSettings = {
   bercarioTotal: 20,
@@ -38,12 +50,21 @@ export const DEFAULT_CRECHE_SETTINGS: CrecheSettings = {
   decretoName: 'Decreto Municipal nº 035/2024',
   decretoDescription: 'Regulamentação do Acesso à Educação Infantil e Fila Única dos CMEIs.',
   isOpen: true,
-  fichaUrl: ''
+  fichaUrl: '',
+  requiredDocuments: DEFAULT_REQUIRED_DOCUMENTS
 };
 
 export const PublicCrechePortal = ({ darkMode, currentInstitution }: PublicCrechePortalProps) => {
   const [settings, setSettings] = useState<CrecheSettings>(DEFAULT_CRECHE_SETTINGS);
-  const [activeTab, setActiveTab] = useState<'vagas' | 'criterios' | 'documentos' | 'faq'>('vagas');
+  const [activeTab, setActiveTab] = useState<'vagas' | 'criterios' | 'documentos' | 'faq'>(() => {
+    if (typeof window === 'undefined') return 'vagas';
+    const params = new URLSearchParams(window.location.search);
+    const aba = (params.get('aba') || params.get('tab') || '').toLowerCase();
+    if (aba === 'documentos' || aba === 'criterios' || aba === 'faq' || aba === 'vagas') {
+      return aba;
+    }
+    return 'vagas';
+  });
   const [waitingQueue, setWaitingQueue] = useState<
     Array<{ id: string; position: number; child_name: string; stage: string; status: string }>
   >([]);
@@ -55,6 +76,9 @@ export const PublicCrechePortal = ({ darkMode, currentInstitution }: PublicCrech
         if (error && error.code !== 'PGRST116') throw error;
         
         if (data) {
+          const docs = Array.isArray(data.required_documents) && data.required_documents.length > 0
+            ? data.required_documents.map((d: unknown) => String(d))
+            : DEFAULT_REQUIRED_DOCUMENTS;
           setSettings({
             bercarioTotal: data.bercario_total,
             bercarioOccupied: data.bercario_occupied,
@@ -66,7 +90,8 @@ export const PublicCrechePortal = ({ darkMode, currentInstitution }: PublicCrech
             decretoName: data.decreto_name || 'Decreto Municipal',
             decretoDescription: data.decreto_description || '',
             isOpen: data.is_open,
-            fichaUrl: data.ficha_url || ''
+            fichaUrl: data.ficha_url || '',
+            requiredDocuments: docs
           });
         }
       } catch (err) {
@@ -138,9 +163,17 @@ export const PublicCrechePortal = ({ darkMode, currentInstitution }: PublicCrech
           
           {currentInstitution && (
             <div className="flex items-center gap-3 bg-white dark:bg-neutral-900 px-4 py-2 rounded-2xl shadow-sm border border-neutral-100 dark:border-neutral-800">
-              {currentInstitution.logo_url && (
-                <img src={currentInstitution.logo_url} alt="Logo" className="h-8 w-auto object-contain" />
-              )}
+              <img
+                src={currentInstitution.logo_url || '/brasao-municipio.png'}
+                alt={`Brasão ${currentInstitution.name}`}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.src.endsWith('/brasao-municipio.png')) {
+                    img.src = '/brasao-municipio.png';
+                  }
+                }}
+                className="h-9 w-9 object-contain shrink-0"
+              />
               <div className="text-right">
                 <p className="text-xs font-black text-neutral-900 dark:text-white">{currentInstitution.name}</p>
                 <p className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest">Secretaria de Educação</p>
@@ -419,16 +452,7 @@ export const PublicCrechePortal = ({ darkMode, currentInstitution }: PublicCrech
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {[
-                      "Certidão de Nascimento da criança",
-                      "Carteira de Vacinação atualizada",
-                      "Comprovante de Residência recente",
-                      "Comprovante de Renda/Trabalho",
-                      "Cartão do SUS da criança",
-                      "Comprovante do NIS / CadÚnico",
-                      "RG e CPF dos pais ou responsáveis",
-                      "Laudo médico (se houver deficiência)"
-                    ].map((doc, idx) => (
+                    {(settings.requiredDocuments.length > 0 ? settings.requiredDocuments : DEFAULT_REQUIRED_DOCUMENTS).map((doc, idx) => (
                       <div key={idx} className="flex items-center gap-3 p-4 bg-neutral-50 dark:bg-neutral-800/50 rounded-2xl border border-neutral-100 dark:border-neutral-800">
                         <CheckCircle2 size={20} className="text-emerald-500 flex-shrink-0" />
                         <span className="font-medium text-neutral-700 dark:text-neutral-300">{doc}</span>

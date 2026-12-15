@@ -13,8 +13,15 @@ import {
   ArrowUp,
   ArrowDown,
   Phone,
-  Bell
+  Bell,
+  QrCode,
+  Copy,
+  Download,
+  Printer,
+  X,
+  ExternalLink
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { showToast } from '../../../components/ui/Toast';
 import { supabase, supabaseAnon } from '../../../lib/supabase';
 
@@ -34,6 +41,17 @@ export interface CrecheQueueItem {
 
 const LOCAL_QUEUE_KEY = 'gestao360_creche_waiting_queue';
 
+export const DEFAULT_CRECHE_REQUIRED_DOCUMENTS: string[] = [
+  'Certidão de Nascimento da criança',
+  'Carteira de Vacinação atualizada',
+  'Comprovante de Residência recente',
+  'Comprovante de Renda/Trabalho',
+  'Cartão do SUS da criança',
+  'Comprovante do NIS / CadÚnico',
+  'RG e CPF dos pais ou responsáveis',
+  'Laudo médico (se houver deficiência)'
+];
+
 export interface CrecheSettingsData {
   id?: string;
   bercarioTotal: number;
@@ -47,6 +65,7 @@ export interface CrecheSettingsData {
   decretoDescription: string;
   isOpen: boolean;
   fichaUrl: string;
+  requiredDocuments: string[];
 }
 
 const DEFAULT_CRECHE_SETTINGS: CrecheSettingsData = {
@@ -60,11 +79,108 @@ const DEFAULT_CRECHE_SETTINGS: CrecheSettingsData = {
   decretoName: 'Decreto Municipal nº 035/2024',
   decretoDescription: 'Regulamentação do Acesso à Educação Infantil e Fila Única dos CMEIs.',
   isOpen: true,
-  fichaUrl: ''
+  fichaUrl: '',
+  requiredDocuments: DEFAULT_CRECHE_REQUIRED_DOCUMENTS
 };
 
-export const EducationCrecheAdmin: React.FC = () => {
+interface EducationCrecheAdminProps {
+  institutionId?: string;
+}
+
+export const EducationCrecheAdmin: React.FC<EducationCrecheAdminProps> = ({
+  institutionId = 'inst_1'
+}) => {
   const [settings, setSettings] = useState<CrecheSettingsData>(DEFAULT_CRECHE_SETTINGS);
+  const [newDocText, setNewDocText] = useState('');
+  const [showDocsQrModal, setShowDocsQrModal] = useState(false);
+  const [docsQrDataUrl, setDocsQrDataUrl] = useState<string>('');
+
+  const docsPublicUrl = typeof window !== 'undefined'
+    ? `${window.location.origin}/cmei?aba=documentos`
+    : '/cmei?aba=documentos';
+
+  const handleOpenDocsQrModal = async () => {
+    setShowDocsQrModal(true);
+    try {
+      const dataUrl = await QRCode.toDataURL(docsPublicUrl, {
+        width: 340,
+        margin: 2,
+        color: { dark: '#0f172a', light: '#ffffff' }
+      });
+      setDocsQrDataUrl(dataUrl);
+    } catch (err) {
+      console.error('Erro ao gerar QR Code da documentação:', err);
+      showToast('Não foi possível gerar o QR Code.', 'error');
+    }
+  };
+
+  const handleCopyDocsUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(docsPublicUrl);
+      showToast('Link da Documentação copiado!', 'success');
+    } catch {
+      showToast('Não foi possível copiar o link.', 'warning');
+    }
+  };
+
+  const handleDownloadDocsQrPng = () => {
+    if (!docsQrDataUrl) return;
+    const link = document.createElement('a');
+    link.href = docsQrDataUrl;
+    link.download = 'qrcode-documentacao-matricula-cmei.png';
+    link.click();
+  };
+
+  const handlePrintDocsQrPoster = () => {
+    if (!docsQrDataUrl) return;
+    const win = window.open('', '_blank', 'width=820,height=980');
+    if (!win) {
+      showToast('Permita pop-ups para imprimir o cartaz.', 'warning');
+      return;
+    }
+    const docsHtml = settings.requiredDocuments
+      .filter((d) => d.trim().length > 0)
+      .map((d) => `<li style="margin-bottom:6px;">${d.replace(/</g, '&lt;')}</li>`)
+      .join('');
+
+    win.document.write(`
+      <!doctype html>
+      <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8" />
+          <title>Cartaz QR Code — Documentação Matrícula CMEI</title>
+          <style>
+            body { font-family: Arial, sans-serif; color: #0f172a; margin: 36px; text-align: center; }
+            .card { border: 2px solid #e2e8f0; border-radius: 24px; padding: 32px; max-width: 680px; margin: 0 auto; }
+            .logo { height: 72px; object-fit: contain; margin-bottom: 12px; }
+            h1 { font-size: 24px; margin: 8px 0 4px; color: #0f172a; }
+            p.sub { font-size: 13px; color: #475569; margin: 0 0 22px; }
+            .qr { width: 250px; height: 250px; border: 1px solid #e2e8f0; border-radius: 16px; padding: 10px; }
+            .url { font-size: 12px; color: #475569; margin-top: 10px; word-break: break-all; }
+            .docs { text-align: left; margin-top: 24px; padding-top: 18px; border-top: 1px solid #e2e8f0; }
+            .docs h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: #059669; margin-bottom: 10px; }
+            .docs ul { font-size: 13px; line-height: 1.45; padding-left: 20px; margin: 0; }
+            @media print { body { margin: 16px; } }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <img src="${window.location.origin}/brasao-municipio.png" class="logo" alt="Brasão" onerror="this.style.display='none'" />
+            <h1>Documentação Necessária para Matrícula (CMEI)</h1>
+            <p class="sub">Aponte a câmera do seu celular para o QR Code abaixo para consultar a lista atualizada e baixar a Ficha de Matrícula.</p>
+            <img src="${docsQrDataUrl}" class="qr" alt="QR Code Documentação Matrícula" />
+            <div class="url">${docsPublicUrl}</div>
+            <div class="docs">
+              <h2>Documentos Exigidos</h2>
+              <ul>${docsHtml}</ul>
+            </div>
+          </div>
+          <script>window.onload = function() { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [decretoFile, setDecretoFile] = useState<File | null>(null);
@@ -89,11 +205,11 @@ export const EducationCrecheAdmin: React.FC = () => {
   useEffect(() => {
     fetchSettings();
     fetchQueue();
-  }, []);
+  }, [institutionId]);
 
   const persistQueueLocal = (items: CrecheQueueItem[]) => {
     try {
-      localStorage.setItem(LOCAL_QUEUE_KEY, JSON.stringify(items));
+      localStorage.setItem(`${LOCAL_QUEUE_KEY}_${institutionId}`, JSON.stringify(items));
     } catch {
       // ignore quota errors
     }
@@ -101,20 +217,13 @@ export const EducationCrecheAdmin: React.FC = () => {
 
   const fetchQueue = async () => {
     try {
-      let { data, error } = await supabase
+      const { data, error } = await supabase
         .from('creche_waiting_queue')
         .select('*')
+        .eq('institution_id', institutionId)
         .order('position', { ascending: true })
         .order('created_at', { ascending: true });
-      if (error) {
-        const retry = await supabaseAnon
-          .from('creche_waiting_queue')
-          .select('*')
-          .order('position', { ascending: true })
-          .order('created_at', { ascending: true });
-        data = retry.data;
-        error = retry.error;
-      }
+
       if (!error && Array.isArray(data)) {
         const mapped: CrecheQueueItem[] = data.map((row: any) => ({
           id: row.id,
@@ -130,11 +239,14 @@ export const EducationCrecheAdmin: React.FC = () => {
         persistQueueLocal(mapped);
         return;
       }
-    } catch {
-      // fallback to localStorage
+      if (error) {
+        console.error('Erro ao carregar fila CMEI:', error);
+      }
+    } catch (err) {
+      console.error('Erro ao carregar fila CMEI:', err);
     }
     try {
-      const raw = localStorage.getItem(LOCAL_QUEUE_KEY);
+      const raw = localStorage.getItem(`${LOCAL_QUEUE_KEY}_${institutionId}`) || localStorage.getItem(LOCAL_QUEUE_KEY);
       if (raw) setQueue(JSON.parse(raw));
     } catch {
       // ignore
@@ -161,14 +273,10 @@ export const EducationCrecheAdmin: React.FC = () => {
       created_at: new Date().toISOString(),
     };
 
-    const nextList = [...queue, item].sort((a, b) => a.position - b.position);
-    setQueue(nextList);
-    persistQueueLocal(nextList);
-    setNewQueueForm({ child_name: '', guardian_name: '', stage: newQueueForm.stage, phone: '' });
-
     try {
-      let { error } = await supabase.from('creche_waiting_queue').insert({
+      const { error } = await supabase.from('creche_waiting_queue').insert({
         id: item.id,
+        institution_id: institutionId,
         position: item.position,
         child_name: item.child_name,
         guardian_name: item.guardian_name || null,
@@ -178,42 +286,37 @@ export const EducationCrecheAdmin: React.FC = () => {
         created_at: item.created_at,
       });
       if (error) {
-        await supabaseAnon.from('creche_waiting_queue').insert({
-          id: item.id,
-          position: item.position,
-          child_name: item.child_name,
-          guardian_name: item.guardian_name || null,
-          stage: item.stage,
-          phone: item.phone || null,
-          status: item.status,
-          created_at: item.created_at,
-        });
+        console.error('Erro ao salvar na fila CMEI:', error);
+        showToast(`Não foi possível salvar na fila: ${error.message}`, 'error');
+        return;
       }
-    } catch {
-      // already saved locally
+
+      const nextList = [...queue, item].sort((a, b) => a.position - b.position);
+      setQueue(nextList);
+      persistQueueLocal(nextList);
+      setNewQueueForm({ child_name: '', guardian_name: '', stage: newQueueForm.stage, phone: '' });
+      showToast(`${name} salvo(a) na posição #${nextPos} da fila!`, 'success');
+    } catch (err: any) {
+      console.error('Erro ao salvar na fila CMEI:', err);
+      showToast(`Erro ao salvar na fila: ${err?.message || 'falha de conexão'}`, 'error');
+    } finally {
+      setAddingQueue(false);
     }
-    setAddingQueue(false);
-    showToast(`${name} adicionado(a) na posição #${nextPos} da fila!`, 'success');
   };
 
   const handleUpdateQueueStatus = async (id: string, status: CrecheQueueStatus) => {
+    const { error } = await supabase
+      .from('creche_waiting_queue')
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .eq('institution_id', institutionId);
+    if (error) {
+      showToast(`Erro ao atualizar status na fila: ${error.message}`, 'error');
+      return;
+    }
     const nextList = queue.map((q) => (q.id === id ? { ...q, status } : q));
     setQueue(nextList);
     persistQueueLocal(nextList);
-    try {
-      const { error } = await supabase
-        .from('creche_waiting_queue')
-        .update({ status, updated_at: new Date().toISOString() })
-        .eq('id', id);
-      if (error) {
-        await supabaseAnon
-          .from('creche_waiting_queue')
-          .update({ status, updated_at: new Date().toISOString() })
-          .eq('id', id);
-      }
-    } catch {
-      // ignore
-    }
     showToast('Status da criança na fila atualizado.', 'info');
   };
 
@@ -231,48 +334,50 @@ export const EducationCrecheAdmin: React.FC = () => {
     setQueue(reindexed);
     persistQueueLocal(reindexed);
 
-    try {
-      for (const item of [reindexed[idx], reindexed[swapIdx]]) {
-        const { error } = await supabase
-          .from('creche_waiting_queue')
-          .update({ position: item.position, updated_at: new Date().toISOString() })
-          .eq('id', item.id);
-        if (error) {
-          await supabaseAnon
-            .from('creche_waiting_queue')
-            .update({ position: item.position, updated_at: new Date().toISOString() })
-            .eq('id', item.id);
-        }
+    for (const item of [reindexed[idx], reindexed[swapIdx]]) {
+      const { error } = await supabase
+        .from('creche_waiting_queue')
+        .update({ position: item.position, updated_at: new Date().toISOString() })
+        .eq('id', item.id)
+        .eq('institution_id', institutionId);
+      if (error) {
+        showToast(`Erro ao reordenar fila: ${error.message}`, 'error');
       }
-    } catch {
-      // ignore
     }
   };
 
   const handleDeleteQueueItem = async (id: string) => {
+    const { error } = await supabase
+      .from('creche_waiting_queue')
+      .delete()
+      .eq('id', id)
+      .eq('institution_id', institutionId);
+    if (error) {
+      showToast(`Erro ao remover da fila: ${error.message}`, 'error');
+      return;
+    }
     const remaining = queue
       .filter((q) => q.id !== id)
       .sort((a, b) => a.position - b.position)
       .map((item, idx) => ({ ...item, position: idx + 1 }));
     setQueue(remaining);
     persistQueueLocal(remaining);
-    try {
-      const { error } = await supabase.from('creche_waiting_queue').delete().eq('id', id);
-      if (error) {
-        await supabaseAnon.from('creche_waiting_queue').delete().eq('id', id);
-      }
-    } catch {
-      // ignore
-    }
     showToast('Registro removido da fila.', 'info');
   };
 
   const fetchSettings = async () => {
     try {
-      const { data, error } = await supabase.from('creche_settings').select('*').single();
+      const { data, error } = await supabase
+        .from('creche_settings')
+        .select('*')
+        .eq('institution_id', institutionId)
+        .maybeSingle();
       if (error && error.code !== 'PGRST116') throw error;
 
       if (data) {
+        const docs = Array.isArray(data.required_documents) && data.required_documents.length > 0
+          ? data.required_documents.map((d: unknown) => String(d))
+          : DEFAULT_CRECHE_REQUIRED_DOCUMENTS;
         setSettings({
           id: data.id,
           bercarioTotal: data.bercario_total,
@@ -285,7 +390,8 @@ export const EducationCrecheAdmin: React.FC = () => {
           decretoName: data.decreto_name || '',
           decretoDescription: data.decreto_description || '',
           isOpen: data.is_open,
-          fichaUrl: data.ficha_url || ''
+          fichaUrl: data.ficha_url || '',
+          requiredDocuments: docs
         });
       }
     } catch (error) {
@@ -336,7 +442,9 @@ export const EducationCrecheAdmin: React.FC = () => {
         if (url) currentFichaUrl = url;
       }
 
+      const cleanedDocs = settings.requiredDocuments.map(d => d.trim()).filter(Boolean);
       const updateData = {
+        institution_id: institutionId,
         bercario_total: settings.bercarioTotal,
         bercario_occupied: settings.bercarioOccupied,
         maternal1_total: settings.maternal1Total,
@@ -348,6 +456,7 @@ export const EducationCrecheAdmin: React.FC = () => {
         decreto_description: settings.decretoDescription,
         is_open: settings.isOpen,
         ficha_url: currentFichaUrl,
+        required_documents: cleanedDocs.length > 0 ? cleanedDocs : DEFAULT_CRECHE_REQUIRED_DOCUMENTS,
         updated_at: new Date().toISOString()
       };
 
@@ -566,6 +675,87 @@ export const EducationCrecheAdmin: React.FC = () => {
                   <p className="text-[10px] font-bold text-emerald-500 mt-1">Ficha atual salva online.</p>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Documentação Exigida para Inscrição e Matrícula (Editável) */}
+          <div className="lg:col-span-3 bg-neutral-50 dark:bg-neutral-800/50 p-6 rounded-[2rem] border border-neutral-100 dark:border-neutral-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+                  <FileText size={18} className="text-emerald-500" /> Documentação Exigida (Aba "Documentação" do Portal Público)
+                </h4>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  Edite, adicione ou remova os documentos solicitados aos pais. Clique em <strong>Salvar Alterações</strong> no topo para publicar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenDocsQrModal}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all shrink-0 self-start sm:self-auto cursor-pointer"
+              >
+                <QrCode size={15} /> Gerar QR Code
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {settings.requiredDocuments.map((doc, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <span className="w-6 text-center text-[11px] font-black text-neutral-400">{idx + 1}.</span>
+                  <input
+                    type="text"
+                    value={doc}
+                    onChange={(e) => {
+                      const next = [...settings.requiredDocuments];
+                      next[idx] = e.target.value;
+                      setSettings({ ...settings, requiredDocuments: next });
+                    }}
+                    className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl px-3.5 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = settings.requiredDocuments.filter((_, i) => i !== idx);
+                      setSettings({ ...settings, requiredDocuments: next });
+                    }}
+                    className="p-2 text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition-colors"
+                    title="Remover documento"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+              <input
+                type="text"
+                value={newDocText}
+                onChange={(e) => setNewDocText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const trimmed = newDocText.trim();
+                    if (!trimmed) return;
+                    setSettings({ ...settings, requiredDocuments: [...settings.requiredDocuments, trimmed] });
+                    setNewDocText('');
+                  }
+                }}
+                placeholder="Digite o nome de um novo documento exigido (ex: Declaração de Trabalho)..."
+                className="flex-1 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl px-3.5 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = newDocText.trim();
+                  if (!trimmed) return;
+                  setSettings({ ...settings, requiredDocuments: [...settings.requiredDocuments, trimmed] });
+                  setNewDocText('');
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Plus size={15} /> Adicionar Documento
+              </button>
             </div>
           </div>
         </div>
@@ -806,6 +996,92 @@ export const EducationCrecheAdmin: React.FC = () => {
           );
         })()}
       </div>
+      {/* MODAL QR CODE — DOCUMENTAÇÃO NECESSÁRIA PARA MATRÍCULA */}
+      {showDocsQrModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+          onClick={() => setShowDocsQrModal(false)}
+        >
+          <div
+            className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-3xl p-6 w-full max-w-md shadow-2xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black text-neutral-900 dark:text-white flex items-center gap-2">
+                  <QrCode className="text-pink-600" size={20} /> QR Code — Documentação de Matrícula
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  Abre diretamente a lista oficial de documentos exigidos no portal do CMEI.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDocsQrModal(false)}
+                className="p-1.5 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-xl"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center justify-center p-5 bg-neutral-50 dark:bg-neutral-800/60 rounded-2xl border border-neutral-200/70 dark:border-neutral-700">
+              {docsQrDataUrl ? (
+                <img
+                  src={docsQrDataUrl}
+                  alt="QR Code Documentação Matrícula CMEI"
+                  className="w-56 h-56 rounded-2xl bg-white p-2 shadow-sm border border-neutral-100"
+                />
+              ) : (
+                <div className="w-56 h-56 flex items-center justify-center">
+                  <Loader2 className="w-8 h-8 text-pink-500 animate-spin" />
+                </div>
+              )}
+
+              <div className="mt-3 w-full flex items-center gap-1.5 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl px-3 py-2">
+                <span className="text-[11px] font-mono text-neutral-600 dark:text-neutral-300 truncate flex-1">
+                  {docsPublicUrl}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyDocsUrl}
+                  className="p-1.5 text-neutral-500 hover:text-pink-600 rounded-lg"
+                  title="Copiar link"
+                >
+                  <Copy size={14} />
+                </button>
+                <a
+                  href={docsPublicUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-1.5 text-neutral-500 hover:text-pink-600 rounded-lg"
+                  title="Abrir página"
+                >
+                  <ExternalLink size={14} />
+                </a>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleDownloadDocsQrPng}
+                disabled={!docsQrDataUrl}
+                className="py-2.5 px-4 bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-100 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Download size={15} /> Baixar PNG
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintDocsQrPoster}
+                disabled={!docsQrDataUrl}
+                className="py-2.5 px-4 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+              >
+                <Printer size={15} /> Imprimir Cartaz A4
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

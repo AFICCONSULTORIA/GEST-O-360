@@ -16,13 +16,12 @@ import {
   LayoutGrid,
   Search,
   ChevronRight,
-  PanelLeftClose,
-  PanelLeftOpen,
   Menu,
   X,
   ArrowLeft,
   Landmark,
-  Briefcase
+  Briefcase,
+  Trophy
 } from 'lucide-react';
 import { EducationCrecheAdmin } from './components/EducationCrecheAdmin';
 import { EducationStaffAdmin } from './components/EducationStaffAdmin';
@@ -38,6 +37,7 @@ import { EducationEducacensoExport } from './components/EducationEducacensoExpor
 import { EducationCouncilsManager } from './components/EducationCouncilsManager';
 import { EducationEmployeesManager } from './components/EducationEmployeesManager';
 import { EducationStudentsManager } from './components/EducationStudentsManager';
+import { EducationPremiacoesManager } from './Premiacoes';
 
 interface EducationModuleProps {
   currentInstitution?: { id: string; name?: string; subdomain?: string } | null;
@@ -46,6 +46,7 @@ interface EducationModuleProps {
 
 type EducationViewId =
   | 'home'
+  | 'premiacoes'
   | 'matriculas'
   | 'alunos'
   | 'diario'
@@ -83,6 +84,16 @@ const EDU_GROUPS: Array<{
 ];
 
 const EDU_ITEMS: EduMenuItem[] = [
+  {
+    id: 'premiacoes',
+    label: 'Premiações e Reconhecimentos',
+    shortDesc: 'Ambiente exclusivo • Checklist premiação por premiação, anexos comprobatórios e Projeto Rumo ao Ouro',
+    icon: Trophy,
+    group: 'gestao',
+    badge: 'OURO',
+    accentBg: 'bg-amber-50 dark:bg-amber-500/15',
+    accentText: 'text-amber-600 dark:text-amber-400'
+  },
   {
     id: 'matriculas',
     label: 'Secretaria & Matrículas',
@@ -210,7 +221,6 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
 }) => {
   const [educationView, setEducationView] = useState<EducationViewId>('home');
   const [searchMenu, setSearchMenu] = useState('');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isFamilyQrOpen, setIsFamilyQrOpen] = useState(false);
 
@@ -428,19 +438,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
           </div>
         </div>
       ) : (
-        /* VISÃO 2: AMBIENTE DE TRABALHO COM SIDEBAR LATERAL LIMPA + BREADCRUMB */
-        <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* Sidebar Lateral Desktop (Recolhível) */}
-          {!sidebarCollapsed && (
-            <aside className="hidden lg:block w-64 shrink-0 bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200/70 dark:border-neutral-800 p-4 shadow-xs sticky top-4">
-              {renderSidebarNav()}
-            </aside>
-          )}
-
-          {/* Drawer Mobile/Tablet */}
+        /* VISÃO 2: AMBIENTE DE TRABALHO EM LARGURA TOTAL (SEM SEGUNDA BARRA LATERAL FIXA) */
+        <div className="w-full">
+          {/* Drawer de Navegação Rápida da Educação (sob demanda em qualquer tela) */}
           {mobileMenuOpen && (
             <div
-              className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs lg:hidden flex"
+              className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex"
               onClick={() => setMobileMenuOpen(false)}
             >
               <div
@@ -450,12 +453,12 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
                 <div className="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-neutral-800">
                   <div className="flex items-center gap-2 font-black text-sm text-neutral-900 dark:text-white">
                     <GraduationCap size={18} className="text-indigo-600" />
-                    <span>Educação</span>
+                    <span>Menu da Educação</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="p-1.5 rounded-xl text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                    className="p-1.5 rounded-xl text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                   >
                     <X size={18} />
                   </button>
@@ -465,27 +468,19 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
             </div>
           )}
 
-          {/* Área de Conteúdo Principal */}
-          <div className="flex-1 min-w-0 w-full space-y-5">
-            {/* Barra Contextual Limpa (Breadcrumb + Voltar + Expandir Tela) */}
+          {/* Área de Conteúdo Principal em Largura Total */}
+          <div className="w-full space-y-5">
+            {/* Barra Contextual Limpa (Menu sob demanda + Voltar Central + Breadcrumb) */}
             <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200/70 dark:border-neutral-800 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className="lg:hidden p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 cursor-pointer"
-                  title="Abrir menu da Educação"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-200 text-xs font-bold cursor-pointer transition-colors"
+                  title="Abrir menu rápido da Educação"
                 >
-                  <Menu size={18} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSidebarCollapsed((c) => !c)}
-                  className="hidden lg:inline-flex p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-300 cursor-pointer"
-                  title={sidebarCollapsed ? 'Mostrar menu lateral' : 'Expandir tela (recolher menu)'}
-                >
-                  {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+                  <Menu size={16} />
+                  <span className="hidden sm:inline">Menu</span>
                 </button>
 
                 <button
@@ -644,7 +639,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
                   exit={{ opacity: 0, y: -10 }}
                   transition={{ duration: 0.18 }}
                 >
-                  <EducationCrecheAdmin />
+                  <EducationCrecheAdmin institutionId={currentInstitution?.id || 'inst_1'} />
                 </motion.div>
               )}
 
@@ -685,6 +680,22 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
                 >
                   <FamilyPortalView
                     institutionId={currentInstitution?.id || 'inst_1'}
+                  />
+                </motion.div>
+              )}
+
+              {educationView === 'premiacoes' && (
+                <motion.div
+                  key="premiacoes"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.18 }}
+                >
+                  <EducationPremiacoesManager
+                    currentInstitution={currentInstitution}
+                    currentUser={currentUser}
+                    onExit={() => setEducationView('home')}
                   />
                 </motion.div>
               )}

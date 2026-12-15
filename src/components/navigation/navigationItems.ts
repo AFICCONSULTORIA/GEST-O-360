@@ -55,7 +55,7 @@ const SEARCH_KEYWORDS: Partial<Record<View, string>> = {
   patrimonio: 'bens tombamento inventario',
   templates: 'modelo timbre documento',
   drive_files: 'arquivo municipal pasta drive documento nuvem',
-  education: 'aluno escola turma matricula boletim creche eleicao votacao professor diario',
+  education: 'aluno escola turma matricula boletim creche eleicao votacao professor diario premiacoes selo ouro alfabetizacao unicef educacao mt',
   administracao: 'rh servidor cargo salario pessoal',
   financas: 'orcamento empenho receita despesa saldo remanejamento',
   saude: 'sus paciente consulta farmacia medicamento prontuario',
