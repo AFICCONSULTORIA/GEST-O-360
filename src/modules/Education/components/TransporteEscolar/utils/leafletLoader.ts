@@ -55,7 +55,14 @@ export function loadLeaflet(): Promise<LeafletNamespace> {
         const style = document.createElement('style');
         style.dataset.gestao360LeafletFix = 'true';
         style.textContent = `
-          .leaflet-container { font-family: inherit; z-index: 0; background: #e5e7eb; }
+          .leaflet-container { font-family: inherit; z-index: 0; background: #e5e7eb; overflow: hidden; position: relative; }
+          .leaflet-pane, .leaflet-tile, .leaflet-marker-icon, .leaflet-marker-shadow,
+          .leaflet-tile-container, .leaflet-pane > svg, .leaflet-pane > canvas,
+          .leaflet-zoom-box, .leaflet-image-layer, .leaflet-layer {
+            position: absolute;
+            left: 0;
+            top: 0;
+          }
           .leaflet-container img,
           .leaflet-container img.leaflet-tile {
             max-width: none !important;
@@ -66,6 +73,10 @@ export function loadLeaflet(): Promise<LeafletNamespace> {
           }
           .leaflet-tile-pane img.leaflet-tile {
             display: block !important;
+          }
+          .gestao360-bus-pin, .gestao360-stop-pin, .gestao360-picked-pin {
+            background: transparent !important;
+            border: none !important;
           }
         `;
         document.head.appendChild(style);

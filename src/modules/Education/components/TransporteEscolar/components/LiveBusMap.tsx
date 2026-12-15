@@ -459,11 +459,11 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
     validStops.forEach((stop) => {
       const stopIcon = L.divIcon({
         className: 'gestao360-stop-pin',
-        html: `<div style="width:24px;height:24px;border-radius:999px;background:#4f46e5;color:#fff;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,0.3);">${stop.order_index}</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        html: `<div style="width:20px;height:20px;border-radius:999px;background:#4f46e5;color:#fff;font-weight:900;font-size:10px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,0.3);">${stop.order_index}</div>`,
+        iconSize: [20, 20],
+        iconAnchor: [10, 10],
       });
-      const m = L.marker([stop.lat!, stop.lng!], { icon: stopIcon }).addTo(map);
+      const m = L.marker([stop.lat!, stop.lng!], { icon: stopIcon, zIndexOffset: 200 }).addTo(map);
       m.bindPopup?.(
         `<div style="font-family:sans-serif;font-size:12px;"><strong>${stop.order_index}. ${stop.name}</strong><br/><a href="https://www.google.com/maps?q=${stop.lat},${stop.lng}" target="_blank" rel="noopener noreferrer" style="color:#4f46e5;font-weight:700;">Abrir no Google Maps ↗</a></div>`
       );
@@ -484,19 +484,34 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
       }
     }
 
-    buses
-      .filter((b) => b.last_lat != null && b.last_lng != null)
-      .forEach((bus) => {
+    const busesWithCoords = buses.filter((b) => b.last_lat != null && b.last_lng != null);
+    const coordUsageCount: Record<string, number> = {};
+
+    busesWithCoords.forEach((bus) => {
         const isOnline = bus.tracker_status === 'online' || bus.tracker_status === 'simulado';
         const isSelected = selectedBusId === bus.id;
         const bg = isOnline ? '#059669' : '#d97706';
         const ringColor = isSelected ? '#4f46e5' : '#ffffff';
-        const size = isSelected ? 42 : 36;
-        const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${isSelected ? 20 : 17}" height="${isSelected ? 20 : 17}" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg>`;
+        const size = isSelected ? 40 : 34;
+
+        // Evita sobreposição exata quando 2+ ônibus estão estacionados na mesma coordenada
+        const coordKey = `${bus.last_lat!.toFixed(4)}_${bus.last_lng!.toFixed(4)}`;
+        const dupIdx = coordUsageCount[coordKey] || 0;
+        coordUsageCount[coordKey] = dupIdx + 1;
+        let renderLat = bus.last_lat!;
+        let renderLng = bus.last_lng!;
+        if (dupIdx > 0) {
+          const angle = (dupIdx * 2 * Math.PI) / 6;
+          const radius = 0.00022 * Math.ceil(dupIdx / 6);
+          renderLat += Math.sin(angle) * radius;
+          renderLng += Math.cos(angle) * radius;
+        }
+
+        const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${isSelected ? 19 : 16}" height="${isSelected ? 19 : 16}" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg>`;
         const halo = isOnline
-          ? `<span style="position:absolute;inset:-6px;border-radius:999px;background:rgba(16,185,129,0.28);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></span>`
+          ? `<span style="position:absolute;inset:-5px;border-radius:999px;background:rgba(16,185,129,0.28);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></span>`
           : '';
-        const statusDot = `<span style="position:absolute;top:-2px;right:-2px;width:11px;height:11px;border-radius:999px;background:${isOnline ? '#34d399' : '#fbbf24'};border:2px solid #ffffff;"></span>`;
+        const statusDot = `<span style="position:absolute;top:-2px;right:-2px;width:10px;height:10px;border-radius:999px;background:${isOnline ? '#34d399' : '#fbbf24'};border:2px solid #ffffff;"></span>`;
         const busIcon = L.divIcon({
           className: 'gestao360-bus-pin',
           html: `<div style="position:relative;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;cursor:pointer;" title="${bus.prefix} • ${bus.plate}">
@@ -510,7 +525,10 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
           iconAnchor: [size / 2, size / 2],
         });
 
-        const m = L.marker([bus.last_lat!, bus.last_lng!], { icon: busIcon }).addTo(map);
+        const m = L.marker([renderLat, renderLng], {
+          icon: busIcon,
+          zIndexOffset: isSelected ? 1500 : 1000,
+        }).addTo(map);
         m.on?.('click', () => {
           onSelectBus?.(bus.id);
           setInfoCardBusId(bus.id);
