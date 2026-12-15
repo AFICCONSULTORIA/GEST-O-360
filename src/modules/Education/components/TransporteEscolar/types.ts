@@ -161,3 +161,22 @@ export interface OfflineAttendancePendingItem {
   recorded_by: string;
   timestamp: string;
 }
+
+export interface TransportDiaryEntry {
+  id: string;
+  trip_id: string;
+  trip_date: string;
+  direction: TripDirection;
+  route_id: string;
+  route_code: string;
+  route_name: string;
+  bus_prefix: string;
+  driver_name: string;
+  student_id: string;
+  student_name: string;
+  school_name: string;
+  stop_name: string;
+  status: AttendanceStatus;
+  recorded_at: string | null;
+  recorded_by: string;
+}

@@ -2,23 +2,22 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bus,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudOff,
-  Compass,
-  LogOut,
   MapPin,
   Navigation,
   Play,
   Radio,
-  RefreshCw,
-  ShieldAlert,
+  Search,
+  Send,
   Smartphone,
   Square,
-  UserCheck,
-  UserX,
-  Users,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { showToast } from '../../../../../components/ui/Toast';
 import { transportService } from '../services/transportService';
@@ -69,7 +68,8 @@ export const MonitorBusApp: React.FC<MonitorBusAppProps> = ({
   const [showIncidentBox, setShowIncidentBox] = useState(false);
   const [delayMinutes, setDelayMinutes] = useState(15);
   const [incidentNote, setIncidentNote] = useState('');
-  const [capturingStopId, setCapturingStopId] = useState<string | null>(null);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [showGpsPanel, setShowGpsPanel] = useState(false);
 
   // GPS ao vivo do celular
   const [selectedGpsBusId, setSelectedGpsBusId] = useState<string>('');
@@ -294,12 +294,20 @@ export const MonitorBusApp: React.FC<MonitorBusAppProps> = ({
     if (!activeTrip) return;
     setBusy(true);
     try {
+      // Ao concluir a chamada, desembarca automaticamente os presentes e envia tudo ao Diário da Secretaria
+      if (onboardCount > 0) {
+        await transportService.disembarkAllOnboard(
+          institutionId,
+          activeTrip.id,
+          currentBus?.driver_name || currentBus?.monitor_name || monitorDefaultName
+        );
+      }
       const res = await transportService.endTrip(institutionId, activeTrip.id);
       if (!res.ok) {
-        showToast(res.error || 'Não foi possível encerrar a viagem.', 'error');
+        showToast(res.error || 'Não foi possível concluir a chamada.', 'error');
         return;
       }
-      showToast('Viagem encerrada com segurança (0 alunos a bordo).', 'success');
+      showToast('Chamada concluída e enviada ao Diário da Secretaria!', 'success');
       await onRefresh();
     } finally {
       setBusy(false);
@@ -310,9 +318,24 @@ export const MonitorBusApp: React.FC<MonitorBusAppProps> = ({
     student: SchoolTransportStudent,
     status: AttendanceStatus
   ) => {
-    if (!activeTrip) {
-      showToast('Inicie a viagem antes de registrar a chamada.', 'warning');
-      return;
+    let tripToUse = activeTrip;
+    if (!tripToUse) {
+      if (!currentRoute) {
+        showToast('Selecione uma linha escolar primeiro.', 'warning');
+        return;
+      }
+      setBusy(true);
+      try {
+        tripToUse = await transportService.startTrip(
+          institutionId,
+          currentRoute,
+          currentBus,
+          direction,
+          currentBus?.driver_name || currentBus?.monitor_name || monitorDefaultName
+        );
+      } finally {
+        setBusy(false);
+      }
     }
 
     let coords: { lat: number; lng: number } | null = null;
@@ -322,59 +345,18 @@ export const MonitorBusApp: React.FC<MonitorBusAppProps> = ({
 
     const res = await transportService.recordAttendance(
       institutionId,
-      activeTrip.id,
+      tripToUse.id,
       student.id,
       student.stop_id,
       status,
-      currentBus?.monitor_name || monitorDefaultName,
+      currentBus?.driver_name || currentBus?.monitor_name || monitorDefaultName,
       coords
     );
 
     if (!res.synced) {
-      showToast('Sem conexão: presença salva offline no aparelho.', 'warning');
+      showToast('Sem internet: chamada salva no aparelho para sincronizar depois.', 'warning');
     }
     await onRefresh();
-  };
-
-  const handleDisembarkAll = async () => {
-    if (!activeTrip || onboardCount === 0) return;
-    setBusy(true);
-    try {
-      const count = await transportService.disembarkAllOnboard(
-        institutionId,
-        activeTrip.id,
-        currentBus?.monitor_name || monitorDefaultName
-      );
-      showToast(`${count} aluno(s) desembarcado(s) na escola.`, 'success');
-      await onRefresh();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCaptureStopGps = (stop: SchoolStop) => {
-    if (!navigator.geolocation) {
-      showToast('GPS do navegador não disponível neste aparelho.', 'error');
-      return;
-    }
-    setCapturingStopId(stop.id);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        await transportService.saveStop(institutionId, {
-          ...stop,
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-        });
-        setCapturingStopId(null);
-        showToast(`Coordenada do ponto "${stop.name}" salva com sucesso!`, 'success');
-        await onRefresh();
-      },
-      () => {
-        setCapturingStopId(null);
-        showToast('Não foi possível obter o GPS agora. Verifique a permissão de localização.', 'error');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
   };
 
   const handleSaveIncident = async () => {
@@ -395,342 +377,278 @@ export const MonitorBusApp: React.FC<MonitorBusAppProps> = ({
     await onRefresh();
   };
 
+  const presentCount = onboardCount + disembarkedCount;
+  const pendingCount = Math.max(0, routeStudents.length - presentCount - absentCount);
+
+  const visibleStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    const list = q
+      ? routeStudents.filter((s) => s.student_name.toLowerCase().includes(q))
+      : routeStudents;
+    return [...list].sort((a, b) => a.student_name.localeCompare(b.student_name, 'pt-BR'));
+  }, [routeStudents, studentSearch]);
+
+  const stopNameById = useMemo(
+    () => new Map(routeStops.map((st) => [st.id, st.name])),
+    [routeStops]
+  );
+
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
-      {/* Cabeçalho Mobile-First do Monitor */}
-      <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200 dark:border-neutral-800 p-5 shadow-sm space-y-4">
+    <div className="max-w-2xl mx-auto space-y-4">
+      {/* Cabeçalho Simples e Amigável do Motorista */}
+      <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200 dark:border-neutral-800 p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md">
+            <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shrink-0">
               <Bus size={22} />
             </div>
             <div>
-              <h3 className="text-lg font-black text-neutral-900 dark:text-white">
-                App do Monitor Escolar
+              <h3 className="text-lg font-black text-neutral-900 dark:text-white leading-tight">
+                Chamada do Motorista
               </h3>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
                 {currentBus
-                  ? `${currentBus.prefix} (${currentBus.plate}) • Monitor: ${currentBus.monitor_name || monitorDefaultName}`
-                  : 'Selecione uma rota para iniciar a viagem'}
+                  ? `${currentBus.prefix} (${currentBus.plate}) • ${currentBus.driver_name || monitorDefaultName}`
+                  : 'Toque em ✓ (Presente) ou ✕ (Faltou) em cada aluno'}
               </p>
             </div>
           </div>
 
-          {offlinePending > 0 && (
-            <button
-              type="button"
-              onClick={handleSyncOffline}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-700 text-xs font-bold cursor-pointer"
-            >
-              <CloudOff size={14} />
-              {offlinePending} offline • Sincronizar
-            </button>
-          )}
-        </div>
-
-        {/* Painel de Transmissão GPS Real pelo Celular */}
-        <div
-          className={`rounded-2xl border p-4 space-y-3 transition-all ${
-            phoneGpsActive
-              ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-700'
-              : 'bg-indigo-50/50 dark:bg-indigo-500/10 border-indigo-200 dark:border-indigo-800'
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                  phoneGpsActive
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-indigo-600 text-white'
-                }`}
+          <div className="flex items-center gap-2">
+            {offlinePending > 0 && (
+              <button
+                type="button"
+                onClick={handleSyncOffline}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-700 text-xs font-bold cursor-pointer"
               >
-                {phoneGpsActive ? (
-                  <Radio size={18} className="animate-pulse" />
-                ) : (
-                  <Smartphone size={18} />
-                )}
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-black text-neutral-900 dark:text-white">
-                    GPS ao Vivo deste Celular
-                  </p>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                      phoneGpsActive
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300'
-                    }`}
-                  >
-                    {phoneGpsActive ? 'Transmitindo' : 'Desligado'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
-                  Usa o GPS do seu celular como rastreador para testar o mapa em tempo real.
-                </p>
-              </div>
-            </div>
+                <CloudOff size={14} />
+                {offlinePending} offline
+              </button>
+            )}
 
             <button
               type="button"
-              onClick={phoneGpsActive ? () => stopPhoneGps(false) : startPhoneGps}
-              className={`px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer transition-all ${
+              onClick={() => setShowGpsPanel((v) => !v)}
+              className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border cursor-pointer transition-all ${
                 phoneGpsActive
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                  : 'bg-neutral-50 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700'
               }`}
             >
               {phoneGpsActive ? (
-                <>
-                  <Square size={13} />
-                  Parar GPS
-                </>
+                <Radio size={14} className="animate-pulse text-emerald-600" />
               ) : (
-                <>
-                  <Navigation size={14} />
-                  Ativar GPS do Celular
-                </>
+                <Smartphone size={14} />
               )}
+              {phoneGpsActive ? 'GPS Ativo' : 'GPS Celular'}
+              {showGpsPanel ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-            <div>
-              <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-500 mb-1">
-                Ônibus que receberá o sinal deste celular
-              </label>
-              <select
-                value={gpsTargetBus?.id || ''}
-                disabled={phoneGpsActive}
-                onChange={(e) => setSelectedGpsBusId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold text-neutral-800 dark:text-neutral-100 disabled:opacity-60"
-              >
-                {buses.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.prefix} ({b.plate}) {b.id.startsWith('bus-demo-') ? '• Demonstração local' : '• Servidor online'}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {gpsTargetBus?.id.startsWith('bus-demo-') && (
-              <button
-                type="button"
-                disabled={creatingServerBus || phoneGpsActive}
-                onClick={handleCreateServerTestBus}
-                className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
-                title="Cria um ônibus real no banco para o computador acompanhar o celular em tempo real"
-              >
-                <Wifi size={14} />
-                {creatingServerBus ? 'Salvando no servidor...' : 'Criar ônibus no servidor para ver no PC'}
-              </button>
-            )}
-          </div>
-
-          {typeof window !== 'undefined' && !window.isSecureContext && (
-            <div className="flex items-start gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-200 bg-amber-100/80 dark:bg-amber-500/20 rounded-xl px-3 py-2">
-              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-              <span>
-                Esta página não está em <strong>HTTPS</strong>. O navegador do celular pode bloquear o GPS até que seja aberta no link seguro (HTTPS).
-              </span>
-            </div>
-          )}
-
-          {phoneGpsError && (
-            <div className="flex items-start gap-2 text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-100/80 dark:bg-rose-500/20 rounded-xl px-3 py-2">
-              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-              <span>{phoneGpsError}</span>
-            </div>
-          )}
-
-          {phoneGpsStats && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-              <div className="bg-white/90 dark:bg-neutral-900/70 rounded-xl px-3 py-2 border border-neutral-200/70 dark:border-neutral-800">
-                <p className="text-[10px] font-bold uppercase text-neutral-400">Coordenadas</p>
-                <p className="text-[11px] font-black text-neutral-800 dark:text-neutral-100 truncate">
-                  {phoneGpsStats.lat}, {phoneGpsStats.lng}
-                </p>
-              </div>
-              <div className="bg-white/90 dark:bg-neutral-900/70 rounded-xl px-3 py-2 border border-neutral-200/70 dark:border-neutral-800">
-                <p className="text-[10px] font-bold uppercase text-neutral-400">Velocidade / Precisão</p>
-                <p className="text-[11px] font-black text-neutral-800 dark:text-neutral-100">
-                  {phoneGpsStats.speedKmh} km/h {phoneGpsStats.accuracyM != null ? `• ±${phoneGpsStats.accuracyM}m` : ''}
-                </p>
-              </div>
-              <div className="bg-white/90 dark:bg-neutral-900/70 rounded-xl px-3 py-2 border border-neutral-200/70 dark:border-neutral-800">
-                <p className="text-[10px] font-bold uppercase text-neutral-400">Envios ({phoneGpsStats.sentCount})</p>
-                <p className="text-[11px] font-black text-neutral-800 dark:text-neutral-100">
-                  Último às {phoneGpsStats.lastSentAt}
-                </p>
-              </div>
-              <div className="bg-white/90 dark:bg-neutral-900/70 rounded-xl px-3 py-2 border border-neutral-200/70 dark:border-neutral-800">
-                <p className="text-[10px] font-bold uppercase text-neutral-400">Sincronização</p>
-                <p
-                  className={`text-[11px] font-black flex items-center gap-1 ${
-                    phoneGpsStats.synced
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-amber-600 dark:text-amber-400'
-                  }`}
-                >
-                  {phoneGpsStats.synced ? (
-                    <>
-                      <Wifi size={12} /> Online no PC
-                    </>
-                  ) : (
-                    <>
-                      <WifiOff size={12} /> {phoneGpsStats.isDemoBus ? 'Demo local' : 'Offline'}
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Seleção de Rota/Direção quando não há viagem ativa */}
-        {!activeTrip ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-            <div className="sm:col-span-2">
-              <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                Rota / Linha Escolar
-              </label>
-              <select
-                value={selectedRouteId}
-                onChange={(e) => setSelectedRouteId(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-sm font-semibold text-neutral-800 dark:text-neutral-100"
+        {/* Painel Recolhível de GPS do Celular */}
+        {(showGpsPanel || phoneGpsActive) && (
+          <div
+            className={`rounded-2xl border p-3.5 space-y-3 transition-all ${
+              phoneGpsActive
+                ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-300 dark:border-emerald-700'
+                : 'bg-indigo-50/50 dark:bg-indigo-500/10 border-indigo-200 dark:border-indigo-800'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs">
+                <p className="font-black text-neutral-900 dark:text-white">
+                  Rastreador GPS deste Celular
+                </p>
+                <p className="text-[11px] text-neutral-500">
+                  {phoneGpsActive
+                    ? 'Enviando posição ao vivo para o mapa da Secretaria.'
+                    : 'Ative para acompanhar este ônibus no mapa em tempo real.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={phoneGpsActive ? () => stopPhoneGps(false) : startPhoneGps}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer ${
+                  phoneGpsActive
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                }`}
               >
-                {routes.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.code} — {r.name} ({r.school_name})
-                  </option>
-                ))}
-              </select>
+                {phoneGpsActive ? <Square size={12} /> : <Navigation size={13} />}
+                {phoneGpsActive ? 'Parar GPS' : 'Ativar GPS'}
+              </button>
             </div>
 
-            <div>
-              <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                Sentido
-              </label>
-              <div className="grid grid-cols-2 gap-1.5 bg-neutral-100 dark:bg-neutral-800 p-1 rounded-xl">
-                {(['ida', 'volta'] as const).map((dir) => (
+            {showGpsPanel && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
+                <select
+                  value={gpsTargetBus?.id || ''}
+                  disabled={phoneGpsActive}
+                  onChange={(e) => setSelectedGpsBusId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+                >
+                  {buses.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.prefix} ({b.plate}) {b.id.startsWith('bus-demo-') ? '• Local' : '• Online'}
+                    </option>
+                  ))}
+                </select>
+
+                {gpsTargetBus?.id.startsWith('bus-demo-') && (
+                  <button
+                    type="button"
+                    disabled={creatingServerBus || phoneGpsActive}
+                    onClick={handleCreateServerTestBus}
+                    className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Wifi size={13} />
+                    {creatingServerBus ? 'Salvando...' : 'Salvar ônibus no servidor'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {phoneGpsError && (
+              <p className="text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-100/80 dark:bg-rose-500/20 rounded-xl px-3 py-2">
+                {phoneGpsError}
+              </p>
+            )}
+
+            {phoneGpsStats && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold bg-white/80 dark:bg-neutral-900/70 rounded-xl px-3 py-2">
+                <span>
+                  {phoneGpsStats.speedKmh} km/h • Envio #{phoneGpsStats.sentCount} ({phoneGpsStats.lastSentAt})
+                </span>
+                <span
+                  className={`flex items-center gap-1 ${
+                    phoneGpsStats.synced ? 'text-emerald-600' : 'text-amber-600'
+                  }`}
+                >
+                  {phoneGpsStats.synced ? <Wifi size={12} /> : <WifiOff size={12} />}
+                  {phoneGpsStats.synced ? 'Online no PC' : 'Local'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Seleção de Linha + Sentido (Ida / Volta) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 border-t border-neutral-100 dark:border-neutral-800">
+          <div className="sm:col-span-2">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
+              Linha Escolar
+            </label>
+            <select
+              disabled={Boolean(activeTrip)}
+              value={activeTrip?.route_id || selectedRouteId}
+              onChange={(e) => setSelectedRouteId(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-sm font-bold text-neutral-900 dark:text-white disabled:opacity-75"
+            >
+              {routes.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.code} — {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
+              Viagem
+            </label>
+            <div className="grid grid-cols-2 gap-1 bg-neutral-100 dark:bg-neutral-800 p-1 rounded-xl">
+              {(['ida', 'volta'] as const).map((dir) => {
+                const currentDir = activeTrip?.direction || direction;
+                return (
                   <button
                     key={dir}
                     type="button"
+                    disabled={Boolean(activeTrip)}
                     onClick={() => setDirection(dir)}
-                    className={`py-2 rounded-lg text-xs font-black uppercase cursor-pointer transition-all ${
-                      direction === dir
+                    className={`py-2 rounded-lg text-xs font-black uppercase cursor-pointer transition-all disabled:cursor-default ${
+                      currentDir === dir
                         ? 'bg-white dark:bg-neutral-700 text-indigo-600 dark:text-white shadow-sm'
                         : 'text-neutral-500'
                     }`}
                   >
                     {dir === 'ida' ? 'Ida' : 'Volta'}
                   </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="sm:col-span-3 pt-1">
-              <button
-                type="button"
-                disabled={busy || !currentRoute}
-                onClick={handleStartTrip}
-                className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer transition-all"
-              >
-                <Play size={18} />
-                INICIAR VIAGEM ({direction === 'ida' ? 'CASA → ESCOLA' : 'ESCOLA → CASA'})
-              </button>
+                );
+              })}
             </div>
           </div>
-        ) : (
-          <div className="space-y-3 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800 rounded-2xl px-4 py-3">
-              <div>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                  Viagem em Andamento • {activeTrip.direction === 'ida' ? 'Ida para Escola' : 'Volta para Casa'}
-                </span>
-                <p className="text-sm font-bold text-neutral-900 dark:text-white mt-0.5">
-                  {currentRoute?.code} — {currentRoute?.name}
-                </p>
-              </div>
+        </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowIncidentBox((v) => !v)}
-                  className="px-3 py-2 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <AlertTriangle size={14} />
-                  Atraso / Aviso
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleEndTrip}
-                  className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                    onboardCount > 0
-                      ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-300'
-                      : 'bg-neutral-900 dark:bg-white text-white dark:text-neutral-900'
-                  }`}
-                >
-                  <Square size={13} />
-                  Encerrar Viagem
-                </button>
-              </div>
-            </div>
-
-            {/* Trava Anti-Esquecimento */}
-            {onboardCount > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-800 rounded-2xl px-4 py-2.5 text-xs text-rose-800 dark:text-rose-200">
-                <div className="flex items-center gap-2 font-bold">
-                  <ShieldAlert size={16} className="text-rose-600 shrink-0" />
-                  <span>
-                    Trava Anti-Esquecimento: {onboardCount} aluno(s) a bordo. Desembarque todos antes de encerrar.
-                  </span>
-                </div>
-                {activeTrip.direction === 'ida' && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleDisembarkAll}
-                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <LogOut size={13} />
-                    Desembarcar Todos na Escola
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Resumo Rápido */}
-            <div className="grid grid-cols-4 gap-2 text-center">
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800">
-                <p className="text-[10px] font-bold text-neutral-400 uppercase">Previstos</p>
-                <p className="text-lg font-black text-neutral-900 dark:text-white">{routeStudents.length}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10">
-                <p className="text-[10px] font-bold text-emerald-600 uppercase">A Bordo</p>
-                <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">{onboardCount}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/10">
-                <p className="text-[10px] font-bold text-indigo-600 uppercase">Entregues</p>
-                <p className="text-lg font-black text-indigo-700 dark:text-indigo-300">{disembarkedCount}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10">
-                <p className="text-[10px] font-bold text-amber-600 uppercase">Faltas</p>
-                <p className="text-lg font-black text-amber-700 dark:text-amber-300">{absentCount}</p>
-              </div>
-            </div>
+        {/* Contadores Grandes e Claros */}
+        <div className="grid grid-cols-3 gap-2.5 text-center">
+          <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-800">
+            <p className="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-300">
+              Presentes (✓)
+            </p>
+            <p className="text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5">
+              {presentCount}
+            </p>
           </div>
-        )}
+          <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200/70 dark:border-rose-800">
+            <p className="text-[10px] font-black uppercase text-rose-700 dark:text-rose-300">
+              Faltas (✕)
+            </p>
+            <p className="text-2xl font-black text-rose-700 dark:text-rose-300 mt-0.5">
+              {absentCount}
+            </p>
+          </div>
+          <div className="p-3 rounded-2xl bg-neutral-100 dark:bg-neutral-800 border border-neutral-200/70 dark:border-neutral-700">
+            <p className="text-[10px] font-black uppercase text-neutral-500">
+              Faltam Marcar
+            </p>
+            <p className="text-2xl font-black text-neutral-800 dark:text-white mt-0.5">
+              {pendingCount}
+            </p>
+          </div>
+        </div>
 
-        {/* Caixa de Ocorrência / Atraso */}
+        {/* Barra de Ações Rápidas (Atraso / Iniciar) */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="text"
+              value={studentSearch}
+              onChange={(e) => setStudentSearch(e.target.value)}
+              placeholder="Procurar nome do aluno..."
+              className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-sm font-semibold"
+            />
+          </div>
+
+          {activeTrip ? (
+            <button
+              type="button"
+              onClick={() => setShowIncidentBox((v) => !v)}
+              className="px-3.5 py-2.5 rounded-xl bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+            >
+              <AlertTriangle size={14} />
+              Aviso / Atraso
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || !currentRoute}
+              onClick={handleStartTrip}
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+            >
+              <Play size={14} />
+              Iniciar Viagem
+            </button>
+          )}
+        </div>
+
+        {/* Caixa opcional de Ocorrência / Atraso */}
         {showIncidentBox && activeTrip && (
-          <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-800 space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-black uppercase text-amber-800 dark:text-amber-300">
-                Comunicar Atraso ou Ocorrência aos Pais
+                Avisar Atraso aos Pais
               </span>
               <input
                 type="number"
@@ -746,7 +664,7 @@ export const MonitorBusApp: React.FC<MonitorBusAppProps> = ({
               type="text"
               value={incidentNote}
               onChange={(e) => setIncidentNote(e.target.value)}
-              placeholder="Ex: Estrada com barro após chuva, previsão de +15 min..."
+              placeholder="Ex: Estrada com barro, previsão +15 min..."
               className="w-full px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-amber-200 text-sm"
             />
             <div className="flex justify-end gap-2">
@@ -769,162 +687,112 @@ export const MonitorBusApp: React.FC<MonitorBusAppProps> = ({
         )}
       </div>
 
-      {/* Lista de Chamada Agrupada por Ponto de Referência */}
-      <div className="space-y-4">
-        {routeStops.map((stop) => {
-          const stopStudents = routeStudents.filter((s) => s.stop_id === stop.id);
-          if (stopStudents.length === 0 && !stop.is_rural) return null;
+      {/* LISTA SIMPLES DE CHAMADA: NOME GRANDE + ✓ GIGANTE + ✕ GIGANTE */}
+      <div className="space-y-2.5">
+        {visibleStudents.length === 0 ? (
+          <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200 dark:border-neutral-800 p-8 text-center">
+            <p className="text-sm font-bold text-neutral-500">
+              Nenhum aluno encontrado nesta linha.
+            </p>
+            <p className="text-xs text-neutral-400 mt-1">
+              Cadastre alunos na aba "Alunos Vinculados" para eles aparecerem aqui.
+            </p>
+          </div>
+        ) : (
+          visibleStudents.map((student) => {
+            const status = getStudentStatus(student.id);
+            const isPresent = status === 'embarcou' || status === 'desembarcou';
+            const isAbsent = status === 'faltou';
+            const stopName = student.stop_id ? stopNameById.get(student.stop_id) : null;
 
-          return (
-            <div
-              key={stop.id}
-              className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-sm"
-            >
-              <div className="px-5 py-3.5 bg-neutral-50 dark:bg-neutral-800/60 border-b border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-full bg-indigo-600 text-white text-xs font-black flex items-center justify-center">
-                    {stop.order_index}
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-black text-neutral-900 dark:text-white flex items-center gap-1.5">
-                      <MapPin size={14} className="text-indigo-500" />
-                      {stop.name}
-                    </h4>
-                    <p className="text-[11px] text-neutral-500">
-                      {stop.estimated_time ? `Previsto: ${stop.estimated_time}` : 'Horário flexível'}
-                      {stop.reference_note ? ` • ${stop.reference_note}` : ''}
+            return (
+              <div
+                key={student.id}
+                className={`rounded-3xl border-2 p-4 flex items-center justify-between gap-3 transition-all shadow-xs ${
+                  isPresent
+                    ? 'bg-emerald-50/80 dark:bg-emerald-500/10 border-emerald-400 dark:border-emerald-700'
+                    : isAbsent
+                      ? 'bg-rose-50/80 dark:bg-rose-500/10 border-rose-400 dark:border-rose-700'
+                      : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-base sm:text-lg font-black text-neutral-900 dark:text-white leading-tight truncate">
+                      {student.student_name}
                     </p>
+                    {isPresent && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase">
+                        Presente
+                      </span>
+                    )}
+                    {isAbsent && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase">
+                        Faltou
+                      </span>
+                    )}
                   </div>
+                  <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 mt-1 flex items-center gap-1 truncate">
+                    <MapPin size={12} className="text-indigo-500 shrink-0" />
+                    <span className="truncate">
+                      {stopName || student.school_name}
+                    </span>
+                  </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={capturingStopId === stop.id}
-                  onClick={() => handleCaptureStopGps(stop)}
-                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 cursor-pointer hover:bg-indigo-50"
-                  title="Salvar coordenada GPS atual para este ponto de referência"
-                >
-                  {capturingStopId === stop.id ? (
-                    <RefreshCw size={12} className="animate-spin" />
-                  ) : (
-                    <Compass size={12} />
-                  )}
-                  {stop.lat != null ? 'Atualizar GPS' : 'Capturar GPS'}
-                </button>
+                {/* DOIS BOTÕES GRANDES E AMIGÁVEIS: ✓ (CERTO) E ✕ (FALTOU) */}
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleMarkAttendance(student, 'embarcou')}
+                    aria-label={`Marcar presença de ${student.student_name}`}
+                    title="Presente"
+                    className={`w-14 h-14 sm:w-16 sm:h-14 rounded-2xl flex items-center justify-center cursor-pointer transition-all active:scale-95 ${
+                      isPresent
+                        ? 'bg-emerald-600 text-white shadow-lg ring-4 ring-emerald-200 dark:ring-emerald-900'
+                        : 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-2 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <Check size={30} strokeWidth={3} />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleMarkAttendance(student, 'faltou')}
+                    aria-label={`Marcar falta de ${student.student_name}`}
+                    title="Faltou"
+                    className={`w-14 h-14 sm:w-16 sm:h-14 rounded-2xl flex items-center justify-center cursor-pointer transition-all active:scale-95 ${
+                      isAbsent
+                        ? 'bg-rose-600 text-white shadow-lg ring-4 ring-rose-200 dark:ring-rose-900'
+                        : 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-2 border-rose-200 dark:border-rose-800 hover:bg-rose-100'
+                    }`}
+                  >
+                    <X size={30} strokeWidth={3} />
+                  </button>
+                </div>
               </div>
-
-              <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {stopStudents.length === 0 ? (
-                  <p className="px-5 py-4 text-xs text-neutral-400">Nenhum aluno vinculado a este ponto.</p>
-                ) : (
-                  stopStudents.map((student) => {
-                    const status = getStudentStatus(student.id);
-                    return (
-                      <div
-                        key={student.id}
-                        className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="text-sm font-bold text-neutral-900 dark:text-white">
-                            {student.student_name}
-                          </p>
-                          <p className="text-[11px] text-neutral-500">
-                            {student.school_name} • Resp.: {student.guardian_name || 'Não informado'}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleMarkAttendance(student, 'embarcou')}
-                            className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                              status === 'embarcou'
-                                ? 'bg-emerald-600 text-white shadow-sm'
-                                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-emerald-50'
-                            }`}
-                          >
-                            <UserCheck size={14} />
-                            Embarcou
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleMarkAttendance(student, 'desembarcou')}
-                            className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                              status === 'desembarcou'
-                                ? 'bg-indigo-600 text-white shadow-sm'
-                                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-indigo-50'
-                            }`}
-                          >
-                            <CheckCircle2 size={14} />
-                            Desembarcou
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleMarkAttendance(student, 'faltou')}
-                            className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                              status === 'faltou'
-                                ? 'bg-amber-600 text-white shadow-sm'
-                                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:bg-amber-50'
-                            }`}
-                          >
-                            <UserX size={14} />
-                            Faltou
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          );
-        })}
-
-        {/* Alunos sem ponto definido */}
-        {routeStudents.filter((s) => !s.stop_id).length > 0 && (
-          <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200 dark:border-neutral-800 p-5">
-            <h4 className="text-xs font-black uppercase text-neutral-400 mb-3 flex items-center gap-1.5">
-              <Users size={14} /> Alunos sem ponto de referência vinculado
-            </h4>
-            <div className="space-y-2">
-              {routeStudents
-                .filter((s) => !s.stop_id)
-                .map((student) => {
-                  const status = getStudentStatus(student.id);
-                  return (
-                    <div key={student.id} className="flex items-center justify-between gap-2 py-2 border-t border-neutral-100 dark:border-neutral-800">
-                      <span className="text-sm font-bold text-neutral-800 dark:text-neutral-100">
-                        {student.student_name}
-                      </span>
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleMarkAttendance(student, 'embarcou')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                            status === 'embarcou' ? 'bg-emerald-600 text-white' : 'bg-neutral-100 dark:bg-neutral-800'
-                          }`}
-                        >
-                          Embarcou
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleMarkAttendance(student, 'desembarcou')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                            status === 'desembarcou' ? 'bg-indigo-600 text-white' : 'bg-neutral-100 dark:bg-neutral-800'
-                          }`}
-                        >
-                          Desembarcou
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
+            );
+          })
         )}
       </div>
+
+      {/* Rodapé: Concluir e Enviar ao Diário da Secretaria */}
+      {activeTrip && (
+        <div className="sticky bottom-3 z-20 pt-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleEndTrip}
+            className="w-full py-4 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-xl cursor-pointer transition-all"
+          >
+            <Send size={18} />
+            Concluir Viagem e Enviar ao Diário da Secretaria
+            <CheckCircle2 size={18} />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

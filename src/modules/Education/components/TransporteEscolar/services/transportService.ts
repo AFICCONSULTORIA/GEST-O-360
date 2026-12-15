@@ -9,6 +9,7 @@ import type {
   SchoolStop,
   SchoolTransportStudent,
   SchoolTrip,
+  TransportDiaryEntry,
   TripDirection,
 } from '../types';
 
@@ -820,6 +821,99 @@ export const transportService = {
 
   getOfflinePendingCount(): number {
     return getOfflineQueue().length;
+  },
+
+  async loadAttendanceDiary(
+    institutionId: string,
+    startDate: string,
+    endDate: string
+  ): Promise<TransportDiaryEntry[]> {
+    const local = readLocalStore(institutionId);
+    let trips: SchoolTrip[] = local.trips.filter(
+      (t) => t.trip_date >= startDate && t.trip_date <= endDate
+    );
+    let attendance: SchoolAttendanceRecord[] = local.attendance;
+    let routes: SchoolRoute[] = local.routes;
+    let students: SchoolTransportStudent[] = local.students;
+    let stops: SchoolStop[] = local.stops;
+    let buses: SchoolBus[] = local.buses;
+
+    try {
+      const [tripsRes, routesRes, studentsRes, stopsRes, busesRes] = await Promise.all([
+        supabase
+          .from('school_transport_trips')
+          .select('*')
+          .eq('institution_id', institutionId)
+          .gte('trip_date', startDate)
+          .lte('trip_date', endDate)
+          .order('trip_date', { ascending: false })
+          .order('created_at', { ascending: false }),
+        supabase.from('school_transport_routes').select('*').eq('institution_id', institutionId),
+        supabase.from('school_transport_students').select('*').eq('institution_id', institutionId),
+        supabase.from('school_transport_stops').select('*').eq('institution_id', institutionId),
+        supabase.from('school_transport_buses').select('*').eq('institution_id', institutionId),
+      ]);
+
+      if (!tripsRes.error && tripsRes.data && tripsRes.data.length > 0) {
+        trips = tripsRes.data as SchoolTrip[];
+        if (!routesRes.error && routesRes.data) routes = routesRes.data as SchoolRoute[];
+        if (!studentsRes.error && studentsRes.data) students = studentsRes.data as SchoolTransportStudent[];
+        if (!stopsRes.error && stopsRes.data) stops = stopsRes.data as SchoolStop[];
+        if (!busesRes.error && busesRes.data) buses = busesRes.data as SchoolBus[];
+
+        const tripIds = trips.map((t) => t.id);
+        const attRes = await supabase
+          .from('school_transport_attendance')
+          .select('*')
+          .in('trip_id', tripIds);
+        if (!attRes.error && attRes.data) {
+          attendance = attRes.data as SchoolAttendanceRecord[];
+        }
+      }
+    } catch {
+      // usa dados locais já carregados
+    }
+
+    const tripMap = new Map(trips.map((t) => [t.id, t]));
+    const routeMap = new Map(routes.map((r) => [r.id, r]));
+    const studentMap = new Map(students.map((s) => [s.id, s]));
+    const stopMap = new Map(stops.map((st) => [st.id, st]));
+    const busMap = new Map(buses.map((b) => [b.id, b]));
+
+    const entries: TransportDiaryEntry[] = [];
+    for (const rec of attendance) {
+      const trip = tripMap.get(rec.trip_id);
+      if (!trip) continue;
+      if (rec.status === 'aguardando') continue;
+      const route = routeMap.get(trip.route_id);
+      const student = studentMap.get(rec.student_id);
+      const stop = rec.stop_id ? stopMap.get(rec.stop_id) : undefined;
+      const bus = trip.bus_id ? busMap.get(trip.bus_id) : undefined;
+
+      entries.push({
+        id: rec.id,
+        trip_id: trip.id,
+        trip_date: trip.trip_date,
+        direction: trip.direction,
+        route_id: trip.route_id,
+        route_code: route?.code || '—',
+        route_name: route?.name || 'Linha Escolar',
+        bus_prefix: bus?.prefix || '—',
+        driver_name: trip.driver_name || bus?.driver_name || 'Motorista',
+        student_id: rec.student_id,
+        student_name: student?.student_name || 'Aluno',
+        school_name: student?.school_name || route?.school_name || '—',
+        stop_name: stop?.name || 'Ponto padrão',
+        status: rec.status,
+        recorded_at: rec.disembarked_at || rec.boarded_at || trip.started_at || null,
+        recorded_by: rec.recorded_by || trip.monitor_name || trip.driver_name || 'Motorista',
+      });
+    }
+
+    return entries.sort((a, b) => {
+      if (a.trip_date !== b.trip_date) return b.trip_date.localeCompare(a.trip_date);
+      return (b.recorded_at || '').localeCompare(a.recorded_at || '');
+    });
   },
 
   async ingestTrackerTelemetry(

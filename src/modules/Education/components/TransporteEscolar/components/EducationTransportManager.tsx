@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Bus,
+  ClipboardList,
   Clock,
   Copy,
   Edit3,
@@ -34,13 +35,14 @@ import type {
 } from '../types';
 import { LiveBusMap } from './LiveBusMap';
 import { MonitorBusApp } from './MonitorBusApp';
+import { TransportAttendanceDiary } from './TransportAttendanceDiary';
 
 interface EducationTransportManagerProps {
   institutionId?: string;
   currentUserName?: string;
 }
 
-type TransportSubTab = 'realtime' | 'monitor' | 'routes' | 'fleet' | 'students';
+type TransportSubTab = 'realtime' | 'monitor' | 'diary' | 'routes' | 'fleet' | 'students';
 
 export const EducationTransportManager: React.FC<EducationTransportManagerProps> = ({
   institutionId = 'inst_1',
@@ -448,7 +450,8 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
           {(
             [
               { id: 'realtime', label: 'Mapa & Tempo Real', icon: Radio },
-              { id: 'monitor', label: 'Chamada do Monitor', icon: Smartphone },
+              { id: 'monitor', label: 'Chamada do Motorista', icon: Smartphone },
+              { id: 'diary', label: 'Diário da Secretaria', icon: ClipboardList },
               { id: 'routes', label: 'Linhas & Rotas GPS', icon: RouteIcon },
               { id: 'fleet', label: 'Veículos & Motoristas', icon: Bus },
               { id: 'students', label: 'Alunos Vinculados', icon: Users },
@@ -811,7 +814,7 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
         </div>
       )}
 
-      {/* SUB-ABA 2: MONITOR ESCOLAR */}
+      {/* SUB-ABA 2: CHAMADA DO MOTORISTA */}
       {subTab === 'monitor' && (
         <MonitorBusApp
           institutionId={institutionId}
@@ -824,6 +827,11 @@ export const EducationTransportManager: React.FC<EducationTransportManagerProps>
           monitorDefaultName={currentUserName}
           onRefresh={refreshData}
         />
+      )}
+
+      {/* SUB-ABA 2B: DIÁRIO DE FREQUÊNCIA DA SECRETARIA */}
+      {subTab === 'diary' && (
+        <TransportAttendanceDiary institutionId={institutionId} routes={routes} />
       )}
 
       {/* SUB-ABA 3: LINHAS & ROTAS GPS */}
