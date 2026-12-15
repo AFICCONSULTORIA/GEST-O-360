@@ -93,6 +93,7 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
   const [mapError, setMapError] = useState<string | null>(null);
   const [followSelected, setFollowSelected] = useState<boolean>(!onPickCoordinate);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [infoCardBusId, setInfoCardBusId] = useState<string | null>(null);
   const trailByBusRef = useRef<Record<string, Array<[number, number]>>>({});
 
   const useGoogleProvider = Boolean(apiKey);
@@ -100,6 +101,11 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
   const selectedBusObj = useMemo(
     () => buses.find((b) => b.id === selectedBusId) || buses[0] || null,
     [buses, selectedBusId]
+  );
+
+  const infoCardBus = useMemo(
+    () => (infoCardBusId ? buses.find((b) => b.id === infoCardBusId) || null : null),
+    [buses, infoCardBusId]
   );
 
   // Acumula rastro recente (breadcrumb) em memória para visualizar o trajeto ao vivo
@@ -382,11 +388,10 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
       ).addTo(map);
     } else {
       lTileLayerRef.current = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
         {
-          attribution: '© OpenStreetMap © CARTO',
-          subdomains: 'abcd',
-          maxZoom: 20,
+          attribution: '© OpenStreetMap',
+          maxZoom: 19,
           keepBuffer: 4,
         }
       ).addTo(map);
@@ -485,28 +490,31 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
         const isOnline = bus.tracker_status === 'online' || bus.tracker_status === 'simulado';
         const isSelected = selectedBusId === bus.id;
         const bg = isOnline ? '#059669' : '#d97706';
-        const border = isSelected ? '#4f46e5' : '#ffffff';
-        const speedLabel = isOnline && bus.last_speed_kmh != null ? ` • ${Math.round(bus.last_speed_kmh)} km/h` : '';
-        const halo =
-          isOnline && isSelected
-            ? `<span style="position:absolute;inset:-6px;border-radius:999px;background:rgba(16,185,129,0.28);animation:ping 1.6s cubic-bezier(0,0,0.2,1) infinite;"></span>`
-            : '';
+        const ringColor = isSelected ? '#4f46e5' : '#ffffff';
+        const size = isSelected ? 42 : 36;
+        const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${isSelected ? 20 : 17}" height="${isSelected ? 20 : 17}" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/></svg>`;
+        const halo = isOnline
+          ? `<span style="position:absolute;inset:-6px;border-radius:999px;background:rgba(16,185,129,0.28);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></span>`
+          : '';
+        const statusDot = `<span style="position:absolute;top:-2px;right:-2px;width:11px;height:11px;border-radius:999px;background:${isOnline ? '#34d399' : '#fbbf24'};border:2px solid #ffffff;"></span>`;
         const busIcon = L.divIcon({
           className: 'gestao360-bus-pin',
-          html: `<div style="position:relative;display:inline-flex;align-items:center;">${halo}<div style="position:relative;background:${bg};color:#fff;font-weight:900;font-size:10px;padding:4px 9px;border-radius:999px;border:2.5px solid ${border};box-shadow:0 4px 12px rgba(0,0,0,0.32);white-space:nowrap;">🚌 ${bus.prefix}${speedLabel}</div></div>`,
-          iconSize: [96, 28],
-          iconAnchor: [48, 14],
+          html: `<div style="position:relative;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;cursor:pointer;" title="${bus.prefix} • ${bus.plate}">
+            ${halo}
+            <div style="position:relative;width:${size}px;height:${size}px;border-radius:999px;background:${bg};border:3px solid ${ringColor};box-shadow:0 4px 14px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;">
+              ${iconSvg}
+              ${statusDot}
+            </div>
+          </div>`,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
         });
+
         const m = L.marker([bus.last_lat!, bus.last_lng!], { icon: busIcon }).addTo(map);
-        m.bindPopup?.(
-          `<div style="font-family:sans-serif;font-size:12px;">
-            <strong>${bus.prefix} • ${bus.plate}</strong><br/>
-            <span>Motorista: ${bus.driver_name || '—'}</span><br/>
-            <span>Velocidade: ${Math.round(bus.last_speed_kmh || 0)} km/h</span><br/>
-            <a href="https://www.google.com/maps?q=${bus.last_lat},${bus.last_lng}" target="_blank" rel="noopener noreferrer" style="color:#059669;font-weight:700;">Abrir no Google Maps ↗</a>
-          </div>`
-        );
-        m.on?.('click', () => onSelectBus?.(bus.id));
+        m.on?.('click', () => {
+          onSelectBus?.(bus.id);
+          setInfoCardBusId(bus.id);
+        });
         lOverlaysRef.current.push(m);
 
         if (isSelected && followSelected) {
@@ -646,6 +654,109 @@ export const LiveBusMap: React.FC<LiveBusMapProps> = ({
           <KeyRound size={14} />
         </button>
       </div>
+
+      {/* Card de Detalhes do Ônibus ao clicar no ícone (atualiza ao vivo sem fechar) */}
+      {infoCardBus && !onPickCoordinate && (
+        <div className="absolute top-16 left-3 z-[420] w-72 max-w-[calc(100%-24px)] bg-white/98 dark:bg-neutral-900/98 backdrop-blur-md rounded-2xl border border-neutral-200 dark:border-neutral-700 shadow-xl p-4 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 ${
+                  infoCardBus.tracker_status === 'online' || infoCardBus.tracker_status === 'simulado'
+                    ? 'bg-emerald-600'
+                    : 'bg-amber-600'
+                }`}
+              >
+                <Bus size={18} />
+              </div>
+              <div>
+                <h4 className="text-sm font-black text-neutral-900 dark:text-white leading-tight">
+                  {infoCardBus.prefix}
+                </h4>
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-black uppercase ${
+                    infoCardBus.tracker_status === 'online' || infoCardBus.tracker_status === 'simulado'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      infoCardBus.tracker_status === 'online' || infoCardBus.tracker_status === 'simulado'
+                        ? 'bg-emerald-500 animate-pulse'
+                        : 'bg-amber-500'
+                    }`}
+                  />
+                  {infoCardBus.tracker_status === 'online' || infoCardBus.tracker_status === 'simulado'
+                    ? 'GPS Online'
+                    : 'Sem Sinal'}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInfoCardBusId(null)}
+              className="p-1 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              title="Fechar detalhes"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          <div className="border-t border-neutral-100 dark:border-neutral-800 pt-2.5 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-neutral-500 font-semibold">Placa</span>
+              <span className="font-black text-neutral-900 dark:text-white font-mono">
+                {infoCardBus.plate || '—'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-neutral-500 font-semibold">Motorista</span>
+              <span className="font-bold text-neutral-800 dark:text-neutral-100 text-right truncate max-w-[165px]">
+                {infoCardBus.driver_name || 'Não informado'}
+              </span>
+            </div>
+            {infoCardBus.monitor_name && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-neutral-500 font-semibold">Monitor</span>
+                <span className="font-bold text-neutral-800 dark:text-neutral-100 text-right truncate max-w-[165px]">
+                  {infoCardBus.monitor_name}
+                </span>
+              </div>
+            )}
+            {infoCardBus.model && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-neutral-500 font-semibold">Veículo</span>
+                <span className="font-semibold text-neutral-700 dark:text-neutral-300 text-right truncate max-w-[165px]">
+                  {infoCardBus.model}
+                </span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-neutral-500 font-semibold">Velocidade</span>
+              <span className="font-black text-indigo-600 dark:text-indigo-400">
+                {Math.round(infoCardBus.last_speed_kmh || 0)} km/h • {formatSignalAge(infoCardBus.last_signal_at)}
+              </span>
+            </div>
+          </div>
+
+          {infoCardBus.last_lat != null && infoCardBus.last_lng != null && (
+            <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono text-neutral-400">
+                {infoCardBus.last_lat.toFixed(5)}, {infoCardBus.last_lng.toFixed(5)}
+              </span>
+              <a
+                href={`https://www.google.com/maps?q=${infoCardBus.last_lat},${infoCardBus.last_lng}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-black text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+              >
+                Google Maps <ExternalLink size={11} />
+              </a>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Popover opcional para configurar Google Maps API Key */}
       {showKeyConfig && (
