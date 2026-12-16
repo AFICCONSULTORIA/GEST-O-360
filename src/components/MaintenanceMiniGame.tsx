@@ -69,6 +69,8 @@ interface GameState {
   t: number;
   v: number;
   pontos: number;
+  nivel: number;
+  nivelBanner: number;
   x: number;
   ob: Obstacle[];
   it: Collectible[];
@@ -112,10 +114,43 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
   playerName,
   institutionId,
 }) => {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const restartBtnRef = useRef<HTMLButtonElement | null>(null);
   const restartActionRef = useRef<(() => void) | null>(null);
+
+  const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const isExpandedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isExpandedRef.current = isExpanded;
+  }, [isExpanded]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else {
+        setIsExpanded((prev) => !prev);
+      }
+    } catch {
+      setIsExpanded((prev) => !prev);
+    }
+  };
 
   const [gameOverInfo, setGameOverInfo] = useState<{
     title: string;
@@ -604,29 +639,42 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
     const cria = () => {
       if (!G) return;
       const s = G.t;
+      const lv = G.nivel; // 1 = 0..999 pts, 2 = 1000..1999, 3 = 2000..2999...
       const r = Math.random();
       const x = W + 80;
       const op: ObstacleKind[] = ['cone', 'cone', 'bug', 'maleta'];
-      if (s > 14) op.push('voador', 'bug');
-      if (s > 24) op.push('servidor', 'servidor');
+      if (s > 14 || lv >= 2) op.push('voador', 'bug');
+      if (s > 24 || lv >= 2) op.push('servidor', 'servidor');
+      if (lv >= 3) op.push('voador', 'servidor', 'bug');
+      if (lv >= 4) op.push('voador', 'servidor');
+
       const k = op[Math.floor(r * op.length)];
       const lista: ObstacleKind[] = [k];
-      if (k === 'cone' && s > 18 && Math.random() < 0.45) lista.push('cone');
+      const doubleConeChance = Math.min(0.75, 0.45 + (lv - 1) * 0.12);
+      if (k === 'cone' && (s > 18 || lv >= 2) && Math.random() < doubleConeChance) {
+        lista.push('cone');
+        if (lv >= 3 && Math.random() < 0.35) lista.push('cone');
+      }
+
+      const bugExtraVx = (lv - 1) * 18;
+      const voadorExtraVx = (lv - 1) * 22;
+
       lista.forEach((kind, i) => {
         G!.ob.push({
           k: kind,
-          x: x + i * 42,
-          y: kind === 'voador' ? rnd(96, 112) : 0,
+          x: x + i * 40,
+          y: kind === 'voador' ? rnd(88, 120) : 0,
           f: rnd(0, 6),
-          vx: kind === 'bug' ? -55 : kind === 'voador' ? -75 : 0,
+          vx: kind === 'bug' ? -(55 + bugExtraVx) : kind === 'voador' ? -(75 + voadorExtraVx) : 0,
         });
       });
+
       if (Math.random() < 0.6 && k !== 'voador') {
         const sp = G.v * 0.115;
         for (let i = -2; i <= 2; i++) {
           G.it.push({
             k: 'porca',
-            x: x + (lista.length - 1) * 21 + i * sp,
+            x: x + (lista.length - 1) * 20 + i * sp,
             y: (k === 'servidor' ? 172 : 150) - i * i * 18,
           });
         }
@@ -636,10 +684,14 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
         }
       }
       if (G.cafe <= 0) {
-        G.cafe = rnd(19, 26);
+        G.cafe = rnd(18, 25);
         G.it.push({ k: 'cafe', x: x + G.v * 0.6, y: 115 });
       }
-      G.prox = G.v * rnd(1.0, Math.max(1.25, 1.8 - s * 0.008)) + lista.length * 20;
+
+      // Espaçamento encurta progressivamente a cada 1.000 pontos (mantendo sempre pulável)
+      const minGap = Math.max(0.76, 1.0 - (lv - 1) * 0.055);
+      const maxGap = Math.max(minGap + 0.18, 1.8 - s * 0.008 - (lv - 1) * 0.12);
+      G.prox = G.v * rnd(minGap, maxGap) + lista.length * 20;
     };
 
     const mostraFim = () => {
@@ -682,6 +734,8 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
         t: 0,
         v: W * 0.43,
         pontos: 0,
+        nivel: 1,
+        nivelBanner: 0,
         x: 0,
         ob: [],
         it: [],
@@ -739,9 +793,25 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
         G.v *= 1 - dt * 4;
         if (G.acabou > 1.15 && !fimMostrado) mostraFim();
       } else {
-        G.v = Math.min(W * 0.9, G.v + dt * W * 0.0075);
+        const nextNivel = Math.floor(G.pontos / 1000) + 1;
+        if (nextNivel > G.nivel) {
+          G.nivel = nextNivel;
+          G.nivelBanner = 2.4;
+          G.tremor = Math.max(G.tremor, 4.5);
+          // Aceleração imediata ao cruzar cada marco de 1.000 pontos
+          const mult = Math.min(2.1, 1 + (G.nivel - 1) * 0.14);
+          G.v = Math.max(G.v * 1.08, W * 0.43 * mult);
+          estilhaco(X + 20, CHAO + J.y - 70, 14, ['#ffd75a', '#3be0ac', '#fff']);
+          aviso(`NÍVEL ${G.nivel}! +VELOCIDADE ⚡`, X + 40, CHAO + J.y - 138, '#ffd75a');
+        }
+        const levelMult = Math.min(2.1, 1 + (G.nivel - 1) * 0.14);
+        const maxSpeed = W * 0.85 * levelMult;
+        const accel = W * (0.0075 + (G.nivel - 1) * 0.0022);
+        G.v = Math.min(maxSpeed, G.v + dt * accel);
         G.pontos += dt * 10 * (J.turbo > 0 ? 2 : 1);
       }
+
+      if (G.nivelBanner > 0) G.nivelBanner = Math.max(0, G.nivelBanner - dt);
 
       const v = G.v * (J.turbo > 0 ? 1.35 : 1);
       G.x += v * dt;
@@ -819,7 +889,9 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
         o.x += (G!.acabou ? o.vx * 0.4 : o.vx) * dt - v * dt;
         if (G!.acabou) return o.x > -120;
 
-        const base = CHAO - o.y - (o.k === 'voador' ? Math.sin(o.f * 4) * 8 : 0);
+        const bobFreq = 4 + (G!.nivel - 1) * 0.9;
+        const bobAmp = 8 + Math.min(12, (G!.nivel - 1) * 2.5);
+        const base = CHAO - o.y - (o.k === 'voador' ? Math.sin(o.f * bobFreq) * bobAmp : 0);
         const l = o.x - T.w / 2;
         const r = o.x + T.w / 2;
         const tp = base - T.h;
@@ -1029,19 +1101,35 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
       });
       c.restore();
 
-      // Placar
+      // Placar + Nível
       texto(String(Math.floor(G.pontos)), 22, 54, 40, '#fff', 'left', 800);
+      const speedMult = Math.min(2.1, 1 + (G.nivel - 1) * 0.14);
+      const nivelTag = G.nivel > 1 ? `Nível ${G.nivel} • ${speedMult.toFixed(2)}x` : 'Nível 1';
+      texto(nivelTag, 23, 76, 13, G.nivel > 1 ? '#3be0ac' : '#9bc4b9', 'left', 800);
       const leader = top3Ref.current[0];
       if (leader && leader.score >= recorde) {
         const shortLeader = leader.player_name.split(' ').slice(0, 2).join(' ');
-        texto(`Top 1: ${shortLeader} (${leader.score})`, 23, 77, 15, '#ffd75a', 'left', 700);
+        texto(`Top 1: ${shortLeader} (${leader.score})`, 23, 96, 14, '#ffd75a', 'left', 700);
       } else if (recorde) {
-        texto(`Recorde ${recorde}`, 23, 77, 15, '#b9d8cf', 'left', 600);
+        texto(`Recorde ${recorde}`, 23, 96, 14, '#b9d8cf', 'left', 600);
       }
+
+      // Banner central ao subir de nível (a cada 1.000 pts)
+      if (G.nivelBanner > 0 && !G.acabou) {
+        const alpha = lim(G.nivelBanner > 2 ? (2.4 - G.nivelBanner) / 0.4 : G.nivelBanner / 0.7, 0, 1);
+        c.save();
+        c.globalAlpha = alpha;
+        const bw = Math.min(340, W * 0.6);
+        caixa(W / 2 - bw / 2, 20, bw, 40, 14, 'rgba(8, 42, 47, 0.88)');
+        texto(`⚡ NÍVEL ${G.nivel} — VELOCIDADE ${speedMult.toFixed(2)}x`, W / 2, 45, 16, '#ffd75a', 'center', 900);
+        c.restore();
+      }
+
       const clientW = raiz.clientWidth || W;
+      const rightButtonsPx = onExit ? 168 : 118;
       for (let i = 0; i < 3; i++) {
         c.globalAlpha = i < J.vidas ? 1 : 0.22;
-        em(W - (70 * W) / clientW - 26 - (2 - i) * 42, 48, 0, 0.33, capacete);
+        em(W - (rightButtonsPx * W) / clientW - 22 - (2 - i) * 42, 48, 0, 0.33, capacete);
       }
       c.globalAlpha = 1;
 
@@ -1147,6 +1235,10 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!ativo) return;
       if (e.code === 'Escape') {
+        if (isExpandedRef.current) {
+          setIsExpanded(false);
+          return;
+        }
         onExit?.();
         return;
       }
@@ -1214,30 +1306,119 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
   const currentNormName = (resolvedNameRef.current || nameInput).trim().toLowerCase();
 
   return (
-    <div className="g360m-runner-wrap">
-      <div ref={containerRef} className="g360m-runner">
-        <canvas ref={canvasRef} tabIndex={-1} aria-label="Mini game: pule com espaço, clique ou toque." />
+    <>
+      {isExpanded && !isFullscreen && (
+        <div
+          className="g360m-runner-backdrop"
+          onClick={() => setIsExpanded(false)}
+          aria-hidden="true"
+        />
+      )}
+      <div
+        ref={wrapperRef}
+        className={`g360m-runner-wrap${isExpanded && !isFullscreen ? ' is-expanded' : ''}`}
+      >
+        <div ref={containerRef} className="g360m-runner">
+          <canvas ref={canvasRef} tabIndex={-1} aria-label="Mini game: pule com espaço, clique ou toque." />
 
-        {onExit && (
-          <button
-            type="button"
-            className="g360m-x"
-            aria-label="Sair do jogo"
-            title="Voltar para a animação"
-            onClick={onExit}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="3"
-              strokeLinecap="round"
-              aria-hidden="true"
+          <div className="g360m-top-actions">
+            {!isFullscreen && (
+              <button
+                type="button"
+                className="g360m-x"
+                aria-label={isExpanded ? 'Reduzir tela do jogo' : 'Aumentar tela do jogo'}
+                title={isExpanded ? 'Reduzir tela' : 'Aumentar tela'}
+                onClick={() => setIsExpanded((prev) => !prev)}
+              >
+                {isExpanded ? (
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+                  </svg>
+                ) : (
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                  </svg>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="g360m-x"
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Deixar em tela cheia'}
+              title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              onClick={toggleFullscreen}
             >
-              <path d="M5 5l14 14M19 5L5 19" />
-            </svg>
-          </button>
-        )}
+              {isFullscreen ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                </svg>
+              )}
+            </button>
+
+            {onExit && (
+              <button
+                type="button"
+                className="g360m-x"
+                aria-label="Sair do jogo"
+                title="Voltar para a animação"
+                onClick={() => {
+                  if (document.fullscreenElement) {
+                    void document.exitFullscreen().catch(() => {});
+                  }
+                  setIsExpanded(false);
+                  onExit();
+                }}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 5l14 14M19 5L5 19" />
+                </svg>
+              </button>
+            )}
+          </div>
 
         <div className="g360m-fim" role="dialog" aria-label="Fim de jogo" hidden={!gameOverInfo}>
           <div>
@@ -1338,7 +1519,8 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
           </ol>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };
 

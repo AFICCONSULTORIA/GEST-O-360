@@ -160,6 +160,39 @@
   background: linear-gradient(180deg, #0a3038 0%, #07232a 100%);
   font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: #e8f6f0;
+  display: flex;
+  flex-direction: column;
+}
+
+.g360m-runner-wrap.is-expanded {
+  position: fixed;
+  inset: 16px;
+  z-index: 90;
+  border-radius: 24px;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.g360m-runner-wrap.is-expanded .g360m-runner,
+.g360m-runner-wrap:fullscreen .g360m-runner {
+  flex: 1;
+  aspect-ratio: auto;
+  min-height: 0;
+}
+
+.g360m-runner-wrap:fullscreen {
+  border-radius: 0;
+  border: 0;
+  width: 100vw;
+  height: 100vh;
+}
+
+.g360m-runner-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 89;
+  background: rgba(3, 18, 22, 0.82);
+  backdrop-filter: blur(6px);
 }
 
 .g360m-runner {
@@ -176,6 +209,20 @@
     #0a3038 85%,
     #07232a 100%
   );
+}
+
+.g360m-top-actions {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.g360m-top-actions .g360m-x {
+  position: static;
 }
 
 .g360m-rank-bar {
