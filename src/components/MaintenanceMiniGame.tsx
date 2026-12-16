@@ -1,8 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './MaintenanceFunnyScene.css';
+import {
+  fetchTop3MiniGameScores,
+  getSavedPlayerName,
+  submitMiniGameScore,
+  type MiniGameScoreEntry,
+} from '../services/maintenanceMiniGameService';
 
 interface MaintenanceMiniGameProps {
   onExit?: () => void;
+  playerName?: string;
+  institutionId?: string | null;
 }
 
 type ObstacleKind = 'cone' | 'maleta' | 'servidor' | 'bug' | 'voador';
@@ -99,7 +107,11 @@ function saveRecord(val: number): void {
   }
 }
 
-export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({ onExit }) => {
+export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
+  onExit,
+  playerName,
+  institutionId,
+}) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const restartBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -110,6 +122,54 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({ onExit
     score: number;
     subtitle: string;
   } | null>(null);
+
+  const [top3, setTop3] = useState<MiniGameScoreEntry[]>([]);
+  const top3Ref = useRef<MiniGameScoreEntry[]>([]);
+  const [nameInput, setNameInput] = useState<string>(() => (playerName || getSavedPlayerName()).trim());
+  const [scoreSubmitted, setScoreSubmitted] = useState<boolean>(false);
+  const [isSubmittingScore, setIsSubmittingScore] = useState<boolean>(false);
+  const resolvedNameRef = useRef<string>((playerName || getSavedPlayerName()).trim());
+
+  useEffect(() => {
+    const next = (playerName || getSavedPlayerName()).trim();
+    if (next) {
+      resolvedNameRef.current = next;
+      setNameInput(next);
+    }
+  }, [playerName]);
+
+  useEffect(() => {
+    let active = true;
+    fetchTop3MiniGameScores(institutionId).then((list) => {
+      if (!active) return;
+      setTop3(list);
+      top3Ref.current = list;
+    });
+    return () => {
+      active = false;
+    };
+  }, [institutionId]);
+
+  const handleSaveManualNameScore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!gameOverInfo || gameOverInfo.score <= 0) return;
+    const clean = nameInput.trim();
+    if (clean.length < 2) return;
+    resolvedNameRef.current = clean;
+    setIsSubmittingScore(true);
+    try {
+      const updated = await submitMiniGameScore({
+        playerName: clean,
+        score: gameOverInfo.score,
+        institutionId,
+      });
+      setTop3(updated);
+      top3Ref.current = updated;
+      setScoreSubmitted(true);
+    } finally {
+      setIsSubmittingScore(false);
+    }
+  };
 
   useEffect(() => {
     const raiz = containerRef.current;
@@ -596,12 +656,28 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({ onExit
         score: p,
         subtitle: rec ? 'pontos' : `pontos. Seu recorde é ${recorde}.`,
       });
+
+      const knownName = resolvedNameRef.current.trim();
+      if (knownName.length >= 2 && p > 0) {
+        setScoreSubmitted(true);
+        setIsSubmittingScore(true);
+        submitMiniGameScore({ playerName: knownName, score: p, institutionId })
+          .then((updated) => {
+            setTop3(updated);
+            top3Ref.current = updated;
+          })
+          .finally(() => setIsSubmittingScore(false));
+      } else {
+        setScoreSubmitted(false);
+      }
+
       window.setTimeout(() => restartBtnRef.current?.focus({ preventScroll: true }), 40);
     };
 
     const novo = () => {
       fimMostrado = false;
       setGameOverInfo(null);
+      setScoreSubmitted(false);
       G = {
         t: 0,
         v: W * 0.43,
@@ -955,7 +1031,13 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({ onExit
 
       // Placar
       texto(String(Math.floor(G.pontos)), 22, 54, 40, '#fff', 'left', 800);
-      if (recorde) texto(`Recorde ${recorde}`, 23, 77, 15, '#b9d8cf', 'left', 600);
+      const leader = top3Ref.current[0];
+      if (leader && leader.score >= recorde) {
+        const shortLeader = leader.player_name.split(' ').slice(0, 2).join(' ');
+        texto(`Top 1: ${shortLeader} (${leader.score})`, 23, 77, 15, '#ffd75a', 'left', 700);
+      } else if (recorde) {
+        texto(`Recorde ${recorde}`, 23, 77, 15, '#b9d8cf', 'left', 600);
+      }
       const clientW = raiz.clientWidth || W;
       for (let i = 0; i < 3; i++) {
         c.globalAlpha = i < J.vidas ? 1 : 0.22;
@@ -1126,7 +1208,10 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({ onExit
       document.removeEventListener('visibilitychange', handleVisibility);
       ro?.disconnect();
     };
-  }, [onExit]);
+  }, [onExit, institutionId]);
+
+  const medals = ['🥇', '🥈', '🥉'];
+  const currentNormName = (resolvedNameRef.current || nameInput).trim().toLowerCase();
 
   return (
     <div ref={containerRef} className="g360m-runner">
@@ -1158,6 +1243,58 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({ onExit
           <h2>{gameOverInfo?.title || ''}</h2>
           <strong>{gameOverInfo?.score ?? 0}</strong>
           <p>{gameOverInfo?.subtitle || ''}</p>
+
+          {/* Campo rápido de nome caso o visitante ainda não esteja identificado */}
+          {gameOverInfo && gameOverInfo.score > 0 && !scoreSubmitted && (
+            <form onSubmit={handleSaveManualNameScore} className="g360m-name-form">
+              <input
+                type="text"
+                maxLength={40}
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                placeholder="Digite seu nome para o Top 3..."
+                aria-label="Seu nome para o ranking"
+              />
+              <button type="submit" disabled={isSubmittingScore || nameInput.trim().length < 2}>
+                {isSubmittingScore ? '...' : 'Salvar'}
+              </button>
+            </form>
+          )}
+
+          {/* Ranking Top 3 */}
+          <div className="g360m-rank">
+            <div className="g360m-rank-title">
+              <span>🏆 Ranking Top 3</span>
+              {isSubmittingScore && <span style={{ opacity: 0.7 }}>Atualizando...</span>}
+            </div>
+            {top3.length === 0 ? (
+              <div style={{ fontSize: 12, color: '#9bc4b9', padding: '4px 2px' }}>
+                Seja o primeiro a entrar no pódio!
+              </div>
+            ) : (
+              <ol className="g360m-rank-list">
+                {top3.slice(0, 3).map((entry, idx) => {
+                  const isMe =
+                    currentNormName !== '' &&
+                    entry.player_name.trim().toLowerCase() === currentNormName &&
+                    entry.score === gameOverInfo?.score;
+                  return (
+                    <li
+                      key={entry.id || `${entry.player_name}-${idx}`}
+                      className={`g360m-rank-item${isMe ? ' is-me' : ''}`}
+                    >
+                      <span className="g360m-rank-name">
+                        <span>{medals[idx] || `${idx + 1}º`}</span>
+                        <span>{entry.player_name}</span>
+                      </span>
+                      <span className="g360m-rank-score">{entry.score.toLocaleString('pt-BR')} pts</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+
           <div className="g360m-botoes">
             <button
               ref={restartBtnRef}

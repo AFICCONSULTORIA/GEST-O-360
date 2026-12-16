@@ -111,8 +111,12 @@ import { DEMO_USER, DEMO_INSTITUTION } from './lib/demoData';
 import { isInstitutionModuleActive, withInstitutionQuery } from './lib/institutionModules';
 import {
   fetchActiveModuleMaintenance,
+  fetchGlobalMaintenanceStatus,
+  getGlobalMaintenance,
   getManagedTabLabel,
   getMaintenanceForView,
+  GLOBAL_MAINTENANCE_MODULE_ID,
+  isMaintenanceActiveForInstitution,
   SYSTEM_MANAGED_TABS,
 } from './services/moduleMaintenanceService';
 
@@ -433,6 +437,29 @@ export default function App() {
   }, []);
 
   const [moduleMaintenanceMap, setModuleMaintenanceMap] = React.useState<Record<string, ModuleMaintenanceConfig>>({});
+  const [publicGlobalMaintenance, setPublicGlobalMaintenance] = React.useState<ModuleMaintenanceConfig | null>(null);
+  const [showAdminLoginDuringMaintenance, setShowAdminLoginDuringMaintenance] = React.useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('admin') === '1';
+  });
+
+  // Verifica manutenção geral pública (mesmo antes do login) para bloquear acesso imediato
+  React.useEffect(() => {
+    let mounted = true;
+    const checkGlobal = async () => {
+      const globalCfg = await fetchGlobalMaintenanceStatus();
+      if (mounted) {
+        setPublicGlobalMaintenance(globalCfg);
+      }
+    };
+    checkGlobal();
+
+    const intervalId = window.setInterval(checkGlobal, 30000);
+    return () => {
+      mounted = false;
+      window.clearInterval(intervalId);
+    };
+  }, [isAuthenticated]);
 
   React.useEffect(() => {
     if (!isAuthenticated) {
@@ -449,6 +476,7 @@ export default function App() {
         next[item.module_id] = item;
       }
       setModuleMaintenanceMap(next);
+      setPublicGlobalMaintenance(next[GLOBAL_MAINTENANCE_MODULE_ID] || null);
     };
 
     loadMaintenance();
@@ -480,9 +508,18 @@ export default function App() {
     return map;
   }, [moduleMaintenanceMap, currentInstitution?.id]);
 
+  const globalMaintenanceActive = React.useMemo(() => {
+    const fromAuth = getGlobalMaintenance(moduleMaintenanceMap, currentInstitution?.id);
+    if (fromAuth) return fromAuth;
+    if (isMaintenanceActiveForInstitution(publicGlobalMaintenance || undefined, currentInstitution?.id)) {
+      return publicGlobalMaintenance;
+    }
+    return null;
+  }, [moduleMaintenanceMap, publicGlobalMaintenance, currentInstitution?.id]);
+
   const activeViewMaintenance = React.useMemo(
-    () => getMaintenanceForView(moduleMaintenanceMap, activeView, currentInstitution?.id),
-    [moduleMaintenanceMap, activeView, currentInstitution?.id]
+    () => getMaintenanceForView(moduleMaintenanceMap, activeView, currentInstitution?.id) || globalMaintenanceActive,
+    [moduleMaintenanceMap, activeView, currentInstitution?.id, globalMaintenanceActive]
   );
 
   const isSuperAdminBypassingMaintenance = Boolean(
@@ -491,6 +528,11 @@ export default function App() {
 
   const shouldBlockActiveViewForMaintenance = Boolean(
     activeViewMaintenance && !isSuperAdminBypassingMaintenance
+  );
+
+  const shouldBlockWholeAppForGlobalMaintenance = Boolean(
+    globalMaintenanceActive &&
+      !(currentUser?.role === 'Super Admin' && globalMaintenanceActive.allow_super_admin_bypass)
   );
 
   React.useEffect(() => {
@@ -1408,6 +1450,25 @@ export default function App() {
   }
 
   if (!isAuthenticated) {
+    if (globalMaintenanceActive && !showAdminLoginDuringMaintenance) {
+      return (
+        <div className={darkMode ? 'dark' : ''}>
+          <div className="min-h-dvh bg-[#0a2d33] p-4 sm:p-6 flex items-center justify-center">
+            <ModuleMaintenanceScreen
+              moduleLabel="Sistema Completo"
+              config={globalMaintenanceActive}
+              onGoHome={() => window.location.reload()}
+              primaryActionLabel="Verificar se já voltou"
+              showSupportAction={false}
+              onAdminAccess={() => setShowAdminLoginDuringMaintenance(true)}
+              institutionId={currentInstitution?.id}
+            />
+          </div>
+          <ToastContainer />
+        </div>
+      );
+    }
+
     return (
       <Login
         onLogin={() => {
@@ -1474,6 +1535,25 @@ export default function App() {
       await supabase.from('controls').delete().eq('id', id).then(({ error }) => { if (error) console.error(error) });
     }
   };
+
+  if (shouldBlockWholeAppForGlobalMaintenance && globalMaintenanceActive) {
+    return (
+      <div className={darkMode ? 'dark' : ''}>
+        <div className="min-h-dvh bg-[#0a2d33] p-4 sm:p-6 flex items-center justify-center">
+          <ModuleMaintenanceScreen
+            moduleLabel="Sistema Completo"
+            config={globalMaintenanceActive}
+            onGoHome={handleLogout}
+            primaryActionLabel="Sair da Conta"
+            showSupportAction={false}
+            playerName={currentUser?.name}
+            institutionId={currentInstitution?.id}
+          />
+        </div>
+        <ToastContainer />
+      </div>
+    );
+  }
 
   return (
     <div className={darkMode ? 'dark' : ''}>
@@ -1661,7 +1741,12 @@ export default function App() {
                       <div className="mb-4 px-4 py-3 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300/80 dark:border-amber-500/30 flex items-center gap-3 text-xs text-amber-900 dark:text-amber-200 print:hidden">
                         <Wrench className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                         <span>
-                          <strong>Modo Manutenção Ativo nesta aba:</strong> os servidores estão vendo o aviso de manutenção. Você tem acesso liberado por ser Super Admin.
+                          <strong>
+                            {activeViewMaintenance.module_id === GLOBAL_MAINTENANCE_MODULE_ID
+                              ? 'Manutenção Geral do Sistema Ativa:'
+                              : 'Modo Manutenção Ativo nesta aba:'}
+                          </strong>{' '}
+                          os servidores estão vendo o aviso de manutenção. Você tem acesso liberado por ser Super Admin.
                         </span>
                       </div>
                     )}
@@ -1675,6 +1760,8 @@ export default function App() {
                           activeView !== 'support' &&
                           !getMaintenanceForView(moduleMaintenanceMap, 'support', currentInstitution?.id)
                         }
+                        playerName={currentUser?.name}
+                        institutionId={currentInstitution?.id}
                       />
                     ) : !canAccessView(currentUser, currentInstitution, activeView) && SYSTEM_MANAGED_TABS.some((t) => t.id === activeView) ? (
                       <SystemErrorPage

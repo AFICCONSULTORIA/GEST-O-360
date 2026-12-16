@@ -1,16 +1,20 @@
 import type { LucideIcon } from 'lucide-react';
-import { FileCheck, HeartPulse, Home, LifeBuoy, Settings } from 'lucide-react';
+import { FileCheck, Globe, HeartPulse, Home, LifeBuoy, Settings } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { NAVBAR_CATEGORIES } from '../lib/mockData';
-import type { AdminUser, ModuleMaintenanceConfig, View } from '../types';
+import type { AdminUser, ModuleMaintenanceConfig, ModuleMaintenanceId, View } from '../types';
 import { logPlatformAction } from './platformAdminService';
 
+export const GLOBAL_MAINTENANCE_MODULE_ID = '__all__' as const;
 export const DEFAULT_MAINTENANCE_TITLE = 'Módulo em Manutenção';
 export const DEFAULT_MAINTENANCE_MESSAGE =
   'Estamos realizando melhorias e ajustes técnicos nesta funcionalidade. Em breve ela estará disponível novamente.';
+export const DEFAULT_GLOBAL_MAINTENANCE_TITLE = 'Sistema em Manutenção Geral';
+export const DEFAULT_GLOBAL_MAINTENANCE_MESSAGE =
+  'Estamos realizando uma atualização geral no Gestão 360 para melhorar o desempenho e a segurança. Em breve o acesso estará normalizado.';
 
-export interface ManagedSystemTab {
-  id: View;
+export interface ManagedSystemTab<T extends ModuleMaintenanceId = ModuleMaintenanceId> {
+  id: T;
   label: string;
   categoryId: string;
   categoryLabel: string;
@@ -18,7 +22,16 @@ export interface ManagedSystemTab {
   isCore?: boolean;
 }
 
-const EXTRA_SYSTEM_TABS: ManagedSystemTab[] = [
+export const GLOBAL_MAINTENANCE_TAB: ManagedSystemTab<typeof GLOBAL_MAINTENANCE_MODULE_ID> = {
+  id: GLOBAL_MAINTENANCE_MODULE_ID,
+  label: 'Sistema Completo (Todas as Abas e Acesso)',
+  categoryId: 'sistema',
+  categoryLabel: 'Manutenção Geral',
+  icon: Globe,
+  isCore: true,
+};
+
+const EXTRA_SYSTEM_TABS: ManagedSystemTab<View>[] = [
   {
     id: 'consultorio_medico',
     label: 'Saúde: Consultório Médico (PEP)',
@@ -59,9 +72,9 @@ const EXTRA_SYSTEM_TABS: ManagedSystemTab[] = [
   },
 ];
 
-export const SYSTEM_MANAGED_TABS: ManagedSystemTab[] = (() => {
+export const SYSTEM_MANAGED_TABS: ManagedSystemTab<View>[] = (() => {
   const seen = new Set<string>();
-  const list: ManagedSystemTab[] = [];
+  const list: ManagedSystemTab<View>[] = [];
 
   for (const category of NAVBAR_CATEGORIES) {
     for (const item of category.items) {
@@ -87,7 +100,10 @@ export const SYSTEM_MANAGED_TABS: ManagedSystemTab[] = (() => {
   return list;
 })();
 
-export function getManagedTabLabel(moduleId: View): string {
+export function getManagedTabLabel(moduleId: ModuleMaintenanceId): string {
+  if (moduleId === GLOBAL_MAINTENANCE_MODULE_ID) {
+    return GLOBAL_MAINTENANCE_TAB.label;
+  }
   return SYSTEM_MANAGED_TABS.find((t) => t.id === moduleId)?.label || moduleId;
 }
 
@@ -108,11 +124,27 @@ export function isMaintenanceActiveForInstitution(
   return config.target_institutions.includes(institutionId);
 }
 
+export function getGlobalMaintenance(
+  configsByModule: Record<string, ModuleMaintenanceConfig>,
+  institutionId?: string | null
+): ModuleMaintenanceConfig | null {
+  const globalCfg = configsByModule[GLOBAL_MAINTENANCE_MODULE_ID];
+  if (isMaintenanceActiveForInstitution(globalCfg, institutionId)) {
+    return globalCfg;
+  }
+  return null;
+}
+
 export function getMaintenanceForView(
   configsByModule: Record<string, ModuleMaintenanceConfig>,
   view: View,
   institutionId?: string | null
 ): ModuleMaintenanceConfig | null {
+  const globalCfg = getGlobalMaintenance(configsByModule, institutionId);
+  if (globalCfg) {
+    return globalCfg;
+  }
+
   const direct = configsByModule[view];
   if (isMaintenanceActiveForInstitution(direct, institutionId)) {
     return direct;
@@ -127,6 +159,34 @@ export function getMaintenanceForView(
   }
 
   return null;
+}
+
+/**
+ * Consulta pública (funciona para anon e authenticated) do status de Manutenção Geral (__all__).
+ * Utilizada antes mesmo da tela de login para exibir o aviso imediatamente ao tentar acessar o sistema.
+ */
+export async function fetchGlobalMaintenanceStatus(): Promise<ModuleMaintenanceConfig | null> {
+  try {
+    const { data, error } = await supabase.rpc('get_global_maintenance_status');
+    if (error || !data) {
+      return null;
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.is_under_maintenance) {
+      return null;
+    }
+    return {
+      module_id: GLOBAL_MAINTENANCE_MODULE_ID,
+      is_under_maintenance: true,
+      title: String(row.title || DEFAULT_GLOBAL_MAINTENANCE_TITLE),
+      message: String(row.message || DEFAULT_GLOBAL_MAINTENANCE_MESSAGE),
+      estimated_return: row.estimated_return ? String(row.estimated_return) : null,
+      target_institutions: Array.isArray(row.target_institutions) ? row.target_institutions : [],
+      allow_super_admin_bypass: true,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchAllModuleMaintenance(): Promise<{
@@ -167,7 +227,7 @@ export async function fetchActiveModuleMaintenance(): Promise<ModuleMaintenanceC
 
 export async function saveModuleMaintenance(
   input: {
-    module_id: View;
+    module_id: ModuleMaintenanceId;
     is_under_maintenance: boolean;
     title: string;
     message: string;
@@ -178,11 +238,12 @@ export async function saveModuleMaintenance(
   actor?: AdminUser | null
 ): Promise<{ success: boolean; data?: ModuleMaintenanceConfig; error?: string }> {
   try {
+    const isGlobal = input.module_id === GLOBAL_MAINTENANCE_MODULE_ID;
     const payload = {
       module_id: input.module_id,
       is_under_maintenance: input.is_under_maintenance,
-      title: input.title.trim() || DEFAULT_MAINTENANCE_TITLE,
-      message: input.message.trim() || DEFAULT_MAINTENANCE_MESSAGE,
+      title: input.title.trim() || (isGlobal ? DEFAULT_GLOBAL_MAINTENANCE_TITLE : DEFAULT_MAINTENANCE_TITLE),
+      message: input.message.trim() || (isGlobal ? DEFAULT_GLOBAL_MAINTENANCE_MESSAGE : DEFAULT_MAINTENANCE_MESSAGE),
       estimated_return: input.estimated_return || null,
       target_institutions: input.target_institutions || [],
       allow_super_admin_bypass: input.allow_super_admin_bypass ?? true,
@@ -223,7 +284,7 @@ export async function saveModuleMaintenance(
 }
 
 export async function disableAllModuleMaintenance(
-  moduleIds: View[],
+  moduleIds: ModuleMaintenanceId[],
   actor?: AdminUser | null
 ): Promise<{ success: boolean; error?: string }> {
   if (moduleIds.length === 0) return { success: true };

@@ -395,8 +395,10 @@ export interface PlatformAnnouncement {
   updated_at?: string;
 }
 
+export type ModuleMaintenanceId = View | '__all__';
+
 export interface ModuleMaintenanceConfig {
-  module_id: View;
+  module_id: ModuleMaintenanceId;
   is_under_maintenance: boolean;
   title: string;
   message: string;

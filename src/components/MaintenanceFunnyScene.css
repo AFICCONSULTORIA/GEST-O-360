@@ -232,12 +232,129 @@
   background: #0b333a;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 22px;
-  padding: 24px 28px;
+  padding: 20px 24px;
   text-align: center;
-  max-width: 400px;
+  max-width: 420px;
   width: 100%;
+  max-height: 92%;
+  overflow-y: auto;
   box-sizing: border-box;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+}
+
+.g360m-rank {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(5, 34, 42, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: left;
+}
+
+.g360m-rank-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #ffd75a;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.g360m-rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.g360m-rank-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 13px;
+}
+
+.g360m-rank-item.is-me {
+  background: rgba(255, 185, 10, 0.18);
+  border: 1px solid rgba(255, 185, 10, 0.45);
+}
+
+.g360m-rank-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 700;
+  color: #e8f6f0;
+}
+
+.g360m-rank-name span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.g360m-rank-score {
+  font-weight: 800;
+  color: #ffb90a;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.g360m-name-form {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+
+.g360m-name-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(5, 34, 42, 0.8);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+
+.g360m-name-form input:focus {
+  border-color: #ffb90a;
+}
+
+.g360m-name-form button {
+  appearance: none;
+  border: 0;
+  border-radius: 11px;
+  padding: 0 14px;
+  background: #1cc08b;
+  color: #07232a;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.g360m-name-form button:hover {
+  background: #28d99e;
+}
+
+.g360m-name-form button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .g360m-fim h2 {

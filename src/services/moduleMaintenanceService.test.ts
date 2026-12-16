@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   getManagedTabLabel,
   getMaintenanceForView,
+  GLOBAL_MAINTENANCE_MODULE_ID,
   isMaintenanceActiveForInstitution,
   SYSTEM_MANAGED_TABS,
 } from './moduleMaintenanceService';
@@ -50,5 +51,18 @@ describe('moduleMaintenanceService', () => {
     const saudeCfg = makeConfig({ module_id: 'saude', title: 'Saúde em atualização' });
     const resolved = getMaintenanceForView({ saude: saudeCfg }, 'consultorio_medico', 'inst_1');
     expect(resolved?.title).toBe('Saúde em atualização');
+  });
+
+  it('bloqueia qualquer aba quando a manutenção geral (__all__) está ativa', () => {
+    const globalCfg = makeConfig({
+      module_id: GLOBAL_MAINTENANCE_MODULE_ID,
+      title: 'Sistema em Manutenção Geral',
+    });
+    expect(getMaintenanceForView({ [GLOBAL_MAINTENANCE_MODULE_ID]: globalCfg }, 'home', 'inst_1')?.title).toBe(
+      'Sistema em Manutenção Geral'
+    );
+    expect(getMaintenanceForView({ [GLOBAL_MAINTENANCE_MODULE_ID]: globalCfg }, 'financas', 'inst_2')?.title).toBe(
+      'Sistema em Manutenção Geral'
+    );
   });
 });

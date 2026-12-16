@@ -9,14 +9,19 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  ShieldAlert,
   Wrench,
 } from 'lucide-react';
-import type { AdminUser, Institution, ModuleMaintenanceConfig, View } from '../../types';
+import type { AdminUser, Institution, ModuleMaintenanceConfig, ModuleMaintenanceId } from '../../types';
 import {
+  DEFAULT_GLOBAL_MAINTENANCE_MESSAGE,
+  DEFAULT_GLOBAL_MAINTENANCE_TITLE,
   DEFAULT_MAINTENANCE_MESSAGE,
   DEFAULT_MAINTENANCE_TITLE,
   disableAllModuleMaintenance,
   fetchAllModuleMaintenance,
+  GLOBAL_MAINTENANCE_MODULE_ID,
+  GLOBAL_MAINTENANCE_TAB,
   saveModuleMaintenance,
   SYSTEM_MANAGED_TABS,
   type ManagedSystemTab,
@@ -88,6 +93,9 @@ export const SaaSControlCenterMaintenance: React.FC<SaaSControlCenterMaintenance
     loadConfigs();
   }, []);
 
+  const globalConfig = configsByModule[GLOBAL_MAINTENANCE_MODULE_ID];
+  const isGlobalMaintenanceActive = Boolean(globalConfig?.is_under_maintenance);
+
   const activeMaintenanceIds = useMemo(() => {
     return SYSTEM_MANAGED_TABS.filter((tab) => configsByModule[tab.id]?.is_under_maintenance).map(
       (tab) => tab.id
@@ -95,8 +103,8 @@ export const SaaSControlCenterMaintenance: React.FC<SaaSControlCenterMaintenance
   }, [configsByModule]);
 
   useEffect(() => {
-    onActiveCountChange?.(activeMaintenanceIds.length);
-  }, [activeMaintenanceIds.length, onActiveCountChange]);
+    onActiveCountChange?.(isGlobalMaintenanceActive ? SYSTEM_MANAGED_TABS.length : activeMaintenanceIds.length);
+  }, [activeMaintenanceIds.length, isGlobalMaintenanceActive, onActiveCountChange]);
 
   const categories = useMemo(() => {
     const map = new Map<string, string>();
@@ -126,15 +134,48 @@ export const SaaSControlCenterMaintenance: React.FC<SaaSControlCenterMaintenance
 
   const openConfigModal = (tab: ManagedSystemTab) => {
     const existing = configsByModule[tab.id];
+    const isGlobal = tab.id === GLOBAL_MAINTENANCE_MODULE_ID;
     setEditingTab(tab);
     setFormState({
       is_under_maintenance: existing ? existing.is_under_maintenance : true,
-      title: existing?.title || DEFAULT_MAINTENANCE_TITLE,
-      message: existing?.message || DEFAULT_MAINTENANCE_MESSAGE,
+      title: existing?.title || (isGlobal ? DEFAULT_GLOBAL_MAINTENANCE_TITLE : DEFAULT_MAINTENANCE_TITLE),
+      message: existing?.message || (isGlobal ? DEFAULT_GLOBAL_MAINTENANCE_MESSAGE : DEFAULT_MAINTENANCE_MESSAGE),
       estimated_return: toDatetimeLocalValue(existing?.estimated_return),
       target_institutions: existing?.target_institutions || [],
       allow_super_admin_bypass: existing?.allow_super_admin_bypass ?? true,
     });
+  };
+
+  const handleToggleGlobalMaintenance = async () => {
+    const nextState = !isGlobalMaintenanceActive;
+    setSavingModuleId(GLOBAL_MAINTENANCE_MODULE_ID);
+
+    const res = await saveModuleMaintenance(
+      {
+        module_id: GLOBAL_MAINTENANCE_MODULE_ID,
+        is_under_maintenance: nextState,
+        title: globalConfig?.title || DEFAULT_GLOBAL_MAINTENANCE_TITLE,
+        message: globalConfig?.message || DEFAULT_GLOBAL_MAINTENANCE_MESSAGE,
+        estimated_return: globalConfig?.estimated_return || null,
+        target_institutions: globalConfig?.target_institutions || [],
+        allow_super_admin_bypass: globalConfig?.allow_super_admin_bypass ?? true,
+      },
+      currentUser
+    );
+
+    setSavingModuleId(null);
+
+    if (res.success && res.data) {
+      setConfigsByModule((prev) => ({ ...prev, [GLOBAL_MAINTENANCE_MODULE_ID]: res.data! }));
+      showToast(
+        nextState
+          ? 'Manutenção Geral ATIVADA! Quem tentar acessar o sistema já verá o aviso de manutenção.'
+          : 'Manutenção Geral desativada. O acesso ao sistema foi liberado.',
+        nextState ? 'warning' : 'success'
+      );
+    } else {
+      showToast('Erro ao atualizar manutenção geral: ' + (res.error || 'Erro desconhecido'), 'error');
+    }
   };
 
   const handleQuickToggle = async (tab: ManagedSystemTab) => {
@@ -209,29 +250,33 @@ export const SaaSControlCenterMaintenance: React.FC<SaaSControlCenterMaintenance
   };
 
   const handleReleaseAll = async () => {
-    if (activeMaintenanceIds.length === 0) return;
+    const idsToRelease: ModuleMaintenanceId[] = [
+      ...activeMaintenanceIds,
+      ...(isGlobalMaintenanceActive ? [GLOBAL_MAINTENANCE_MODULE_ID] : []),
+    ];
+    if (idsToRelease.length === 0) return;
     setIsReleasingAll(true);
-    const res = await disableAllModuleMaintenance(activeMaintenanceIds as View[], currentUser);
+    const res = await disableAllModuleMaintenance(idsToRelease, currentUser);
     setIsReleasingAll(false);
 
     if (res.success) {
       setConfigsByModule((prev) => {
         const next = { ...prev };
-        for (const id of activeMaintenanceIds) {
+        for (const id of idsToRelease) {
           if (next[id]) {
             next[id] = { ...next[id], is_under_maintenance: false };
           }
         }
         return next;
       });
-      showToast('Todas as abas foram liberadas para acesso normal.', 'success');
+      showToast('Sistema geral e todas as abas foram liberados para acesso normal.', 'success');
     } else {
       showToast('Erro ao liberar abas: ' + (res.error || 'Erro desconhecido'), 'error');
     }
   };
 
   const totalTabs = SYSTEM_MANAGED_TABS.length;
-  const maintenanceCount = activeMaintenanceIds.length;
+  const maintenanceCount = isGlobalMaintenanceActive ? totalTabs : activeMaintenanceIds.length;
   const operationalCount = totalTabs - maintenanceCount;
 
   return (
@@ -276,7 +321,18 @@ export const SaaSControlCenterMaintenance: React.FC<SaaSControlCenterMaintenance
             </button>
           </div>
 
-          {viewMode === 'manage' && maintenanceCount > 0 && (
+          {viewMode === 'manage' && !isGlobalMaintenanceActive && (
+            <button
+              type="button"
+              onClick={handleToggleGlobalMaintenance}
+              disabled={savingModuleId === GLOBAL_MAINTENANCE_MODULE_ID}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-2 transition disabled:opacity-50 cursor-pointer shadow-sm"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              {savingModuleId === GLOBAL_MAINTENANCE_MODULE_ID ? 'Ativando...' : 'Deixar Tudo em Manutenção'}
+            </button>
+          )}
+          {viewMode === 'manage' && (maintenanceCount > 0 || isGlobalMaintenanceActive) && (
             <button
               type="button"
               onClick={handleReleaseAll}
@@ -284,7 +340,11 @@ export const SaaSControlCenterMaintenance: React.FC<SaaSControlCenterMaintenance
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition disabled:opacity-50 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
-              {isReleasingAll ? 'Liberando...' : `Liberar Todas (${maintenanceCount})`}
+              {isReleasingAll
+                ? 'Liberando...'
+                : isGlobalMaintenanceActive
+                ? 'Liberar Sistema Completo'
+                : `Liberar Todas (${maintenanceCount})`}
             </button>
           )}
           {viewMode === 'manage' && (
@@ -305,6 +365,80 @@ export const SaaSControlCenterMaintenance: React.FC<SaaSControlCenterMaintenance
         <SaaSControlCenterSystemScreensPreview />
       ) : (
       <>
+
+      {/* Banner de Manutenção Geral do Sistema */}
+      <div
+        className={`rounded-2xl border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition ${
+          isGlobalMaintenanceActive
+            ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-500/40 ring-1 ring-rose-500/20'
+            : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800'
+        }`}
+      >
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+              isGlobalMaintenanceActive
+                ? 'bg-rose-600 text-white shadow-sm'
+                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+            }`}
+          >
+            <ShieldAlert className={`w-5 h-5 ${isGlobalMaintenanceActive ? 'animate-pulse' : ''}`} />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-sm font-black text-neutral-900 dark:text-white">
+                Manutenção Geral do Sistema (Acesso Total)
+              </h4>
+              {isGlobalMaintenanceActive ? (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-600 text-white">
+                  Tudo em Manutenção
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                  Acesso Normal
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1">
+              {isGlobalMaintenanceActive
+                ? 'O sistema inteiro está bloqueado. Qualquer pessoa que tentar acessar já vê a tela de manutenção com o técnico animado e o mini-game (Super Admins continuam com acesso liberado).'
+                : 'Com um clique, bloqueie o acesso ao sistema inteiro: quem abrir o endereço já verá automaticamente o aviso de manutenção antes mesmo do login.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <button
+            type="button"
+            onClick={() => openConfigModal(GLOBAL_MAINTENANCE_TAB)}
+            className="px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-amber-500 hover:text-neutral-950 text-neutral-700 dark:text-neutral-200 text-xs font-bold transition cursor-pointer"
+          >
+            Configurar Aviso Geral
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleGlobalMaintenance}
+            disabled={savingModuleId === GLOBAL_MAINTENANCE_MODULE_ID}
+            className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer ${
+              isGlobalMaintenanceActive
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                : 'bg-rose-600 hover:bg-rose-700 text-white'
+            }`}
+          >
+            {isGlobalMaintenanceActive ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                {savingModuleId === GLOBAL_MAINTENANCE_MODULE_ID ? 'Liberando...' : 'Desativar Manutenção Geral'}
+              </>
+            ) : (
+              <>
+                <ShieldAlert className="w-4 h-4" />
+                {savingModuleId === GLOBAL_MAINTENANCE_MODULE_ID ? 'Ativando...' : 'Deixar Tudo em Manutenção'}
+              </>
+            )}
+          </button>
+        </div>
+      </div>
 
       {/* Cards de Resumo */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

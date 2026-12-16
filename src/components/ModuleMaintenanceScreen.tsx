@@ -10,8 +10,12 @@ interface ModuleMaintenanceScreenProps {
   moduleLabel: string;
   config: Pick<ModuleMaintenanceConfig, 'title' | 'message' | 'estimated_return'>;
   onGoHome?: () => void;
+  primaryActionLabel?: string;
   onOpenSupport?: () => void;
   showSupportAction?: boolean;
+  onAdminAccess?: () => void;
+  playerName?: string;
+  institutionId?: string | null;
   compact?: boolean;
 }
 
@@ -38,8 +42,12 @@ export const ModuleMaintenanceScreen: React.FC<ModuleMaintenanceScreenProps> = (
   moduleLabel,
   config,
   onGoHome,
+  primaryActionLabel,
   onOpenSupport,
   showSupportAction = true,
+  onAdminAccess,
+  playerName,
+  institutionId,
   compact = false,
 }) => {
   const formattedReturn = formatEstimatedReturn(config.estimated_return);
@@ -127,7 +135,11 @@ export const ModuleMaintenanceScreen: React.FC<ModuleMaintenanceScreenProps> = (
               {leftTab === 'scene' ? (
                 <MaintenanceFunnyScene onPlayGame={() => setLeftTab('game')} />
               ) : (
-                <MaintenanceMiniGame onExit={() => setLeftTab('scene')} />
+                <MaintenanceMiniGame
+                  onExit={() => setLeftTab('scene')}
+                  playerName={playerName}
+                  institutionId={institutionId}
+                />
               )}
             </div>
 
@@ -203,7 +215,7 @@ export const ModuleMaintenanceScreen: React.FC<ModuleMaintenanceScreenProps> = (
                       className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-neutral-950 font-black text-xs sm:text-sm shadow-lg shadow-amber-500/25 transition cursor-pointer"
                     >
                       <ArrowLeft className="w-4 h-4" />
-                      Voltar ao Início
+                      {primaryActionLabel || 'Voltar ao Início'}
                     </button>
                   )}
                   {showSupportAction && onOpenSupport && (
@@ -216,6 +228,19 @@ export const ModuleMaintenanceScreen: React.FC<ModuleMaintenanceScreenProps> = (
                       Falar com o Suporte
                     </button>
                   )}
+                </div>
+              )}
+
+              {onAdminAccess && (
+                <div className="mt-5 pt-4 border-t border-slate-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-neutral-500">
+                  <span>Equipe técnica ou administrador?</span>
+                  <button
+                    type="button"
+                    onClick={onAdminAccess}
+                    className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    Acesso Administrativo
+                  </button>
                 </div>
               )}
             </div>
