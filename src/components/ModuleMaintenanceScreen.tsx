@@ -124,7 +124,11 @@ export const ModuleMaintenanceScreen: React.FC<ModuleMaintenanceScreenProps> = (
             </div>
 
             <div className="w-full shadow-2xl rounded-[28px]">
-              {leftTab === 'scene' ? <MaintenanceFunnyScene /> : <MaintenanceMiniGame />}
+              {leftTab === 'scene' ? (
+                <MaintenanceFunnyScene onPlayGame={() => setLeftTab('game')} />
+              ) : (
+                <MaintenanceMiniGame onExit={() => setLeftTab('scene')} />
+              )}
             </div>
 
             <div className="mt-4 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-black/25 backdrop-blur-md border border-white/15 text-emerald-50 text-xs font-bold tracking-wide">

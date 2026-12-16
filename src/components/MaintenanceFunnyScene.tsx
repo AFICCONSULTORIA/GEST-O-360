@@ -3,6 +3,7 @@ import './MaintenanceFunnyScene.css';
 
 interface MaintenanceFunnySceneProps {
   compact?: boolean;
+  onPlayGame?: () => void;
 }
 
 type FraseKey = 'trabalho' | 'pancada' | 'suspense' | 'queda' | 'cafe' | 'turbo';
@@ -58,7 +59,10 @@ interface CanecaState {
   de?: [number, number];
 }
 
-export const MaintenanceFunnyScene: React.FC<MaintenanceFunnySceneProps> = ({ compact = false }) => {
+export const MaintenanceFunnyScene: React.FC<MaintenanceFunnySceneProps> = ({
+  compact = false,
+  onPlayGame,
+}) => {
   const rootRef = useRef<HTMLElement | null>(null);
   const uid = useId().replace(/:/g, '');
 
@@ -536,8 +540,8 @@ export const MaintenanceFunnyScene: React.FC<MaintenanceFunnySceneProps> = ({ co
         phiDireto = null;
         if (t < 0.85) {
           corpo(232, 424, -11, -8);
-          maoF(238, 222, 58);
-          maoP(212, 392);
+          maoF(252, 234, 72);
+          maoP(216, 388);
           rosto({ sa: 15, sy: -11, c: -3, o: 0, l: 12, a: t > 0.3 ? 8 : 0 });
           olha(-0.8, -0.8);
           olhos = 'aberto';
@@ -546,11 +550,11 @@ export const MaintenanceFunnyScene: React.FC<MaintenanceFunnySceneProps> = ({ co
           vai('toly', -1);
           vai('mrot', t > 0.35 ? 3 : 0);
         } else if (t < 1.02) {
-          corpo(268, 372, 12, 5);
+          corpo(268, 376, 12, 5);
           M.qy.hz = 5;
           M.qx.hz = 4;
           vai('pes', -30, 5);
-          maoF(322, 208, 166, 6.5);
+          maoF(320, 214, 166, 6.5);
         } else if (t < 1.5) {
           if (uma('hit')) {
             const c = noMon(412, 170);
@@ -768,11 +772,40 @@ export const MaintenanceFunnyScene: React.FC<MaintenanceFunnySceneProps> = ({ co
       return [a[0] + (dx / d) * p - (dy / d) * h, a[1] + (dy / d) * p + (dx / d) * h];
     };
 
-    const braco = (sup: Element, ant: Element, mao: Element, a: [number, number], b: [number, number]) => {
-      const c = junta(a, b, 50, 48, 1);
-      const q: [number, number] = [mix(c[0], b[0], 0.28), mix(c[1], b[1], 0.28)];
-      sup.setAttribute('d', `M${f(a[0])} ${f(a[1])}L${f(c[0])} ${f(c[1])}L${f(q[0])} ${f(q[1])}`);
-      ant.setAttribute('d', `M${f(q[0])} ${f(q[1])}L${f(b[0])} ${f(b[1])}`);
+    const braco = (
+      sup: Element,
+      ant: Element,
+      mao: Element,
+      ombro: [number, number],
+      alvo: [number, number],
+      s = 1
+    ) => {
+      // Protração sutil do ombro em direção à mão + limite macio de alcance (evita esticar como borracha)
+      const dx0 = alvo[0] - ombro[0];
+      const dy0 = alvo[1] - ombro[1];
+      const dist0 = Math.hypot(dx0, dy0) || 1;
+      const pull = lim((dist0 - 70) / 40, 0, 1) * 5;
+      const a: [number, number] = [ombro[0] + (dx0 / dist0) * pull, ombro[1] + (dy0 / dist0) * pull];
+      const maxReach = 96;
+      const dx1 = alvo[0] - a[0];
+      const dy1 = alvo[1] - a[1];
+      const dist1 = Math.hypot(dx1, dy1) || 1;
+      const clampedDist = dist1 > maxReach ? maxReach + (dist1 - maxReach) * 0.22 : dist1;
+      const b: [number, number] = [a[0] + (dx1 / dist1) * clampedDist, a[1] + (dy1 / dist1) * clampedDist];
+
+      const c = junta(a, b, 50, 48, s);
+      const q: [number, number] = [mix(c[0], b[0], 0.32), mix(c[1], b[1], 0.32)];
+      // Curva quadrática suave no cotovelo para movimento orgânico sem dobra seca
+      const preC: [number, number] = [mix(a[0], c[0], 0.72), mix(a[1], c[1], 0.72)];
+      const antMid: [number, number] = [mix(c[0], b[0], 0.62), mix(c[1], b[1], 0.62)];
+      sup.setAttribute(
+        'd',
+        `M${f(a[0])} ${f(a[1])}L${f(preC[0])} ${f(preC[1])}Q${f(c[0])} ${f(c[1])} ${f(q[0])} ${f(q[1])}`
+      );
+      ant.setAttribute(
+        'd',
+        `M${f(q[0])} ${f(q[1])}Q${f(antMid[0])} ${f(antMid[1])} ${f(b[0])} ${f(b[1])}`
+      );
       tr(mao, b[0], b[1]);
     };
 
@@ -1322,20 +1355,27 @@ export const MaintenanceFunnyScene: React.FC<MaintenanceFunnySceneProps> = ({ co
           <div className="g360m-msg">
             <p />
           </div>
-          <button type="button" className="g360m-cafe">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 9h13v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM17 10h1.5a2.5 2.5 0 0 1 0 6H17M8 2.5v3M12.5 2.5v3" />
-            </svg>
-            Dar Café ao Técnico
-          </button>
+          <div className="g360m-botoes">
+            <button type="button" className="g360m-cafe">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 9h13v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM17 10h1.5a2.5 2.5 0 0 1 0 6H17M8 2.5v3M12.5 2.5v3" />
+              </svg>
+              Dar Café ao Técnico
+            </button>
+            {onPlayGame && (
+              <button type="button" className="g360m-sec" onClick={onPlayGame}>
+                Jogar enquanto espera
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>
