@@ -230,6 +230,7 @@ export const SuplementarFolhaModal: React.FC<SuplementarFolhaModalProps> = ({
   const [fonteFilter, setFonteFilter] = useState<string>('todas');
   const [parsingPdf, setParsingPdf] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
 
   // Picker de ficha de origem
   const [pickerContext, setPickerContext] = useState<{
@@ -241,7 +242,10 @@ export const SuplementarFolhaModal: React.FC<SuplementarFolhaModalProps> = ({
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setConfirmClearAll(false);
+      return;
+    }
     if (defaultDecreto && !decreto) setDecreto(defaultDecreto);
     if (defaultData) setDataLanc(defaultData);
   }, [isOpen, defaultDecreto, defaultData]);
@@ -358,6 +362,7 @@ export const SuplementarFolhaModal: React.FC<SuplementarFolhaModalProps> = ({
       setDocExercicio(parsed.exercicio || exercicio);
       setDocMunicipio(parsed.municipio || '');
       setFonteFilter('todas');
+      setConfirmClearAll(false);
       showToast(
         `${parsed.itens.length} ficha(s) da folha carregadas (${formatBRL(parsed.totalSuplementar)})!`,
         'success'
@@ -374,7 +379,22 @@ export const SuplementarFolhaModal: React.FC<SuplementarFolhaModalProps> = ({
     }
   };
 
+  const handleClearAllRows = () => {
+    if (!confirmClearAll) {
+      setConfirmClearAll(true);
+      return;
+    }
+    const count = rows.length;
+    setRows([]);
+    setFonteFilter('todas');
+    setDocMunicipio('');
+    setPickerContext(null);
+    setConfirmClearAll(false);
+    showToast(`${count} ficha(s) da folha removidas da lista.`, 'info');
+  };
+
   const handleAddManualRow = () => {
+    setConfirmClearAll(false);
     const hasPositiveBase = fichas.some((f) => getSaldoFicha(f) > 0);
     setRows((prev) => [
       ...prev,
@@ -757,6 +777,23 @@ export const SuplementarFolhaModal: React.FC<SuplementarFolhaModalProps> = ({
               <Plus size={14} />
               <span>Adicionar Ficha</span>
             </button>
+
+            {rows.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearAllRows}
+                onBlur={() => setConfirmClearAll(false)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                  confirmClearAll
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600 shadow-sm'
+                    : 'border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                }`}
+                title="Remover todas as fichas carregadas da lista da folha"
+              >
+                <Trash2 size={14} />
+                <span>{confirmClearAll ? `Confirmar (${rows.length})?` : 'Excluir Todos'}</span>
+              </button>
+            )}
 
             <button
               type="button"
