@@ -8,11 +8,11 @@ import {
   checkRateLimitAsync,
   resolveAllowedOrigin,
   verifySupabaseAuthHeader,
-} from './_utils/security.js';
+} from '../_utils/security.js';
 import {
   loadDecryptedInstitutionCertificate,
   resolveCallerInstitutionScope,
-} from './_utils/certVault.js';
+} from '../_utils/certVault.js';
 
 interface NodeRequest {
   method?: string;

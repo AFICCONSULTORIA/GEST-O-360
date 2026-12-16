@@ -7,9 +7,15 @@ import {
   validateXmlOfficial,
 } from "./_utils/rtcCalculatorClient.js";
 import type { RtcIntegrationMetadata } from "../src/types/rtc.js";
+import consultaNfseChaveHandler from "./_handlers/consulta-nfse-chave.js";
+import danfsePdfHandler from "./_handlers/danfse-pdf.js";
+import emitirNfseNacionalHandler from "./_handlers/emitir-nfse-nacional.js";
+import institutionCertificateHandler from "./_handlers/institution-certificate.js";
 
 interface NodeRequest {
   method?: string;
+  url?: string;
+  query?: Record<string, string | string[] | undefined>;
   headers?: Record<string, string | undefined>;
   body?: Record<string, unknown>;
   socket?: { remoteAddress?: string };
@@ -337,6 +343,22 @@ async function enrichWithOfficialRtcEngine(
 }
 
 export default async function handler(req: NodeRequest, res: NodeResponse) {
+  // Roteador consolidado para manter o projeto dentro do limite de 12 Serverless Functions na Vercel
+  const rawFn = req.query?.__fn;
+  const fnName = Array.isArray(rawFn) ? rawFn[0] : rawFn;
+  if (fnName === 'consulta-nfse-chave') {
+    return consultaNfseChaveHandler(req as never, res as never);
+  }
+  if (fnName === 'danfse-pdf') {
+    return danfsePdfHandler(req as never, res as never);
+  }
+  if (fnName === 'emitir-nfse-nacional') {
+    return emitirNfseNacionalHandler(req as never, res as never);
+  }
+  if (fnName === 'institution-certificate') {
+    return institutionCertificateHandler(req as never, res as never);
+  }
+
   const allowedOrigin = resolveAllowedOrigin(req.headers?.origin);
   res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
   res.setHeader('Vary', 'Origin');

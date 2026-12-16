@@ -35,6 +35,22 @@
   ],
   "rewrites": [
     {
+      "source": "/api/consulta-nfse-chave",
+      "destination": "/api/validate-nota?__fn=consulta-nfse-chave"
+    },
+    {
+      "source": "/api/danfse-pdf",
+      "destination": "/api/validate-nota?__fn=danfse-pdf"
+    },
+    {
+      "source": "/api/emitir-nfse-nacional",
+      "destination": "/api/validate-nota?__fn=emitir-nfse-nacional"
+    },
+    {
+      "source": "/api/institution-certificate",
+      "destination": "/api/validate-nota?__fn=institution-certificate"
+    },
+    {
       "source": "/((?!assets/|api/|.*\\.(?:js|mjs|css|map|png|jpg|jpeg|gif|svg|ico|webp|woff|woff2|ttf|eot|json|webmanifest|txt|xml|pdf)$).*)",
       "destination": "/index.html"
     }

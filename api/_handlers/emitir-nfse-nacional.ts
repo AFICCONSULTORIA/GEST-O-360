@@ -12,18 +12,18 @@ import {
   checkRateLimitAsync,
   resolveAllowedOrigin,
   verifySupabaseAuthHeader,
-} from './_utils/security.js';
+} from '../_utils/security.js';
 import {
   loadDecryptedInstitutionCertificate,
   resolveCallerInstitutionScope,
   validatePfxCertificate,
-} from './_utils/certVault.js';
+} from '../_utils/certVault.js';
 import {
   buildOfficialDpsXml,
   compressDpsToGzipBase64,
   signDpsXmlWithPfx,
   type NfseDpsInput,
-} from './_utils/nfseDpsSigner.js';
+} from '../_utils/nfseDpsSigner.js';
 
 interface NodeRequest {
   method?: string;

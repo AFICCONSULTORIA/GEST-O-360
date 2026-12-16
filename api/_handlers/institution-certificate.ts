@@ -10,14 +10,14 @@ import {
   isPayloadTooLarge,
   resolveAllowedOrigin,
   verifySupabaseAuthHeader,
-} from './_utils/security.js';
+} from '../_utils/security.js';
 import {
   deleteInstitutionCertificate,
   getInstitutionCertificateMetadata,
   resolveCallerInstitutionScope,
   upsertInstitutionCertificate,
   validatePfxCertificate,
-} from './_utils/certVault.js';
+} from '../_utils/certVault.js';
 
 interface NodeRequest {
   method?: string;
