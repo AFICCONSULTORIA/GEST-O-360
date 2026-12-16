@@ -1214,114 +1214,128 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
   const currentNormName = (resolvedNameRef.current || nameInput).trim().toLowerCase();
 
   return (
-    <div ref={containerRef} className="g360m-runner">
-      <canvas ref={canvasRef} tabIndex={-1} aria-label="Mini game: pule com espaço, clique ou toque." />
+    <div className="g360m-runner-wrap">
+      <div ref={containerRef} className="g360m-runner">
+        <canvas ref={canvasRef} tabIndex={-1} aria-label="Mini game: pule com espaço, clique ou toque." />
 
-      {onExit && (
-        <button
-          type="button"
-          className="g360m-x"
-          aria-label="Sair do jogo"
-          title="Voltar para a animação"
-          onClick={onExit}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-            aria-hidden="true"
+        {onExit && (
+          <button
+            type="button"
+            className="g360m-x"
+            aria-label="Sair do jogo"
+            title="Voltar para a animação"
+            onClick={onExit}
           >
-            <path d="M5 5l14 14M19 5L5 19" />
-          </svg>
-        </button>
-      )}
-
-      <div className="g360m-fim" role="dialog" aria-label="Fim de jogo" hidden={!gameOverInfo}>
-        <div>
-          <h2>{gameOverInfo?.title || ''}</h2>
-          <strong>{gameOverInfo?.score ?? 0}</strong>
-          <p>{gameOverInfo?.subtitle || ''}</p>
-
-          {/* Campo rápido de nome caso o visitante ainda não esteja identificado */}
-          {gameOverInfo && gameOverInfo.score > 0 && !scoreSubmitted && (
-            <form onSubmit={handleSaveManualNameScore} className="g360m-name-form">
-              <input
-                type="text"
-                maxLength={40}
-                value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
-                placeholder="Digite seu nome para o Top 3..."
-                aria-label="Seu nome para o ranking"
-              />
-              <button type="submit" disabled={isSubmittingScore || nameInput.trim().length < 2}>
-                {isSubmittingScore ? '...' : 'Salvar'}
-              </button>
-            </form>
-          )}
-
-          {/* Ranking Top 3 */}
-          <div className="g360m-rank">
-            <div className="g360m-rank-title">
-              <span>🏆 Ranking Top 3</span>
-              {isSubmittingScore && <span style={{ opacity: 0.7 }}>Atualizando...</span>}
-            </div>
-            <ol className="g360m-rank-list">
-              <li className="g360m-rank-item is-toaa">
-                <span className="g360m-rank-name">
-                  <span>👑</span>
-                  <span style={{ minWidth: 0 }}>
-                    <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#ffe394' }}>
-                      The One Above All
-                    </span>
-                    <span className="g360m-rank-sub">Administrador do Gestão 360</span>
-                  </span>
-                </span>
-                <span className="g360m-rank-score" style={{ fontSize: 16 }}>∞ pts</span>
-              </li>
-              {top3.length === 0 ? (
-                <li style={{ fontSize: 12, color: '#9bc4b9', padding: '4px 2px', textAlign: 'center' }}>
-                  Seja o primeiro mortal a entrar no Top 3!
-                </li>
-              ) : (
-                top3.slice(0, 3).map((entry, idx) => {
-                  const isMe =
-                    currentNormName !== '' &&
-                    entry.player_name.trim().toLowerCase() === currentNormName &&
-                    entry.score === gameOverInfo?.score;
-                  return (
-                    <li
-                      key={entry.id || `${entry.player_name}-${idx}`}
-                      className={`g360m-rank-item${isMe ? ' is-me' : ''}`}
-                    >
-                      <span className="g360m-rank-name">
-                        <span>{medals[idx] || `${idx + 1}º`}</span>
-                        <span>{entry.player_name}</span>
-                      </span>
-                      <span className="g360m-rank-score">{entry.score.toLocaleString('pt-BR')} pts</span>
-                    </li>
-                  );
-                })
-              )}
-            </ol>
-          </div>
-
-          <div className="g360m-botoes">
-            <button
-              ref={restartBtnRef}
-              type="button"
-              className="g360m-cafe"
-              onClick={() => restartActionRef.current?.()}
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeLinecap="round"
+              aria-hidden="true"
             >
-              Jogar de novo
-            </button>
-            {onExit && (
-              <button type="button" className="g360m-sec" onClick={onExit}>
-                Voltar
-              </button>
+              <path d="M5 5l14 14M19 5L5 19" />
+            </svg>
+          </button>
+        )}
+
+        <div className="g360m-fim" role="dialog" aria-label="Fim de jogo" hidden={!gameOverInfo}>
+          <div>
+            <h2>{gameOverInfo?.title || ''}</h2>
+            <strong>{gameOverInfo?.score ?? 0}</strong>
+            <p>{gameOverInfo?.subtitle || ''}</p>
+
+            {/* Campo rápido de nome caso o visitante ainda não esteja identificado */}
+            {gameOverInfo && gameOverInfo.score > 0 && !scoreSubmitted && (
+              <form onSubmit={handleSaveManualNameScore} className="g360m-name-form">
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="Digite seu nome para o Top 3..."
+                  aria-label="Seu nome para o ranking"
+                />
+                <button type="submit" disabled={isSubmittingScore || nameInput.trim().length < 2}>
+                  {isSubmittingScore ? '...' : 'Salvar'}
+                </button>
+              </form>
             )}
+
+            <div className="g360m-botoes">
+              <button
+                ref={restartBtnRef}
+                type="button"
+                className="g360m-cafe"
+                onClick={() => restartActionRef.current?.()}
+              >
+                Jogar de novo
+              </button>
+              {onExit && (
+                <button type="button" className="g360m-sec" onClick={onExit}>
+                  Voltar
+                </button>
+              )}
+            </div>
           </div>
+        </div>
+      </div>
+
+      {/* Ranking Top 3 sempre visível abaixo do jogo */}
+      <div className="g360m-rank-bar">
+        <div className="g360m-rank" style={{ margin: 0 }}>
+          <div className="g360m-rank-title">
+            <span>🏆 Ranking Top 3</span>
+            {isSubmittingScore && <span style={{ opacity: 0.7 }}>Atualizando...</span>}
+          </div>
+          <ol className="g360m-rank-list">
+            <li className="g360m-rank-item is-toaa">
+              <span className="g360m-rank-name">
+                <span>👑</span>
+                <span style={{ minWidth: 0 }}>
+                  <span
+                    style={{
+                      display: 'block',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      color: '#ffe394',
+                    }}
+                  >
+                    The One Above All
+                  </span>
+                  <span className="g360m-rank-sub">Administrador do Gestão 360</span>
+                </span>
+              </span>
+              <span className="g360m-rank-score" style={{ fontSize: 16 }}>
+                ∞ pts
+              </span>
+            </li>
+            {top3.length === 0 ? (
+              <li style={{ fontSize: 12, color: '#9bc4b9', padding: '4px 2px', textAlign: 'center' }}>
+                Seja o primeiro mortal a entrar no Top 3!
+              </li>
+            ) : (
+              top3.slice(0, 3).map((entry, idx) => {
+                const isMe =
+                  currentNormName !== '' &&
+                  entry.player_name.trim().toLowerCase() === currentNormName &&
+                  (gameOverInfo ? entry.score === gameOverInfo.score : true);
+                return (
+                  <li
+                    key={entry.id || `${entry.player_name}-${idx}`}
+                    className={`g360m-rank-item${isMe ? ' is-me' : ''}`}
+                  >
+                    <span className="g360m-rank-name">
+                      <span>{medals[idx] || `${idx + 1}º`}</span>
+                      <span>{entry.player_name}</span>
+                    </span>
+                    <span className="g360m-rank-score">{entry.score.toLocaleString('pt-BR')} pts</span>
+                  </li>
+                );
+              })
+            )}
+          </ol>
         </div>
       </div>
     </div>
