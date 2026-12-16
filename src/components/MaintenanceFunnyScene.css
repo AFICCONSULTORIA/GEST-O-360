@@ -1,201 +1,127 @@
 /* ============================================================================
-   Manutenção Animada Divertida ("Café do TI & Servidor Rebelde")
-   100% scoped sob .g360-maint-stage
+   Gestão 360 — Cena de Manutenção Animada (Física de Molas + IK)
    ============================================================================ */
 
-.g360-maint-stage {
+.g360m {
   position: relative;
   width: 100%;
-  min-height: 310px;
-  border-radius: 24px;
+  box-sizing: border-box;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 35%, #165e53 0%, #0e3d42 65%, #09272b 100%);
+  border-radius: 28px;
+  padding: 0 0 26px;
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #e8f6f0;
+  background: radial-gradient(
+    75% 70% at 52% 38%,
+    #1b6f5c 0%,
+    #12504e 48%,
+    #0a3038 78%,
+    #07232a 100%
+  );
   border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.g360m.is-compact {
+  border-radius: 18px;
+  padding: 0;
+}
+
+.g360m svg.g360m-cena {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.g360m-rodape {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  padding: 20px 16px 16px;
+  gap: 14px;
+  padding: 0 18px;
+}
+
+.g360m-msg {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.g360m-msg p {
+  margin: 0;
+  padding: 10px 20px;
+  border-radius: 22px;
+  background: rgba(8, 42, 47, 0.72);
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+  transition: opacity 0.2s, transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.g360m-msg p.troca {
+  opacity: 0;
+  transform: translateY(7px) scale(0.97);
+}
+
+.g360m-cafe {
+  appearance: none;
+  border: 0;
   cursor: pointer;
-  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 24px;
+  border-radius: 14px;
+  background: #ffb90a;
+  color: #14202b;
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1;
+  box-shadow: 0 4px 0 #c98500;
+  transition: transform 0.12s, box-shadow 0.12s, background 0.2s, opacity 0.2s;
 }
 
-.g360-maint-stage.is-compact {
-  min-height: 185px;
-  padding: 12px;
+.g360m-cafe:hover {
+  background: #ffc632;
 }
 
-.g360-maint-svg {
-  width: 100%;
-  max-width: 380px;
-  height: auto;
-  display: block;
-  overflow: visible;
+.g360m-cafe:active {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 #c98500;
 }
 
-.g360-maint-stage.is-compact .g360-maint-svg {
-  max-width: 220px;
+.g360m-cafe:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 4px;
 }
 
-/* Servidor tremendo */
-.g360-m-server {
-  transform-origin: 190px 150px;
-  animation: g360-m-rattle 2.2s ease-in-out infinite;
+.g360m-cafe[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+  transform: translateY(4px);
+  box-shadow: 0 0 0 #c98500;
 }
 
-.g360-maint-stage.is-turbo .g360-m-server {
-  animation: g360-m-rattle 0.45s ease-in-out infinite;
+.g360m-cafe svg {
+  width: 20px;
+  height: 20px;
 }
 
-/* Fumaça cartoon saindo do servidor */
-.g360-m-puff-1 {
-  transform-origin: 172px 72px;
-  animation: g360-m-puff 2.4s ease-out infinite 0s;
-}
-.g360-m-puff-2 {
-  transform-origin: 198px 66px;
-  animation: g360-m-puff 2.4s ease-out infinite 0.8s;
-}
-.g360-m-puff-3 {
-  transform-origin: 220px 72px;
-  animation: g360-m-puff 2.4s ease-out infinite 1.6s;
-}
-
-/* Braço do técnico balançando a chave inglesa */
-.g360-m-wrench-arm {
-  transform-origin: 96px 154px;
-  animation: g360-m-swing 1.15s ease-in-out infinite;
-}
-
-.g360-maint-stage.is-turbo .g360-m-wrench-arm {
-  animation: g360-m-swing 0.35s ease-in-out infinite;
-}
-
-/* Cabeça do técnico balançando no ritmo */
-.g360-m-tech-head {
-  transform-origin: 86px 124px;
-  animation: g360-m-nod 1.15s ease-in-out infinite;
-}
-
-.g360-maint-stage.is-turbo .g360-m-tech-head {
-  animation: g360-m-nod 0.35s ease-in-out infinite;
-}
-
-/* Engrenagens girando */
-.g360-m-gear-big {
-  transform-origin: 292px 118px;
-  animation: g360-m-spin 5s linear infinite;
-}
-
-.g360-m-gear-small {
-  transform-origin: 326px 146px;
-  animation: g360-m-spin-rev 3.2s linear infinite;
-}
-
-.g360-maint-stage.is-turbo .g360-m-gear-big {
-  animation-duration: 1.2s;
-}
-
-.g360-maint-stage.is-turbo .g360-m-gear-small {
-  animation-duration: 0.8s;
-}
-
-/* Vapor do café */
-.g360-m-steam-1 {
-  animation: g360-m-steam 2s ease-in-out infinite 0s;
-}
-.g360-m-steam-2 {
-  animation: g360-m-steam 2s ease-in-out infinite 0.6s;
-}
-.g360-m-steam-3 {
-  animation: g360-m-steam 2s ease-in-out infinite 1.2s;
-}
-
-/* LEDs piscando */
-.g360-m-led-1 {
-  animation: g360-m-blink 0.9s steps(2, end) infinite;
-}
-.g360-m-led-2 {
-  animation: g360-m-blink 1.3s steps(2, end) infinite 0.3s;
-}
-
-/* Barra de progresso que chega em 99% e volta pra 15% */
-.g360-m-progress-bar {
-  animation: g360-m-stuck99 5.5s ease-in-out infinite;
-}
-
-.g360-maint-stage.is-turbo .g360-m-progress-bar {
-  animation-duration: 2s;
-}
-
-/* Faísca da chave inglesa */
-.g360-m-clank {
-  transform-origin: 138px 158px;
-  animation: g360-m-clank-pop 1.15s ease-out infinite;
-}
-
-.g360-maint-stage.is-turbo .g360-m-clank {
-  animation-duration: 0.35s;
-}
-
-@keyframes g360-m-rattle {
-  0%, 72%, 100% { transform: translate(0, 0) rotate(0deg); }
-  76% { transform: translate(-2px, -2px) rotate(-1.2deg); }
-  80% { transform: translate(2px, 0px) rotate(1.2deg); }
-  84% { transform: translate(-2px, 1px) rotate(-1deg); }
-  88% { transform: translate(2px, -1px) rotate(0.8deg); }
-  92% { transform: translate(0, 0) rotate(0deg); }
-}
-
-@keyframes g360-m-puff {
-  0% { opacity: 0; transform: translateY(4px) scale(0.45); }
-  25% { opacity: 0.85; }
-  100% { opacity: 0; transform: translateY(-34px) scale(1.35); }
-}
-
-@keyframes g360-m-swing {
-  0%, 100% { transform: rotate(-18deg); }
-  45% { transform: rotate(24deg); }
-  60% { transform: rotate(16deg); }
-}
-
-@keyframes g360-m-nod {
-  0%, 100% { transform: rotate(-4deg); }
-  45% { transform: rotate(6deg); }
-}
-
-@keyframes g360-m-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes g360-m-spin-rev {
-  from { transform: rotate(360deg); }
-  to { transform: rotate(0deg); }
-}
-
-@keyframes g360-m-steam {
-  0% { opacity: 0; transform: translateY(4px); }
-  40% { opacity: 0.85; }
-  100% { opacity: 0; transform: translateY(-14px); }
-}
-
-@keyframes g360-m-blink {
-  0%, 100% { opacity: 0.25; }
-  50% { opacity: 1; }
-}
-
-@keyframes g360-m-stuck99 {
-  0% { width: 12px; }
-  55% { width: 82px; }
-  78% { width: 88px; }
-  84% { width: 88px; }
-  90% { width: 14px; }
-  100% { width: 12px; }
-}
-
-@keyframes g360-m-clank-pop {
-  0%, 38% { opacity: 0; transform: scale(0.4); }
-  46% { opacity: 1; transform: scale(1.15); }
-  65%, 100% { opacity: 0; transform: scale(1.4); }
+@media (max-width: 560px) {
+  .g360m {
+    border-radius: 20px;
+    padding-bottom: 20px;
+  }
+  .g360m-msg {
+    min-height: 64px;
+  }
+  .g360m-msg p {
+    font-size: 14px;
+  }
 }
