@@ -1267,13 +1267,25 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
               <span>🏆 Ranking Top 3</span>
               {isSubmittingScore && <span style={{ opacity: 0.7 }}>Atualizando...</span>}
             </div>
-            {top3.length === 0 ? (
-              <div style={{ fontSize: 12, color: '#9bc4b9', padding: '4px 2px' }}>
-                Seja o primeiro a entrar no pódio!
-              </div>
-            ) : (
-              <ol className="g360m-rank-list">
-                {top3.slice(0, 3).map((entry, idx) => {
+            <ol className="g360m-rank-list">
+              <li className="g360m-rank-item is-toaa">
+                <span className="g360m-rank-name">
+                  <span>👑</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#ffe394' }}>
+                      The One Above All
+                    </span>
+                    <span className="g360m-rank-sub">Administrador do Gestão 360</span>
+                  </span>
+                </span>
+                <span className="g360m-rank-score" style={{ fontSize: 16 }}>∞ pts</span>
+              </li>
+              {top3.length === 0 ? (
+                <li style={{ fontSize: 12, color: '#9bc4b9', padding: '4px 2px', textAlign: 'center' }}>
+                  Seja o primeiro mortal a entrar no Top 3!
+                </li>
+              ) : (
+                top3.slice(0, 3).map((entry, idx) => {
                   const isMe =
                     currentNormName !== '' &&
                     entry.player_name.trim().toLowerCase() === currentNormName &&
@@ -1290,9 +1302,9 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
                       <span className="g360m-rank-score">{entry.score.toLocaleString('pt-BR')} pts</span>
                     </li>
                   );
-                })}
-              </ol>
-            )}
+                })
+              )}
+            </ol>
           </div>
 
           <div className="g360m-botoes">
