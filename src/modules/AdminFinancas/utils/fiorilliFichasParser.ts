@@ -39,6 +39,34 @@ export interface ParsedFichasDocument {
   pdfTotalAtual?: number;
 }
 
+export interface ParsedInconsistenciaFolhaItem {
+  ficha: string;
+  valorSuplementar: number;
+  codigoLocal: string;
+  unidade: string;
+  funcional: string;
+  acaoDescricao: string;
+  natureza: string;
+  especificacao: string;
+  fonteGrupo: string;
+  fonteCodigo: string;
+  vinculoGrupo: string;
+  vinculoCodigo: string;
+  fonteStn: string;
+  fonteStnDesc: string;
+  complFonteStn: string;
+  fonteResumo: string;
+  erros: string[];
+}
+
+export interface ParsedInconsistenciaFolhaDocument {
+  municipio: string;
+  exercicio: number;
+  pageCount: number;
+  itens: ParsedInconsistenciaFolhaItem[];
+  totalSuplementar: number;
+}
+
 /**
  * Converte número no padrão brasileiro (ex: "1.381.602,75" ou "-49.999,99") para number.
  */
@@ -670,11 +698,9 @@ export function parseFiorilliLines(lines: string[], pageCount = 1): ParsedFichas
 }
 
 /**
- * Lê um arquivo PDF (Fiorilli / Execução Orçamentária - Fichas da Despesa) no navegador.
- * Possui fallback automático em 3 níveis (Worker Local -> Worker em Memória na Thread Principal -> CDN)
- * para garantir funcionamento em qualquer navegador, rede corporativa ou perfil de usuário.
+ * Carrega e extrai todas as linhas visuais de um PDF usando fallback de worker em 3 níveis.
  */
-export async function parseFiorilliFichasPdf(file: File): Promise<ParsedFichasDocument> {
+async function extractPdfLines(file: File): Promise<{ lines: string[]; pageCount: number }> {
   const arrayBuffer = await file.arrayBuffer();
 
   const loadPdfDocument = async () => {
@@ -727,7 +753,275 @@ export async function parseFiorilliFichasPdf(file: File): Promise<ParsedFichasDo
     allLines.push(...pageLines);
   }
 
-  return parseFiorilliLines(allLines, pdf.numPages);
+  return { lines: allLines, pageCount: pdf.numPages };
+}
+
+/**
+ * Lê um arquivo PDF (Fiorilli / Execução Orçamentária - Fichas da Despesa) no navegador.
+ * Possui fallback automático em 3 níveis (Worker Local -> Worker em Memória na Thread Principal -> CDN)
+ * para garantir funcionamento em qualquer navegador, rede corporativa ou perfil de usuário.
+ */
+export async function parseFiorilliFichasPdf(file: File): Promise<ParsedFichasDocument> {
+  const { lines, pageCount } = await extractPdfLines(file);
+  return parseFiorilliLines(lines, pageCount);
+}
+
+/**
+ * Detecta se as linhas extraídas correspondem ao relatório Fiorilli
+ * "Inconsistência de Saldo das Fichas" (incorporação da folha de pagamento).
+ */
+export function isInconsistenciaFolhaFormat(lines: string[]): boolean {
+  const sample = lines.slice(0, 60);
+  return sample.some(
+    (line) =>
+      /Inconsist[êe]ncia\s+de\s+Saldo\s+das\s+Fichas/i.test(line) ||
+      /SOLU[ÇC][ÃA]O\s*:\s*Suplemente\s+a\s+Ficha/i.test(line) ||
+      /SALDO\s+DA\s+FICHA\s+AT[ÉE]\s+A\s+DATA\s+DA\s+INCORPORA[ÇC][ÃA]O/i.test(line)
+  );
+}
+
+/**
+ * Faz o parse das linhas do relatório Fiorilli "Inconsistência de Saldo das Fichas"
+ * (utilizado para suplementação da folha de pagamento), suportando quebras de página no meio da ficha.
+ */
+export function parseInconsistenciaFolhaLines(
+  lines: string[],
+  pageCount = 1
+): ParsedInconsistenciaFolhaDocument {
+  let municipio = '';
+  let exercicio = new Date().getFullYear();
+
+  const itemsMap = new Map<string, ParsedInconsistenciaFolhaItem>();
+  let currentKey: string | null = null;
+  let pendingErrors: string[] = [];
+
+  const getOrCreateItem = (rawFicha: string): ParsedInconsistenciaFolhaItem => {
+    const cleanNum = String(rawFicha || '').replace(/\D/g, '');
+    const key = cleanNum.length < 3 ? cleanNum.padStart(3, '0') : cleanNum;
+    let existing = itemsMap.get(key);
+    if (!existing) {
+      existing = {
+        ficha: key,
+        valorSuplementar: 0,
+        codigoLocal: '',
+        unidade: '',
+        funcional: '',
+        acaoDescricao: '',
+        natureza: '',
+        especificacao: '',
+        fonteGrupo: '',
+        fonteCodigo: '',
+        vinculoGrupo: '',
+        vinculoCodigo: '',
+        fonteStn: '',
+        fonteStnDesc: '',
+        complFonteStn: '',
+        fonteResumo: '',
+        erros: [],
+      };
+      itemsMap.set(key, existing);
+    }
+    return existing;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (!municipio && /^(?:PREFEITURA|C[ÂA]MARA)\s+MUNICIPAL/i.test(line)) {
+      municipio = line;
+      continue;
+    }
+
+    const exMatch = line.match(/Exerc[íi]cio\s*:\s*(\d{4})/i);
+    if (exMatch) {
+      exercicio = Number(exMatch[1]);
+      continue;
+    }
+
+    // Ignora cabeçalhos/rodapés de página sem perder o ponteiro currentKey (para fichas quebradas entre páginas)
+    if (
+      /^(?:PREFEITURA|C[ÂA]MARA)\s+MUNICIPAL/i.test(line) ||
+      /^RUA\s+/i.test(line) ||
+      /^AV\.?\s+/i.test(line) ||
+      /^\d{2}\.?\d{3}\.?\d{3}\/\d{4}-\d{2}/i.test(line) ||
+      /^\d{8}\/\d{4}-\d{2}/i.test(line) ||
+      /^Inconsist[êe]ncia\s+de\s+Saldo\s+das\s+Fichas/i.test(line) ||
+      /^Pag\s+\d+\s+de\s+\d+/i.test(line) ||
+      /^P[áa]gina\s+\d+/i.test(line) ||
+      /^Fiorilli\s+S\/C/i.test(line) ||
+      /^[-_=]{3,}$/.test(line)
+    ) {
+      continue;
+    }
+
+    // Linha de ERRO
+    const erroMatch = line.match(/^ERRO\.{0,5}\s*:\s*(.+)$/i);
+    if (erroMatch) {
+      const msg = erroMatch[1].trim();
+      if (msg && !pendingErrors.includes(msg)) {
+        pendingErrors.push(msg);
+      }
+      continue;
+    }
+
+    // Linha de SOLUÇÃO: "SOLUÇÃO:Suplemente a Ficha 70 em 41.504,90 ."
+    const solucaoMatch = line.match(
+      /SOLU[ÇC][ÃA]O\s*:\s*Suplemente\s+a\s+Ficha\s+(\d+)\s+em\s+([\d.,]+)/i
+    );
+    if (solucaoMatch) {
+      const item = getOrCreateItem(solucaoMatch[1]);
+      const val = parsePtBrCurrency(solucaoMatch[2]);
+      if (val > item.valorSuplementar) {
+        item.valorSuplementar = Number(val.toFixed(2));
+      }
+      for (const errMsg of pendingErrors) {
+        if (!item.erros.includes(errMsg)) item.erros.push(errMsg);
+      }
+      pendingErrors = [];
+      currentKey = item.ficha;
+      continue;
+    }
+
+    // Linha FICHA: 70
+    const fichaMatch = line.match(/^FICHA\s*:\s*(\d+)\b/i);
+    if (fichaMatch) {
+      const item = getOrCreateItem(fichaMatch[1]);
+      for (const errMsg of pendingErrors) {
+        if (!item.erros.includes(errMsg)) item.erros.push(errMsg);
+      }
+      pendingErrors = [];
+      currentKey = item.ficha;
+      continue;
+    }
+
+    if (!currentKey) continue;
+    const active = itemsMap.get(currentKey);
+    if (!active) continue;
+
+    const clocMatch = line.match(/^C[ÓO]DIGO\s+LOCAL\s*:\s*(\S+)\s*(.*)$/i);
+    if (clocMatch) {
+      active.codigoLocal = clocMatch[1].trim();
+      active.unidade = clocMatch[2].trim();
+      continue;
+    }
+
+    const funcMatch = line.match(/^FUNCIONAL\s*:\s*([\d.]+)\s*(.*)$/i);
+    if (funcMatch) {
+      active.funcional = funcMatch[1].trim();
+      active.acaoDescricao = funcMatch[2].trim();
+      continue;
+    }
+
+    const natMatch = line.match(/^NATUREZA\s*:\s*([\d.]+)\s*(.*)$/i);
+    if (natMatch) {
+      active.natureza = natMatch[1].trim();
+      active.especificacao = natMatch[2].trim();
+      continue;
+    }
+
+    const fgMatch = line.match(/^FONTE\s+GRUPO\s*:\s*(\S+)\s*(.*)$/i);
+    if (fgMatch) {
+      active.fonteGrupo = fgMatch[1].trim();
+      continue;
+    }
+
+    const fcMatch = line.match(/^FONTE\s+C[ÓO]DIGO\s*:\s*(\S+)\s*(.*)$/i);
+    if (fcMatch) {
+      active.fonteCodigo = fcMatch[1].trim();
+      continue;
+    }
+
+    const vgMatch = line.match(/^V[ÍI]NCULO\s+GRUPO\s*:\s*(\S+)\s*(.*)$/i);
+    if (vgMatch) {
+      active.vinculoGrupo = vgMatch[1].trim();
+      continue;
+    }
+
+    const vcMatch = line.match(/^V[ÍI]NCULO\s+C[ÓO]DIGO\s*:\s*(\S+)\s*(.*)$/i);
+    if (vcMatch) {
+      active.vinculoCodigo = vcMatch[1].trim();
+      continue;
+    }
+
+    const stnMatch = line.match(/^FONTE\s+STN\s*:\s*([\d.]+)\s*(.*)$/i);
+    if (stnMatch) {
+      active.fonteStn = stnMatch[1].trim();
+      active.fonteStnDesc = stnMatch[2].trim();
+      continue;
+    }
+
+    const complMatch = line.match(/^COMPL\.?\s+FONTE\s+STN\s*:\s*(\S+)\s*(.*)$/i);
+    if (complMatch) {
+      active.complFonteStn = complMatch[1].trim();
+      continue;
+    }
+  }
+
+  // Monta fonteResumo padronizado para cada ficha (ex: "1.500.1001", "1.540.1070", "1.605")
+  const itens = Array.from(itemsMap.values())
+    .map((item) => {
+      const baseStn =
+        item.fonteStn ||
+        (item.fonteGrupo && item.fonteCodigo ? `${item.fonteGrupo}.${item.fonteCodigo}` : '');
+      const hasCompl =
+        item.complFonteStn &&
+        item.complFonteStn !== '0' &&
+        item.complFonteStn !== '0000';
+      const fonteResumo = baseStn
+        ? hasCompl
+          ? `${baseStn}.${item.complFonteStn}`
+          : baseStn
+        : '';
+      return {
+        ...item,
+        fonteResumo,
+      };
+    })
+    .sort((a, b) => a.ficha.localeCompare(b.ficha, 'pt-BR', { numeric: true }));
+
+  const totalSuplementar = Number(
+    itens.reduce((acc, it) => acc + it.valorSuplementar, 0).toFixed(2)
+  );
+
+  return {
+    municipio: municipio || 'Prefeitura Municipal',
+    exercicio,
+    pageCount,
+    itens,
+    totalSuplementar,
+  };
+}
+
+/**
+ * Lê um arquivo PDF Fiorilli "Inconsistência de Saldo das Fichas" (Folha de Pagamento).
+ */
+export async function parseInconsistenciaFolhaPdf(
+  file: File
+): Promise<ParsedInconsistenciaFolhaDocument> {
+  const { lines, pageCount } = await extractPdfLines(file);
+  return parseInconsistenciaFolhaLines(lines, pageCount);
+}
+
+/**
+ * Lê um PDF qualquer da Contabilidade e identifica automaticamente se é
+ * "Inconsistência de Saldo das Fichas" (Folha) ou "Fichas da Despesa" (Base).
+ */
+export async function parseFiorilliAnyPdf(file: File): Promise<
+  | { kind: 'inconsistencia_folha'; data: ParsedInconsistenciaFolhaDocument }
+  | { kind: 'fichas_base'; data: ParsedFichasDocument }
+> {
+  const { lines, pageCount } = await extractPdfLines(file);
+  if (isInconsistenciaFolhaFormat(lines)) {
+    return {
+      kind: 'inconsistencia_folha',
+      data: parseInconsistenciaFolhaLines(lines, pageCount),
+    };
+  }
+  return {
+    kind: 'fichas_base',
+    data: parseFiorilliLines(lines, pageCount),
+  };
 }
 
 /**

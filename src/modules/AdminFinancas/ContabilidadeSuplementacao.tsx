@@ -19,7 +19,8 @@ import {
   Printer,
   Filter,
   Calendar,
-  Cloud
+  Cloud,
+  Users
 } from 'lucide-react';
 import { downloadWorkbookXlsx, SheetExportSpec } from '../../utils/spreadsheet';
 import { supabase } from '../../lib/supabase';
@@ -31,10 +32,16 @@ import {
 import { showToast } from '../../components/ui/Toast';
 import { Institution, AdminUser } from '../../types';
 import {
-  parseFiorilliFichasPdf,
+  parseFiorilliAnyPdf,
   parseFichasSpreadsheet,
-  ParsedFichaOrcamentaria
-} from './utils/fiorilliFichasParser'; import { bestEffort, reportError } from '../../lib/logger';
+  ParsedFichaOrcamentaria,
+  ParsedInconsistenciaFolhaDocument
+} from './utils/fiorilliFichasParser';
+import {
+  SuplementarFolhaModal,
+  FolhaBatchCommitPayload
+} from './components/SuplementarFolhaModal';
+import { bestEffort, reportError } from '../../lib/logger';
 
 export interface ContabilidadeFicha extends ParsedFichaOrcamentaria {
   id: string;
@@ -205,6 +212,8 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
   const [showClearModal, setShowClearModal] = useState<boolean>(false);
   const [clearingFichas, setClearingFichas] = useState<boolean>(false);
   const [cloudStatus, setCloudStatus] = useState<'synced' | 'syncing' | 'local'>('syncing');
+  const [showFolhaModal, setShowFolhaModal] = useState<boolean>(false);
+  const [folhaParsedDoc, setFolhaParsedDoc] = useState<ParsedInconsistenciaFolhaDocument | null>(null);
 
   // Executa operação no Supabase com o cliente autenticado (anon teve acesso revogado por RLS)
   const runWithSupabaseFallback = async <T,>(
@@ -1145,9 +1154,22 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
     try {
       const lowerName = (file.name || '').toLowerCase();
       const isPdfFile = lowerName.endsWith('.pdf') || file.type === 'application/pdf';
-      const parsed = isPdfFile
-        ? await parseFiorilliFichasPdf(file)
-        : await parseFichasSpreadsheet(file);
+      let parsed;
+      if (isPdfFile) {
+        const anyPdf = await parseFiorilliAnyPdf(file);
+        if (anyPdf.kind === 'inconsistencia_folha') {
+          setFolhaParsedDoc(anyPdf.data);
+          setShowFolhaModal(true);
+          showToast(
+            `Relatório de Inconsistência da Folha detectado (${anyPdf.data.itens.length} ficha(s) • ${formatBRL(anyPdf.data.totalSuplementar)}). Abrindo Suplementação da Folha!`,
+            'success'
+          );
+          return;
+        }
+        parsed = anyPdf.data;
+      } else {
+        parsed = await parseFichasSpreadsheet(file);
+      }
 
       if (!parsed.fichas || parsed.fichas.length === 0) {
         showToast('Nenhuma ficha orçamentária foi identificada no arquivo enviado.', 'warning');
@@ -1984,6 +2006,210 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
     );
   };
 
+  // Lançamento em lote da Suplementação da Folha de Pagamento (Anulação / Crédito Direto / Déficit)
+  const handleCommitFolhaBatch = async (payload: FolhaBatchCommitPayload) => {
+    const nowIso = new Date().toISOString();
+    const lancDateIso = payload.data ? `${payload.data}T12:00:00.000Z` : nowIso;
+    const userLabel = currentUser?.name || 'Contabilidade';
+    const docClean = payload.decreto || undefined;
+
+    const fichasByNorm = new Map<string, ContabilidadeFicha>();
+    for (const f of fichas) {
+      fichasByNorm.set(normalizeFichaKey(f.ficha), f);
+    }
+
+    const updatedMap = new Map<string, ContabilidadeFicha>();
+    const newLancs: ContabilidadeLancamento[] = [];
+    let totalValorFolha = 0;
+
+    const getWorkingFicha = (
+      rawFicha: string,
+      meta?: FolhaBatchCommitPayload['itens'][number]['meta']
+    ): ContabilidadeFicha => {
+      const norm = normalizeFichaKey(rawFicha);
+      const fromUpdated = updatedMap.get(norm);
+      if (fromUpdated) return fromUpdated;
+      const existing = fichasByNorm.get(norm);
+      if (existing) return existing;
+
+      const created: ContabilidadeFicha = {
+        id: generateUUID(),
+        exercicio,
+        ficha: rawFicha,
+        cloc: meta?.codigoLocal || '',
+        orgao: meta?.unidade || 'FOLHA DE PAGAMENTO',
+        unidade: meta?.unidade || '',
+        funcProg: meta?.funcional || '',
+        acaoDescricao: meta?.acaoDescricao || 'Folha de Pagamento',
+        categoria: meta?.natureza || '3.1.90.00.00',
+        especificacao: meta?.especificacao || 'APLICAÇÕES DIRETAS',
+        fonteRecurso: meta?.fonteResumo || '',
+        dotacaoInicial: 0,
+        alteracaoPdf: 0,
+        dotacaoAtual: 0,
+        empenhado: 0,
+        totalDescontado: 0,
+        totalSuplementado: 0,
+        updatedAt: nowIso,
+      };
+      fichasByNorm.set(norm, created);
+      return created;
+    };
+
+    for (const item of payload.itens) {
+      const targetBase = getWorkingFicha(item.ficha, item.meta);
+      const targetNorm = normalizeFichaKey(targetBase.ficha);
+
+      if (payload.action === 'negativar') {
+        const targetUpdated: ContabilidadeFicha = {
+          ...targetBase,
+          totalDescontado: Number((targetBase.totalDescontado + item.valor).toFixed(2)),
+          updatedAt: nowIso,
+        };
+        updatedMap.set(targetNorm, targetUpdated);
+        totalValorFolha = Number((totalValorFolha + item.valor).toFixed(2));
+
+        newLancs.push({
+          id: generateUUID(),
+          exercicio,
+          ficha: targetUpdated.ficha,
+          tipo: 'desconto',
+          valor: item.valor,
+          documento: docClean,
+          observacao: `Incorporação Folha • ${payload.referencia}`,
+          createdBy: userLabel,
+          createdAt: lancDateIso,
+        });
+      } else if (item.modo === 'direto') {
+        const targetUpdated: ContabilidadeFicha = {
+          ...targetBase,
+          totalSuplementado: Number((targetBase.totalSuplementado + item.valor).toFixed(2)),
+          updatedAt: nowIso,
+        };
+        updatedMap.set(targetNorm, targetUpdated);
+        totalValorFolha = Number((totalValorFolha + item.valor).toFixed(2));
+
+        newLancs.push({
+          id: generateUUID(),
+          exercicio,
+          ficha: targetUpdated.ficha,
+          tipo: 'suplementacao',
+          valor: item.valor,
+          documento: docClean,
+          observacao: `Suplementação Folha (Crédito Direto) • ${payload.referencia}`,
+          createdBy: userLabel,
+          createdAt: lancDateIso,
+        });
+      } else {
+        let totalItemSupl = 0;
+        for (const orig of item.origens) {
+          const origBase = getWorkingFicha(orig.fichaOrigem);
+          const origNorm = normalizeFichaKey(origBase.ficha);
+          const origUpdated: ContabilidadeFicha = {
+            ...origBase,
+            totalDescontado: Number((origBase.totalDescontado + orig.valor).toFixed(2)),
+            updatedAt: nowIso,
+          };
+          updatedMap.set(origNorm, origUpdated);
+          totalItemSupl = Number((totalItemSupl + orig.valor).toFixed(2));
+
+          newLancs.push({
+            id: generateUUID(),
+            exercicio,
+            ficha: origUpdated.ficha,
+            tipo: 'desconto',
+            valor: orig.valor,
+            documento: docClean,
+            observacao: `Anulação p/ Folha (Ficha ${targetBase.ficha}) • ${payload.referencia}`,
+            fichaContrapartida: targetBase.ficha,
+            createdBy: userLabel,
+            createdAt: lancDateIso,
+          });
+
+          newLancs.push({
+            id: generateUUID(),
+            exercicio,
+            ficha: targetBase.ficha,
+            tipo: 'suplementacao',
+            valor: orig.valor,
+            documento: docClean,
+            observacao: `Suplementação Folha vinda da Ficha ${origUpdated.ficha} • ${payload.referencia}`,
+            fichaContrapartida: origUpdated.ficha,
+            createdBy: userLabel,
+            createdAt: lancDateIso,
+          });
+        }
+
+        const currentTarget = updatedMap.get(targetNorm) || targetBase;
+        const targetUpdated: ContabilidadeFicha = {
+          ...currentTarget,
+          totalSuplementado: Number((currentTarget.totalSuplementado + totalItemSupl).toFixed(2)),
+          updatedAt: nowIso,
+        };
+        updatedMap.set(targetNorm, targetUpdated);
+        totalValorFolha = Number((totalValorFolha + totalItemSupl).toFixed(2));
+      }
+    }
+
+    const mergedByNorm = new Map<string, ContabilidadeFicha>(fichasByNorm);
+    for (const [k, v] of updatedMap.entries()) {
+      mergedByNorm.set(k, v);
+    }
+    const nextFichas = Array.from(mergedByNorm.values()).sort((a, b) =>
+      a.ficha.localeCompare(b.ficha, 'pt-BR', { numeric: true })
+    );
+    const nextLanc = [...newLancs, ...lancamentos];
+
+    setFichas(nextFichas);
+    setLancamentos(nextLanc);
+    persistLocal(nextFichas, nextLanc);
+
+    try {
+      setCloudStatus('syncing');
+      const fichasSaved = await upsertFichasCloud(
+        Array.from(updatedMap.values()),
+        exercicio,
+        userLabel,
+        nowIso
+      );
+      const { error: insErr } = await supabase.from('fin_contabilidade_lancamentos').insert(
+        newLancs.map((l) => ({
+          id: l.id,
+          institution_id: instId,
+          exercicio: l.exercicio,
+          ficha: l.ficha,
+          tipo: l.tipo,
+          valor: l.valor,
+          documento: l.documento || null,
+          observacao: l.observacao || null,
+          ficha_contrapartida: l.fichaContrapartida || null,
+          created_by: l.createdBy || null,
+          created_at: l.createdAt,
+        }))
+      );
+      if (insErr || !fichasSaved) {
+        console.error('[Contabilidade] Falha ao salvar lote da folha no Supabase:', insErr);
+        setCloudStatus('local');
+        showToast(
+          `Folha salva localmente, mas falhou na nuvem: ${insErr?.message || 'verifique permissão RLS.'}`,
+          'warning'
+        );
+      } else {
+        setCloudStatus('synced');
+      }
+    } catch {
+      setCloudStatus('local');
+    }
+
+    setFolhaParsedDoc(null);
+    showToast(
+      payload.action === 'negativar'
+        ? `Déficit da folha lançado em ${payload.itens.length} ficha(s) (${formatBRL(totalValorFolha)})!`
+        : `Suplementação da folha concluída em ${payload.itens.length} ficha(s) (${formatBRL(totalValorFolha)})!`,
+      'success'
+    );
+  };
+
   // Seleção rápida clicando em uma linha da tabela
   const handleSelectFichaFromRow = (fichaNum: string, op: 'desconto' | 'suplementacao') => {
     setOperacao(op);
@@ -2175,6 +2401,16 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
             >
               {importing ? <RefreshCw size={15} className="animate-spin" /> : <Upload size={15} />}
               <span>{importing ? 'Lendo arquivo...' : 'Importar PDF / Planilha'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowFolhaModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+              title="Importar PDF de Inconsistência de Saldo das Fichas e suplementar a Folha de Pagamento em lote"
+            >
+              <Users size={15} />
+              <span>Suplementar Folha</span>
             </button>
 
             <button
@@ -3784,6 +4020,19 @@ export const ContabilidadeSuplementacao: React.FC<ContabilidadeSuplementacaoProp
           </div>
         </div>
       )}
+      {/* MODAL SUPLEMENTAÇÃO DA FOLHA DE PAGAMENTO */}
+      <SuplementarFolhaModal
+        isOpen={showFolhaModal}
+        onClose={() => setShowFolhaModal(false)}
+        fichas={fichas}
+        exercicio={exercicio}
+        institutionName={currentInstitution?.name}
+        userName={currentUser?.name}
+        defaultDecreto={documentoInput}
+        defaultData={dataLancamentoInput}
+        initialParsedDoc={folhaParsedDoc}
+        onCommitBatch={handleCommitFolhaBatch}
+      />
     </div>
   );
 };
