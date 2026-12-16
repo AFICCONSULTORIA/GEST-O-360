@@ -334,6 +334,184 @@ export async function fetchCertificateByHash(queryStr: string): Promise<IssuedCe
 }
 
 /**
+ * Atualiza um certificado já emitido (dados do participante, status e/ou dados do curso/modelo).
+ * - Preserva o `validation_hash` e `qr_code_url` originais para manter a validade de links/QR Codes já impressos.
+ * - Quando `templateScope === 'single'` e o modelo é compartilhado com outros certificados, clona o modelo
+ *   para não alterar outros participantes do mesmo lote.
+ * - Quando `templateScope === 'batch'`, atualiza o modelo compartilhado para todos os certificados do lote.
+ */
+export async function updateIssuedCertificate({
+  certificate,
+  recipientUpdates,
+  templateUpdates,
+  templateScope = 'single',
+  isSharedTemplate = false
+}: {
+  certificate: IssuedCertificate;
+  recipientUpdates: {
+    recipient_name: string;
+    recipient_document: string;
+    recipient_email?: string | null;
+    recipient_role: IssuedCertificate['recipient_role'];
+    status: IssuedCertificate['status'];
+  };
+  templateUpdates?: Partial<
+    Pick<
+      CertificateTemplate,
+      | 'title'
+      | 'event_type'
+      | 'workload_hours'
+      | 'event_date_start'
+      | 'event_date_end'
+      | 'issuer_name'
+      | 'issuer_role'
+      | 'secretariat_name'
+      | 'preset_theme'
+      | 'program_content'
+    >
+  >;
+  templateScope?: 'single' | 'batch';
+  isSharedTemplate?: boolean;
+}): Promise<{
+  success: boolean;
+  certificate?: IssuedCertificate;
+  updatedTemplate?: CertificateTemplate;
+  affectedBatch?: boolean;
+  error?: string;
+}> {
+  try {
+    const baseTemplate: CertificateTemplate = certificate.template || {
+      id: certificate.template_id || crypto.randomUUID(),
+      institution_id: certificate.institution_id,
+      document_kind: certificate.document_kind || 'certificado',
+      title: 'Curso de Formação',
+      event_type: 'curso',
+      workload_hours: 40,
+      event_date_start: certificate.created_at.split('T')[0],
+      event_date_end: null,
+      issuer_name: 'Secretaria Municipal de Educação',
+      issuer_role: 'Coordenação',
+      secretariat_name: null,
+      background_mode: 'preset',
+      preset_theme: 'classico_azul',
+      program_content: null
+    };
+
+    const hasTemplateChanges = Boolean(
+      templateUpdates &&
+        Object.keys(templateUpdates).some((k) => {
+          const key = k as keyof typeof templateUpdates;
+          return templateUpdates[key] !== (baseTemplate as any)[key];
+        })
+    );
+
+    let finalTemplate: CertificateTemplate = baseTemplate;
+    let nextTemplateId = certificate.template_id;
+    let affectedBatch = false;
+
+    if (hasTemplateChanges && templateUpdates) {
+      const shouldClone = templateScope === 'single' && isSharedTemplate;
+      const targetTemplateId = shouldClone ? crypto.randomUUID() : baseTemplate.id;
+      const mergedTemplate: CertificateTemplate = {
+        ...baseTemplate,
+        ...templateUpdates,
+        id: targetTemplateId,
+        institution_id: certificate.institution_id
+      };
+
+      let { error: tmplErr } = await supabase
+        .from('education_certificate_templates')
+        .upsert([mergedTemplate], { onConflict: 'id' });
+
+      if (tmplErr && (tmplErr.code === 'PGRST204' || tmplErr.message?.includes('secretariat_name'))) {
+        const { secretariat_name: _ignored, ...fallbackTemplate } = mergedTemplate as any;
+        const retry = await supabase
+          .from('education_certificate_templates')
+          .upsert([fallbackTemplate], { onConflict: 'id' });
+        tmplErr = retry.error;
+      }
+
+      if (tmplErr) {
+        console.warn('[CertificateService] Aviso ao atualizar template no Supabase:', tmplErr.message);
+      }
+
+      finalTemplate = mergedTemplate;
+      nextTemplateId = targetTemplateId;
+      affectedBatch = !shouldClone && isSharedTemplate;
+    }
+
+    const certDbPayload = {
+      template_id: nextTemplateId,
+      recipient_name: recipientUpdates.recipient_name.trim(),
+      recipient_document: recipientUpdates.recipient_document.trim(),
+      recipient_email: recipientUpdates.recipient_email?.trim() || null,
+      recipient_role: recipientUpdates.recipient_role,
+      status: recipientUpdates.status
+    };
+
+    const { error: certErr } = await supabase
+      .from('education_issued_certificates')
+      .update(certDbPayload)
+      .eq('id', certificate.id);
+
+    if (certErr) {
+      console.warn('[CertificateService] Aviso ao atualizar certificado no Supabase:', certErr.message);
+    }
+
+    const updatedCertificate: IssuedCertificate = {
+      ...certificate,
+      ...certDbPayload,
+      template: finalTemplate
+    };
+
+    // Atualiza cache local (LocalStorage)
+    try {
+      const localTemplates: CertificateTemplate[] = JSON.parse(
+        localStorage.getItem(STORAGE_TEMPLATES_KEY) || '[]'
+      );
+      if (hasTemplateChanges) {
+        const existsIdx = localTemplates.findIndex((t) => t.id === finalTemplate.id);
+        if (existsIdx >= 0) {
+          localTemplates[existsIdx] = finalTemplate;
+        } else {
+          localTemplates.unshift(finalTemplate);
+        }
+        localStorage.setItem(STORAGE_TEMPLATES_KEY, JSON.stringify(localTemplates));
+      }
+
+      const localCerts: IssuedCertificate[] = JSON.parse(
+        localStorage.getItem(STORAGE_CERTIFICATES_KEY) || '[]'
+      );
+      const nextLocalCerts = localCerts.map((c) => {
+        if (c.id === certificate.id) {
+          return updatedCertificate;
+        }
+        if (affectedBatch && c.template_id === finalTemplate.id) {
+          return { ...c, template: finalTemplate };
+        }
+        return c;
+      });
+      localStorage.setItem(STORAGE_CERTIFICATES_KEY, JSON.stringify(nextLocalCerts));
+    } catch (caughtErr) {
+      bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr);
+    }
+
+    return {
+      success: true,
+      certificate: updatedCertificate,
+      updatedTemplate: finalTemplate,
+      affectedBatch
+    };
+  } catch (err: any) {
+    console.error('[CertificateService] Erro ao atualizar certificado emitido:', err);
+    return {
+      success: false,
+      error: err?.message || 'Não foi possível atualizar o certificado.'
+    };
+  }
+}
+
+/**
  * Exclui um certificado emitido pelo ID (apenas Super Admin / Admin autorizado)
  */
 export async function deleteIssuedCertificate(certificateId: string): Promise<{ success: boolean; error?: string }> {

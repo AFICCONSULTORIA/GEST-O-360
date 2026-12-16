@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Trash2, FileText, RotateCw } from 'lucide-react';
+import { Download, Trash2, FileText, RotateCw, Edit3 } from 'lucide-react';
 import { CertificateTemplate, IssuedCertificate } from '../types/certificates';
 import { Institution } from '../../../types';
 import { CertificateDocumentPDF } from './CertificateDocumentPDF';
@@ -11,6 +11,7 @@ interface CertificatePreviewModalProps {
   isSuperAdmin: boolean;
   isDraftPreview?: boolean;
   onClose: () => void;
+  onEdit?: (cert: IssuedCertificate) => void;
   onDownloadPdf?: (cert: IssuedCertificate) => void;
   onDelete?: (cert: IssuedCertificate) => void;
 }
@@ -22,6 +23,7 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
   isSuperAdmin,
   isDraftPreview = false,
   onClose,
+  onEdit,
   onDownloadPdf,
   onDelete
 }) => {
@@ -92,6 +94,17 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
                   <span>Verso</span>
                 </button>
               </div>
+            )}
+
+            {!isDraftPreview && onEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(certificate)}
+                className="px-3.5 py-2 bg-amber-500/10 hover:bg-amber-500 text-amber-600 dark:text-amber-400 hover:text-neutral-950 font-bold text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+                title="Alterar dados deste certificado"
+              >
+                <Edit3 className="w-4 h-4" /> Alterar
+              </button>
             )}
 
             {!isDraftPreview && isSuperAdmin && onDelete && (

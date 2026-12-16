@@ -4,7 +4,7 @@ import {
   FileBadge, Plus, Upload, Download, Search, CheckCircle2,
   AlertTriangle, Eye, Copy, RefreshCw, Sparkles, FileText,
   Calendar, Clock, User, ShieldCheck, ChevronRight, ChevronLeft,
-  FileSpreadsheet, Trash2, Check, Award, Layers, ExternalLink, Printer, X, QrCode, Gift
+  FileSpreadsheet, Trash2, Check, Award, Layers, ExternalLink, Printer, X, QrCode, Gift, Edit3
 } from 'lucide-react';
 import { DeclarationQrManager } from './DeclarationQrManager';
 import { EventRafflePanel } from './EventRafflePanel';
@@ -28,10 +28,12 @@ import {
 } from './CertificateDocumentPDF';
 import { CertificatePreviewModal } from './CertificatePreviewModal';
 import { CertificateDeleteModals } from './CertificateDeleteModals';
+import { CertificateEditModal, CertificateEditSubmitPayload } from './CertificateEditModal';
 import {
   createBatchCertificates,
   fetchIssuedCertificates,
   registerCertificateDownload,
+  updateIssuedCertificate,
   deleteIssuedCertificate,
   deleteBatchIssuedCertificates
 } from '../services/certificateService';
@@ -187,9 +189,83 @@ export const EducationCertificatesManager: React.FC<EducationCertificatesManager
   const [isDeleting, setIsDeleting] = useState(false);
   const [showBatchDeleteModal, setShowBatchDeleteModal] = useState(false);
 
-  // Modal de Visualização
+  // Modal de Visualização e Edição
   const [previewModalCert, setPreviewModalCert] = useState<IssuedCertificate | null>(null);
   const [isDraftPreviewModal, setIsDraftPreviewModal] = useState(false);
+  const [certToEdit, setCertToEdit] = useState<IssuedCertificate | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  const sharedTemplateCount = useMemo(() => {
+    if (!certToEdit?.template_id) return 1;
+    return issuedHistory.filter((c) => c.template_id === certToEdit.template_id).length;
+  }, [certToEdit, issuedHistory]);
+
+  const handleSaveCertificateEdit = async (payload: CertificateEditSubmitPayload) => {
+    if (!certToEdit) return;
+    setIsSavingEdit(true);
+    try {
+      const res = await updateIssuedCertificate({
+        certificate: certToEdit,
+        recipientUpdates: payload.recipientUpdates,
+        templateUpdates: payload.templateUpdates,
+        templateScope: payload.templateScope,
+        isSharedTemplate: sharedTemplateCount > 1
+      });
+
+      if (!res.success || !res.certificate) {
+        showToast(res.error || 'Não foi possível salvar as alterações do certificado.', 'error');
+        return;
+      }
+
+      const updatedCert = res.certificate;
+      const updatedTmpl = res.updatedTemplate;
+
+      setIssuedHistory((prev) =>
+        prev.map((c) => {
+          if (c.id === updatedCert.id) return updatedCert;
+          if (res.affectedBatch && updatedTmpl && c.template_id === updatedTmpl.id) {
+            return { ...c, template: updatedTmpl };
+          }
+          return c;
+        })
+      );
+
+      if (previewModalCert && previewModalCert.id === updatedCert.id) {
+        setPreviewModalCert(updatedCert);
+      }
+
+      if (generatedBatchResult) {
+        setGeneratedBatchResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                template:
+                  res.affectedBatch && updatedTmpl && prev.template.id === updatedTmpl.id
+                    ? updatedTmpl
+                    : prev.template,
+                certificates: prev.certificates.map((c) => {
+                  if (c.id === updatedCert.id) return updatedCert;
+                  if (res.affectedBatch && updatedTmpl && c.template_id === updatedTmpl.id) {
+                    return { ...c, template: updatedTmpl };
+                  }
+                  return c;
+                })
+              }
+            : null
+        );
+      }
+
+      setCertToEdit(null);
+      showToast(
+        res.affectedBatch
+          ? `Certificado e todos os ${sharedTemplateCount} registros do lote atualizados com sucesso!`
+          : 'Certificado atualizado com sucesso! A 2ª via e o validador já refletem os novos dados.',
+        'success'
+      );
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
 
   const openDraftPreview = () => {
     const sampleRecipient = recipients[0] || {
@@ -1472,6 +1548,14 @@ export const EducationCertificatesManager: React.FC<EducationCertificatesManager
                             </button>
                             <button
                               type="button"
+                              onClick={() => setCertToEdit(cert)}
+                              className="p-1.5 rounded-lg text-neutral-500 hover:text-amber-600 transition cursor-pointer"
+                              title="Alterar Certificado"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 const matchedBlob = generatedBatchResult.blobs.find((b) =>
                                   b.filename.includes(cert.validation_hash)
@@ -1700,9 +1784,16 @@ export const EducationCertificatesManager: React.FC<EducationCertificatesManager
                           </td>
                         )}
                         <td className="p-4">
-                          <span className="font-bold text-neutral-900 dark:text-white block text-sm">
-                            {cert.recipient_name}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-neutral-900 dark:text-white text-sm">
+                              {cert.recipient_name}
+                            </span>
+                            {cert.status === 'revogado' && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-[9px] font-black uppercase">
+                                Revogado
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[11px] font-mono text-neutral-500 block">
                             Doc: {cert.recipient_document} {cert.recipient_email ? `· ${cert.recipient_email}` : ''}
                           </span>
@@ -1775,6 +1866,16 @@ export const EducationCertificatesManager: React.FC<EducationCertificatesManager
                               title="Visualizar Certificado (Frente e Verso)"
                             >
                               <Eye className="w-4 h-4" />
+                            </button>
+
+                            {/* Alterar Certificado Emitido */}
+                            <button
+                              type="button"
+                              onClick={() => setCertToEdit(cert)}
+                              className="p-2 rounded-xl text-neutral-500 hover:text-amber-600 hover:bg-amber-500/10 transition cursor-pointer"
+                              title="Alterar Certificado Emitido"
+                            >
+                              <Edit3 className="w-4 h-4" />
                             </button>
 
                             {/* Emitir 2ª Via */}
@@ -1871,8 +1972,19 @@ export const EducationCertificatesManager: React.FC<EducationCertificatesManager
           setPreviewModalCert(null);
           setIsDraftPreviewModal(false);
         }}
+        onEdit={(cert) => setCertToEdit(cert)}
         onDownloadPdf={handleDownloadSecondIssue}
         onDelete={(cert) => setCertToDelete(cert)}
+      />
+
+      {/* Modal de Edição de Certificado Emitido */}
+      <CertificateEditModal
+        certificate={certToEdit}
+        sharedTemplateCount={sharedTemplateCount}
+        activityTypes={activityTypes}
+        isSaving={isSavingEdit}
+        onClose={() => setCertToEdit(null)}
+        onSave={handleSaveCertificateEdit}
       />
 
       {/* Modais de Confirmação de Exclusão (Super Admin) */}
