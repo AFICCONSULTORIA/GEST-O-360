@@ -3,7 +3,7 @@ import {
   Search, Building2, User, LifeBuoy, Activity, Bell, 
   UploadCloud, GraduationCap, FileSpreadsheet, FileText, 
   Sparkles, X, ArrowRight, CornerDownLeft, ShieldCheck,
-  Bot
+  Bot, Wrench
 } from 'lucide-react';
 import { Institution, AdminUser, SupportTicket } from '../../types';
 import { SaaSActiveTab, CommandPaletteItem } from './types';
@@ -151,6 +151,14 @@ export const SaaSCommandPalette: React.FC<SaaSCommandPaletteProps> = ({
       category: 'Módulos',
       icon: Bell,
       action: () => { onNavigateTab('announcements'); onClose(); }
+    },
+    {
+      id: 'nav-maintenance',
+      title: 'Manutenção de Abas do Sistema',
+      subtitle: 'Ativar avisos de manutenção por módulo',
+      category: 'Módulos',
+      icon: Wrench,
+      action: () => { onNavigateTab('maintenance'); onClose(); }
     },
     {
       id: 'nav-education',

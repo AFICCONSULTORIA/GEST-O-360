@@ -10,6 +10,7 @@
 import { dispatchAgentOfficeEvent } from '../lib/agentOfficeTelemetry';
 import { getApiAuthHeaders } from '../lib/supabase';
 import { reportError } from '../lib/logger';
+import type { RtcIntegrationMetadata } from '../types/rtc';
 
 export interface NotaFiscalProblem {
   problema: string;     // Explicação simples
@@ -41,6 +42,7 @@ export interface NotaFiscalAnalysisResult {
     issRetido: boolean;
     emitenteTemIE: boolean;
   };
+  rtcMetadata?: RtcIntegrationMetadata;
 }
 
 // Helpers numéricos e de formatação
@@ -118,6 +120,7 @@ export function validateFiscalData(data: {
   vICMS?: number;
   vISSQN?: number;
   vISSRet?: number;
+  vRetFederais?: number;
   issRetido?: boolean;
 }): NotaFiscalAnalysisResult {
   const problemas: NotaFiscalProblem[] = [];
@@ -133,7 +136,7 @@ export function validateFiscalData(data: {
 
   // REGRA 1: Fechamento do Valor Total
   // Verificar se o campo "Valor Líquido da NFS-e + IBS/CBS" ou Total da Nota está zerado (R$ 0,00) ou divergente do valor líquido real
-  const vLiqCalculado = Math.max(0, data.vProdOuServ - (data.vDesc || 0) - (data.vDeducoes || 0) - (data.vISSRet || 0));
+  const vLiqCalculado = Math.max(0, data.vProdOuServ - (data.vDesc || 0) - (data.vDeducoes || 0) - (data.vISSRet || 0) - (data.vRetFederais || 0));
 
   if (isNFSe) {
     if (vBaseOperacao > 0 && data.vLiq === 0) {
@@ -391,6 +394,7 @@ export function parseAndValidateFiscalXml(xmlContent: string): NotaFiscalAnalysi
     const vBC = getNumber('vBCISS') || getNumber('vBC');
     const vISS = getNumber('vISS');
     const vISSRet = getNumber('vISSRet') || getNumber('vRetISS');
+    const vRetFederais = getNumber('vRetFederais') || getNumber('vRetIRRF') || getNumber('vIRRF');
     const issRetidoTag = getTag('issRetido') || getTag('retencaoISS');
     const issRetido = issRetidoTag === '1' || issRetidoTag.toLowerCase() === 'true' || vISSRet > 0;
 
@@ -413,6 +417,7 @@ export function parseAndValidateFiscalXml(xmlContent: string): NotaFiscalAnalysi
       cClassTribOuCST: cClassTrib,
       vISSQN: vISS,
       vISSRet,
+      vRetFederais,
       issRetido
     });
   } else {
@@ -511,6 +516,55 @@ export async function parseAndValidateFiscalPdf(
 }
 
 /**
+ * Valida XML combinando o parser local (dadosExtraidos completos) com o orquestrador
+ * `/api/validate-nota` (Calculadora Oficial RTC da RFB + XSD, quando configurada).
+ * Em caso de falha de rede/API, retorna imediatamente o resultado local.
+ */
+export async function validateFiscalXmlWithRtc(xmlText: string): Promise<NotaFiscalAnalysisResult> {
+  const localResult = parseAndValidateFiscalXml(xmlText);
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch('/api/validate-nota', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ xml: xmlText }),
+        signal: controller.signal,
+      });
+
+      if (response.ok) {
+        const apiResult = (await response.json()) as NotaFiscalAnalysisResult;
+        return {
+          ...apiResult,
+          dadosExtraidos: localResult.dadosExtraidos,
+          rtcMetadata: apiResult.rtcMetadata ?? {
+            engineSource: 'local_fallback',
+            xsdValidated: false,
+            calculationExecuted: false,
+          },
+        };
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Fallback silencioso para o motor determinístico local
+  }
+
+  return {
+    ...localResult,
+    rtcMetadata: {
+      engineSource: 'local_fallback',
+      xsdValidated: false,
+      calculationExecuted: false,
+      fallbackReason: 'Executado pelo motor determinístico local (offline/fallback).',
+    },
+  };
+}
+
+/**
  * Função Universal: analisa tanto arquivo File (PDF/XML) quanto string direta
  */
 export async function validateFiscalDocument(
@@ -520,7 +574,7 @@ export async function validateFiscalDocument(
   if (typeof fileOrContent === 'string') {
     const trimmed = fileOrContent.trim();
     if (trimmed.startsWith('<') || trimmed.includes('<?xml')) {
-      return parseAndValidateFiscalXml(trimmed);
+      return validateFiscalXmlWithRtc(trimmed);
     }
     // Caso seja base64 de PDF
     return parseAndValidateFiscalPdf(trimmed);
@@ -531,7 +585,7 @@ export async function validateFiscalDocument(
 
   if (name.endsWith('.xml') || file.type.includes('xml')) {
     const text = await file.text();
-    return parseAndValidateFiscalXml(text);
+    return validateFiscalXmlWithRtc(text);
   }
 
   // Se for PDF

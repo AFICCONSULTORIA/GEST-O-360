@@ -1,0 +1,327 @@
+/* ============================================================================
+   Offline Error: Cabo Desconectado & Wi-Fi Pulsando — Scoped para Gestão 360
+   ============================================================================ */
+
+.g360-off-stage {
+  position: relative;
+  width: 100%;
+  height: 290px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #0b2e33 0%, #0f4448 55%, #165e53 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Halo suave de fundo */
+.g360-off-glow {
+  position: absolute;
+  width: 300px;
+  height: 300px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.16) 0%, rgba(16, 185, 129, 0.05) 50%, transparent 72%);
+  pointer-events: none;
+  animation: g360-off-breathe 3.6s ease-in-out infinite;
+}
+
+/* Radar Wi-Fi animado acima dos cabos */
+.g360-off-wifi {
+  position: relative;
+  width: 76px;
+  height: 60px;
+  margin-bottom: 14px;
+  z-index: 2;
+}
+
+.g360-off-wifi-arc {
+  fill: none;
+  stroke: #fbbf24;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  opacity: 0.2;
+}
+
+.g360-off-wifi-arc.arc-1 {
+  animation: g360-off-pulse 2s ease-in-out infinite 0s;
+}
+.g360-off-wifi-arc.arc-2 {
+  animation: g360-off-pulse 2s ease-in-out infinite 0.35s;
+}
+.g360-off-wifi-arc.arc-3 {
+  animation: g360-off-pulse 2s ease-in-out infinite 0.7s;
+}
+
+.g360-off-wifi-dot {
+  fill: #f59e0b;
+  animation: g360-off-dot-blink 1.4s ease-in-out infinite;
+}
+
+.g360-off-wifi-slash {
+  stroke: #fb7185;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  stroke-dasharray: 80;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.45s ease;
+}
+
+.g360-off-stage:hover .g360-off-wifi-slash,
+.g360-off-stage.is-retrying .g360-off-wifi-slash {
+  stroke-dashoffset: 80;
+}
+
+/* Conjunto de cabos (plugue esquerdo + tomada direita) */
+.g360-off-cables {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+.g360-off-left {
+  display: flex;
+  align-items: center;
+  transform: translateX(-26px);
+  transition: transform 0.65s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: g360-off-bob-left 2.8s ease-in-out infinite;
+}
+
+.g360-off-right {
+  display: flex;
+  align-items: center;
+  transform: translateX(26px);
+  transition: transform 0.65s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: g360-off-bob-right 2.8s ease-in-out infinite;
+}
+
+.g360-off-stage:hover .g360-off-left,
+.g360-off-stage.is-retrying .g360-off-left {
+  transform: translateX(-6px);
+  animation: none;
+}
+
+.g360-off-stage:hover .g360-off-right,
+.g360-off-stage.is-retrying .g360-off-right {
+  transform: translateX(6px);
+  animation: none;
+}
+
+/* Fio */
+.g360-off-cord {
+  width: 120px;
+  height: 12px;
+  background: linear-gradient(180deg, #334155 0%, #1e293b 60%, #0f172a 100%);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+
+.g360-off-cord.left {
+  border-radius: 999px 0 0 999px;
+}
+
+.g360-off-cord.right {
+  border-radius: 0 999px 999px 0;
+}
+
+/* Conector (Plugue / Tomada) */
+.g360-off-plug-body {
+  width: 56px;
+  height: 44px;
+  border-radius: 10px 14px 14px 10px;
+  background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+  border: 2px solid #cbd5e1;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+}
+
+.g360-off-plug-stripe {
+  height: 4px;
+  border-radius: 999px;
+  background: #10b981;
+}
+
+.g360-off-prongs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-left: -1px;
+}
+
+.g360-off-prong {
+  width: 22px;
+  height: 7px;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(180deg, #fcd34d 0%, #d97706 100%);
+  box-shadow: 0 2px 6px rgba(245, 158, 11, 0.45);
+}
+
+.g360-off-socket-body {
+  width: 58px;
+  height: 48px;
+  border-radius: 14px 10px 10px 14px;
+  background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+  border: 2px solid #cbd5e1;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 8px;
+  gap: 8px;
+}
+
+.g360-off-socket-holes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.g360-off-socket-hole {
+  width: 10px;
+  height: 7px;
+  border-radius: 3px;
+  background: #1e293b;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.g360-off-socket-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fb7185;
+  box-shadow: 0 0 10px #fb7185;
+  animation: g360-off-led 1.2s ease-in-out infinite;
+}
+
+.g360-off-stage:hover .g360-off-socket-led,
+.g360-off-stage.is-retrying .g360-off-socket-led {
+  background: #34d399;
+  box-shadow: 0 0 12px #34d399;
+}
+
+/* Faíscas elétricas no vão central */
+.g360-off-sparks {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+}
+
+.g360-off-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 12px;
+  border-radius: 999px;
+  background: #fde047;
+  box-shadow: 0 0 10px #f59e0b;
+  opacity: 0;
+}
+
+.g360-off-spark.s1 {
+  animation: g360-off-spark-1 1.7s ease-out infinite 0.1s;
+}
+.g360-off-spark.s2 {
+  animation: g360-off-spark-2 1.7s ease-out infinite 0.55s;
+}
+.g360-off-spark.s3 {
+  animation: g360-off-spark-3 1.7s ease-out infinite 1.05s;
+}
+
+.g360-off-status-pill {
+  position: relative;
+  z-index: 2;
+  margin-top: 10px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ecfdf5;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.g360-off-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+  animation: g360-off-dot-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes g360-off-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+
+@keyframes g360-off-pulse {
+  0%, 100% { opacity: 0.18; }
+  50% { opacity: 0.95; }
+}
+
+@keyframes g360-off-dot-blink {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@keyframes g360-off-led {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+@keyframes g360-off-bob-left {
+  0%, 100% { transform: translate(-26px, 0px) rotate(0deg); }
+  50% { transform: translate(-18px, -4px) rotate(-1.5deg); }
+}
+
+@keyframes g360-off-bob-right {
+  0%, 100% { transform: translate(26px, 0px) rotate(0deg); }
+  50% { transform: translate(18px, 4px) rotate(1.5deg); }
+}
+
+@keyframes g360-off-spark-1 {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(-30deg) translateY(0) scaleY(0.5); }
+  20% { opacity: 1; }
+  65% { opacity: 0; transform: translate(-50%, -50%) rotate(-30deg) translateY(-26px) scaleY(1.1); }
+  100% { opacity: 0; }
+}
+
+@keyframes g360-off-spark-2 {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(35deg) translateY(0) scaleY(0.5); }
+  20% { opacity: 1; }
+  65% { opacity: 0; transform: translate(-50%, -50%) rotate(35deg) translateY(-24px) scaleY(1); }
+  100% { opacity: 0; }
+}
+
+@keyframes g360-off-spark-3 {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(160deg) translateY(0) scaleY(0.5); }
+  20% { opacity: 1; }
+  65% { opacity: 0; transform: translate(-50%, -50%) rotate(160deg) translateY(-24px) scaleY(1); }
+  100% { opacity: 0; }
+}
+
+@media (max-width: 640px) {
+  .g360-off-stage {
+    height: 250px;
+  }
+  .g360-off-cord {
+    width: 62px;
+  }
+}

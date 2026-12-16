@@ -7,6 +7,7 @@ export type SaaSActiveTab =
   | 'users' 
   | 'health' 
   | 'announcements' 
+  | 'maintenance'
   | 'saude' 
   | 'import' 
   | 'education' 

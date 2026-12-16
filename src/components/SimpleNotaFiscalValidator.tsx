@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { 
   CheckCircle2, XCircle, AlertTriangle, Upload, FileCode, FileText, 
   Sparkles, Copy, Check, Printer, RefreshCw, Sliders, ArrowRight,
-  ShieldCheck, Wrench, Building2, Landmark, Info, MessageSquare
+  ShieldCheck, Wrench, Building2, Landmark, Info, MessageSquare, BookOpen, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { 
   validateFiscalDocument, 
@@ -12,6 +12,8 @@ import {
 } from '../services/notaFiscalValidatorService';
 import { SAMPLE_DOCUMENTS } from '../utils/fiscalValidatorEngine';
 import { Institution } from '../types';
+import { RtcEngineSeal } from './fiscal/RtcEngineSeal';
+import { RtcClassTribLookup } from './fiscal/RtcClassTribLookup';
 
 interface SimpleNotaFiscalValidatorProps {
   darkMode?: boolean;
@@ -33,6 +35,7 @@ export const SimpleNotaFiscalValidator: React.FC<SimpleNotaFiscalValidatorProps>
   const [isDragging, setIsDragging] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showCatalogLookup, setShowCatalogLookup] = useState(false);
 
   // Simulação das etapas de auditoria para feedback visual humanizado
   const runAnalysisWithSteps = async (action: () => Promise<NotaFiscalAnalysisResult>, name: string) => {
@@ -237,7 +240,14 @@ export const SimpleNotaFiscalValidator: React.FC<SimpleNotaFiscalValidatorProps>
     msg += `*Documento:* ${result.resumo.tipo} Nº ${result.resumo.numero}\n`;
     msg += `*Emitente:* ${result.resumo.emitente}\n`;
     msg += `*Tomador:* ${result.resumo.tomador}\n`;
-    msg += `*Valor Total:* ${result.resumo.valorTotalDestacado}\n\n`;
+    msg += `*Valor Total:* ${result.resumo.valorTotalDestacado}\n`;
+    if (result.rtcMetadata?.engineSource === 'rfb_rtc_api') {
+      msg += `*Motor Oficial:* Calculadora RTC — Receita Federal${result.rtcMetadata.engineVersion ? ` (v${result.rtcMetadata.engineVersion})` : ''}\n`;
+      if (result.rtcMetadata.engineHash) {
+        msg += `*Hash Oficial (Portaria Cotec 342/2026):* ${result.rtcMetadata.engineHash}\n`;
+      }
+    }
+    msg += `\n`;
 
     if (result.aprovada) {
       msg += `✅ *RESULTADO: NOTA FISCAL APROVADA PARA PAGAMENTO*\n`;
@@ -510,6 +520,9 @@ export const SimpleNotaFiscalValidator: React.FC<SimpleNotaFiscalValidatorProps>
             </div>
           </div>
 
+          {/* SELO DO MOTOR OFICIAL RTC (RECEITA FEDERAL) */}
+          <RtcEngineSeal metadata={result.rtcMetadata} />
+
           {/* RESUMO DOS DADOS DA NOTA FISCAL (6 CARDS SIMPLES) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="p-4 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800">
@@ -650,6 +663,22 @@ export const SimpleNotaFiscalValidator: React.FC<SimpleNotaFiscalValidatorProps>
           </div>
         </div>
       )}
+      {/* CONSULTA OFICIAL cClassTrib / CST (RECEITA FEDERAL) */}
+      <div className="pt-2 space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowCatalogLookup((prev) => !prev)}
+          className="w-full px-5 py-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 hover:bg-indigo-100/70 dark:hover:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 text-xs font-bold flex items-center justify-between transition-all cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <BookOpen size={16} className="text-indigo-600 dark:text-indigo-400" />
+            <span>Consultar Tabela Oficial cClassTrib / CST e Alíquotas da Reforma Tributária (RFB)</span>
+          </span>
+          {showCatalogLookup ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
+
+        {showCatalogLookup && <RtcClassTribLookup />}
+      </div>
     </div>
   );
 };

@@ -1,0 +1,53 @@
+# ==============================================================================
+# GESTÃO 360 — Stack Local / Sidecar da Calculadora RTC (Receita Federal)
+# Portaria Cotec nº 342/2026 — Licença MIT (github.com/ReceitaFederal)
+#
+# Pré-requisito: clonar os repositórios oficiais em uma pasta irmã `../rfb-rtc/`:
+#   git clone https://github.com/ReceitaFederal/calculadora-rtc-regime-regular.git ../rfb-rtc/regime-regular
+#   git clone https://github.com/ReceitaFederal/calculadora-rtc-simples-nacional.git ../rfb-rtc/simples-nacional
+#   git clone https://github.com/ReceitaFederal/calculadora-rtc-gerador-danfse.git ../rfb-rtc/gerador-danfse
+#
+# Subir ambiente:
+#   docker compose -f docker-compose.rtc.yml up -d --build
+#
+# Depois configure no `.env.local`:
+#   RTC_CALCULATOR_URL="http://localhost:8080"
+#   RTC_SIMPLES_URL="http://localhost:8081"
+#   RTC_DANFSE_URL="http://localhost:8082"
+# ==============================================================================
+
+services:
+  rtc-regime-regular:
+    build:
+      context: ../rfb-rtc/regime-regular
+    container_name: gestao360-rtc-regime-regular
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=offline
+      - SERVER_PORT=8080
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/api/calculadora/dados-abertos/aliquota-uniao || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  rtc-simples-nacional:
+    build:
+      context: ../rfb-rtc/simples-nacional
+    container_name: gestao360-rtc-simples-nacional
+    ports:
+      - "8081:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=offline
+      - SERVER_PORT=8080
+    restart: unless-stopped
+
+  rtc-gerador-danfse:
+    build:
+      context: ../rfb-rtc/gerador-danfse
+    container_name: gestao360-rtc-gerador-danfse
+    ports:
+      - "8082:8080"
+    restart: unless-stopped

@@ -1,5 +1,12 @@
 import { GoogleGenAI } from "@google/genai";
 import { checkRateLimitAsync, isPayloadTooLarge, resolveAllowedOrigin, verifySupabaseAuthHeader } from "./_utils/security.js";
+import {
+  buildRtcPayloadFromXml,
+  calculateRegimeGeral,
+  isRtcCalculatorConfigured,
+  validateXmlOfficial,
+} from "./_utils/rtcCalculatorClient.js";
+import type { RtcIntegrationMetadata } from "../src/types/rtc.js";
 
 interface NodeRequest {
   method?: string;
@@ -34,6 +41,7 @@ export interface NotaFiscalAnalysisResult {
     valorTotalDestacado: string;
   };
   problemas: NotaFiscalProblem[];
+  rtcMetadata?: RtcIntegrationMetadata;
 }
 
 function parseNumber(val: unknown): number {
@@ -94,6 +102,7 @@ function validateFiscalData(data: {
   vICMS?: number;
   vISSQN?: number;
   vISSRet?: number;
+  vRetFederais?: number;
   issRetido?: boolean;
 }): NotaFiscalAnalysisResult {
   const problemas: NotaFiscalProblem[] = [];
@@ -105,7 +114,7 @@ function validateFiscalData(data: {
   const tomadorFormatado = data.tomadorNome ? `${data.tomadorNome} ${data.tomadorCnpjCpf ? `(${data.tomadorCnpjCpf})` : ''}` : 'Não informado';
 
   const vBaseOperacao = data.vProdOuServ > 0 ? data.vProdOuServ : (data.vTotNF > 0 ? data.vTotNF : data.vLiq);
-  const vLiqCalculado = Math.max(0, data.vProdOuServ - (data.vDesc || 0) - (data.vDeducoes || 0) - (data.vISSRet || 0));
+  const vLiqCalculado = Math.max(0, data.vProdOuServ - (data.vDesc || 0) - (data.vDeducoes || 0) - (data.vISSRet || 0) - (data.vRetFederais || 0));
 
   // REGRA 1: Fechamento do Valor Total
   if (isNFSe) {
@@ -225,6 +234,108 @@ function validateFiscalData(data: {
   };
 }
 
+/**
+ * Enriquece o diagnóstico local com validação XSD oficial e recálculo CBS/IBS/IS
+ * da Calculadora RTC da Receita Federal (quando RTC_CALCULATOR_URL estiver configurada).
+ * Sempre degrada com segurança para o motor local em caso de indisponibilidade.
+ */
+async function enrichWithOfficialRtcEngine(
+  xml: string,
+  isNFSe: boolean,
+  localResult: NotaFiscalAnalysisResult
+): Promise<NotaFiscalAnalysisResult> {
+  if (!isRtcCalculatorConfigured()) {
+    return {
+      ...localResult,
+      rtcMetadata: {
+        engineSource: 'local_fallback',
+        xsdValidated: false,
+        calculationExecuted: false,
+        fallbackReason: 'RTC_CALCULATOR_URL não configurada (usando motor determinístico local).',
+      },
+    };
+  }
+
+  const startedAt = Date.now();
+  const docType = isNFSe ? 'nfse' : 'nfe';
+  const rtcPayload = buildRtcPayloadFromXml(xml);
+
+  const [xsdRes, calcRes] = await Promise.all([
+    validateXmlOfficial(xml, docType, 'nota'),
+    rtcPayload ? calculateRegimeGeral(rtcPayload, { observabilidade: true }) : Promise.resolve(null),
+  ]);
+
+  const anyOfficialOk = xsdRes.ok || Boolean(calcRes?.ok);
+  if (!anyOfficialOk) {
+    return {
+      ...localResult,
+      rtcMetadata: {
+        engineSource: 'local_fallback',
+        xsdValidated: false,
+        calculationExecuted: false,
+        latencyMs: Date.now() - startedAt,
+        fallbackReason: xsdRes.error || calcRes?.error || 'Motor RTC indisponível no momento.',
+      },
+    };
+  }
+
+  const mergedProblems: NotaFiscalProblem[] = [...localResult.problemas];
+
+  if (xsdRes.ok && xsdRes.data && !xsdRes.data.valid) {
+    for (const err of xsdRes.data.errors) {
+      const loc = err.line ? ` (linha ${err.line}${err.column ? `, coluna ${err.column}` : ''})` : '';
+      mergedProblems.push({
+        problema: `[XSD Oficial RFB] Inconformidade estrutural no XML${loc}: ${err.message}`,
+        comoCorrigir: 'Corrija a estrutura da tag XML conforme o esquema XSD oficial da Reforma Tributária antes da transmissão.',
+        gravidade: 'erro',
+      });
+    }
+  }
+
+  if (calcRes?.ok && calcRes.data) {
+    const topErrors = calcRes.data.erros || [];
+    for (const err of topErrors) {
+      mergedProblems.push({
+        problema: `[Calculadora RTC RFB]${err.item ? ` Item ${err.item}:` : ''} ${err.mensagem}`,
+        comoCorrigir: 'Ajuste o CST, cClassTrib ou base de cálculo do item conforme a LC nº 214/2025.',
+        gravidade: 'erro',
+      });
+    }
+
+    const itemsList = calcRes.data.itens || calcRes.data.objetos || [];
+    for (const item of itemsList) {
+      if (Array.isArray(item.erros)) {
+        for (const err of item.erros) {
+          mergedProblems.push({
+            problema: `[Calculadora RTC RFB] Item ${item.numero}${err.campo ? ` (${err.campo})` : ''}: ${err.mensagem}`,
+            comoCorrigir: 'Revise a classificação tributária (cClassTrib/CST) e os valores do item no software emissor.',
+            gravidade: 'erro',
+          });
+        }
+      }
+    }
+  }
+
+  const temErros = mergedProblems.some(p => p.gravidade === 'erro');
+  const temAvisos = mergedProblems.some(p => p.gravidade === 'aviso');
+
+  return {
+    ...localResult,
+    aprovada: !temErros,
+    status: temErros ? 'reprovada' : temAvisos ? 'atencao' : 'conforme',
+    problemas: mergedProblems,
+    rtcMetadata: {
+      engineSource: 'rfb_rtc_api',
+      engineVersion: calcRes?.engineVersion || xsdRes.engineVersion,
+      engineHash: calcRes?.engineHash || xsdRes.engineHash,
+      xsdValidated: xsdRes.ok,
+      xsdValid: xsdRes.ok ? xsdRes.data?.valid : undefined,
+      calculationExecuted: Boolean(calcRes?.ok),
+      latencyMs: Date.now() - startedAt,
+    },
+  };
+}
+
 export default async function handler(req: NodeRequest, res: NodeResponse) {
   const allowedOrigin = resolveAllowedOrigin(req.headers?.origin);
   res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
@@ -282,9 +393,11 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
           cClassTribOuCST: getTag('cClassTrib') || getTag('CST'),
           vISSQN: parseNumber(getTag('vISS')),
           vISSRet: parseNumber(getTag('vISSRet')),
+          vRetFederais: parseNumber(getTag('vRetFederais') || getTag('vRetIRRF') || getTag('vIRRF')),
           issRetido: getTag('issRetido') === '1' || parseNumber(getTag('vISSRet')) > 0
         });
-        return res.status(200).json(result);
+        const enriched = await enrichWithOfficialRtcEngine(xml, true, result);
+        return res.status(200).json(enriched);
       } else {
         const result = validateFiscalData({
           tipo: 'NFE',
@@ -303,7 +416,8 @@ export default async function handler(req: NodeRequest, res: NodeResponse) {
           cClassTribOuCST: getTag('cClassTrib') || getTag('CST'),
           vICMS: parseNumber(getTag('vICMS', getTag('total') || xml))
         });
-        return res.status(200).json(result);
+        const enriched = await enrichWithOfficialRtcEngine(xml, false, result);
+        return res.status(200).json(enriched);
       }
     }
 

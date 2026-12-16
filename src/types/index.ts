@@ -395,6 +395,19 @@ export interface PlatformAnnouncement {
   updated_at?: string;
 }
 
+export interface ModuleMaintenanceConfig {
+  module_id: View;
+  is_under_maintenance: boolean;
+  title: string;
+  message: string;
+  estimated_return?: string | null;
+  target_institutions?: string[];
+  allow_super_admin_bypass: boolean;
+  updated_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Department {
   id: string;
   name: string;

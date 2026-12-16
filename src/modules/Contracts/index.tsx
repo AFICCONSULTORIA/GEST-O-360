@@ -7,11 +7,12 @@ import { showToast } from '../../components/ui/Toast';
 import { DemoFillButton } from '../../components/DemoFillButton';
 import { isDemoEnvironment } from '../../lib/demoManager';
 import { hasPermission } from '../../lib/permissions'; import { bestEffort } from '../../lib/logger';
+import { RtcContractRebalanceModal } from './components/RtcContractRebalanceModal';
 
 const {
   Plus, Search, Edit2, Trash2, Eye, FileText, TrendingUp, ShieldAlert,
   Download, CheckCircle2, AlertTriangle, Target, X, Printer, RefreshCw,
-  Calendar, Building2, UserCheck, ShieldCheck
+  Calendar, Building2, UserCheck, ShieldCheck, Scale
 } = LucideIcons;
 
 const CONTRACT_CATEGORIES = [
@@ -63,6 +64,8 @@ const ContractsModule = ({
   const [editingContract, setEditingContract] = React.useState<Contract | null>(null);
   const [viewingContract, setViewingContract] = React.useState<Contract | null>(null);
   const [isAuditModalOpen, setIsAuditModalOpen] = React.useState(false);
+  const [isRebalanceModalOpen, setIsRebalanceModalOpen] = React.useState(false);
+  const [rebalanceContract, setRebalanceContract] = React.useState<Contract | null>(null);
   const [isLookingUpCnpj, setIsLookingUpCnpj] = React.useState(false);
 
   const [formData, setFormData] = React.useState<{
@@ -452,6 +455,15 @@ const ContractsModule = ({
             <Printer size={16} /> Relatório Oficial (PDF)
           </button>
           <button
+            onClick={() => {
+              setRebalanceContract(null);
+              setIsRebalanceModalOpen(true);
+            }}
+            className="bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/20 px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-all flex items-center gap-2 cursor-pointer"
+          >
+            <Scale size={16} /> Reequilíbrio RTC (LC 214)
+          </button>
+          <button
             onClick={() => setIsAuditModalOpen(true)}
             className="bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-amber-100 dark:hover:bg-amber-500/20 transition-all flex items-center gap-2"
           >
@@ -672,6 +684,16 @@ const ContractsModule = ({
                         >
                           <Eye size={14} />
                         </button>
+                        <button
+                          onClick={() => {
+                            setRebalanceContract(contract);
+                            setIsRebalanceModalOpen(true);
+                          }}
+                          title="Simular Reequilíbrio Tributário (Reforma Tributária LC 214/2025)"
+                          className="p-2 bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-xl hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 transition cursor-pointer"
+                        >
+                          <Scale size={14} />
+                        </button>
                         {canEdit && (
                           <button
                             onClick={() => handleOpenEditModal(contract)}
@@ -716,6 +738,15 @@ const ContractsModule = ({
           <p className="text-neutral-400 text-sm leading-relaxed font-medium">
             Verifique automaticamente contratos próximos do vencimento, ausência de fiscal formalmente designado (Art. 117) e concentração em dispensas de licitação (Art. 75).
           </p>
+          <button
+            onClick={() => {
+              setRebalanceContract(null);
+              setIsRebalanceModalOpen(true);
+            }}
+            className="bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/20 px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-all flex items-center gap-2 cursor-pointer"
+          >
+            <Scale size={16} /> Reequilíbrio RTC (LC 214)
+          </button>
           <button
             onClick={() => setIsAuditModalOpen(true)}
             className="bg-white text-neutral-900 px-8 py-4 rounded-[24px] text-xs font-black uppercase tracking-[0.2em] transform hover:-translate-y-0.5 transition-all shadow-xl shadow-black/50"
@@ -1112,6 +1143,12 @@ const ContractsModule = ({
           </div>
         </div>
       )}
+      <RtcContractRebalanceModal
+        isOpen={isRebalanceModalOpen}
+        contract={rebalanceContract}
+        institutionName={currentInstitution?.name}
+        onClose={() => setIsRebalanceModalOpen(false)}
+      />
     </div>
   );
 };

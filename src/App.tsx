@@ -73,7 +73,7 @@ import {
   Building2, Menu, X, Users, Settings, Bell, Search, ChevronRight, AlertTriangle,
   CheckCircle2, Info, CircleOff, AlertCircle, Clock, Edit2, Trash2, Eye, EyeOff,
   Lock, Home, Users2, Package, Leaf, Plus, Upload, Sun, Moon, LogOut, Sparkles,
-  Check, Activity, PieChart as PieChartIcon, UserCircle, LifeBuoy, FileText, Download, HardDrive, ArrowLeft
+  Check, Activity, PieChart as PieChartIcon, UserCircle, LifeBuoy, FileText, Download, HardDrive, ArrowLeft, Wrench, WifiOff
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -102,15 +102,25 @@ import { Login } from './components/Login';
 import { ProposalModal } from './components/ProposalModal';
 import { OfficialAnnouncementBanner } from './components/OfficialAnnouncementBanner';
 import { DemoModuleBanner } from './components/DemoModuleBanner';
+import { ModuleMaintenanceScreen } from './components/ModuleMaintenanceScreen';
+import { SystemErrorPage } from './components/SystemErrorPage';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { VersionBadge } from './components/VersionBadge';
 import { isDemoEnvironment, setDemoEnvironment } from './lib/demoManager';
 import { DEMO_USER, DEMO_INSTITUTION } from './lib/demoData';
 import { isInstitutionModuleActive, withInstitutionQuery } from './lib/institutionModules';
+import {
+  fetchActiveModuleMaintenance,
+  getManagedTabLabel,
+  getMaintenanceForView,
+  SYSTEM_MANAGED_TABS,
+} from './services/moduleMaintenanceService';
 
 // Types
 import {
   View, Protocol, HistoryEntry, CheckItem, OrderItem, DocumentRecord,
-  PatrimonioItem, Institution, AdminUser, DocumentTemplate, Department
+  PatrimonioItem, Institution, AdminUser, DocumentTemplate, Department,
+  ModuleMaintenanceConfig
 } from './types';
 
 // Mocks
@@ -409,6 +419,79 @@ export default function App() {
   const [docRecords, setDocRecords] = React.useState<DocumentRecord[]>([]);
   const [departments, setDepartments] = React.useState<Department[]>([]);
   const [pendingReportsCount, setPendingReportsCount] = React.useState(0);
+  const [isOffline, setIsOffline] = React.useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
+
+  React.useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const [moduleMaintenanceMap, setModuleMaintenanceMap] = React.useState<Record<string, ModuleMaintenanceConfig>>({});
+
+  React.useEffect(() => {
+    if (!isAuthenticated) {
+      setModuleMaintenanceMap({});
+      return;
+    }
+
+    let mounted = true;
+    const loadMaintenance = async () => {
+      const items = await fetchActiveModuleMaintenance();
+      if (!mounted) return;
+      const next: Record<string, ModuleMaintenanceConfig> = {};
+      for (const item of items) {
+        next[item.module_id] = item;
+      }
+      setModuleMaintenanceMap(next);
+    };
+
+    loadMaintenance();
+
+    const maintenanceSub = supabase
+      .channel('platform-module-maintenance-changes')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'platform_module_maintenance' },
+        () => {
+          loadMaintenance();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      mounted = false;
+      maintenanceSub.unsubscribe();
+    };
+  }, [isAuthenticated]);
+
+  const maintenanceViews = React.useMemo(() => {
+    const map: Partial<Record<View, boolean>> = {};
+    for (const tab of SYSTEM_MANAGED_TABS) {
+      if (getMaintenanceForView(moduleMaintenanceMap, tab.id, currentInstitution?.id)) {
+        map[tab.id] = true;
+      }
+    }
+    return map;
+  }, [moduleMaintenanceMap, currentInstitution?.id]);
+
+  const activeViewMaintenance = React.useMemo(
+    () => getMaintenanceForView(moduleMaintenanceMap, activeView, currentInstitution?.id),
+    [moduleMaintenanceMap, activeView, currentInstitution?.id]
+  );
+
+  const isSuperAdminBypassingMaintenance = Boolean(
+    activeViewMaintenance && currentUser?.role === 'Super Admin' && activeViewMaintenance.allow_super_admin_bypass
+  );
+
+  const shouldBlockActiveViewForMaintenance = Boolean(
+    activeViewMaintenance && !isSuperAdminBypassingMaintenance
+  );
 
   React.useEffect(() => {
     if (!isAuthenticated || !canAccessView(currentUser, currentInstitution, 'meio_ambiente')) return;
@@ -1515,7 +1598,7 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {activeView === 'drive_files' ? (
+        {activeView === 'drive_files' && !shouldBlockActiveViewForMaintenance ? (
           <React.Suspense fallback={<ModuleLoading />}>
             <DriveFilesModule
               currentUser={currentUser}
@@ -1533,6 +1616,7 @@ export default function App() {
           currentInstitution={currentInstitution}
           alerts={visibleAlerts}
           badges={{ meio_ambiente: pendingReportsCount }}
+          maintenanceViews={maintenanceViews}
           darkMode={darkMode}
           searchOpen={isSearchOpen}
           onSearchOpenChange={setIsSearchOpen}
@@ -1544,6 +1628,23 @@ export default function App() {
           <div className="flex-1 overflow-y-auto w-full custom-scrollbar print:overflow-visible print:h-auto">
             <main id="conteudo" tabIndex={-1} className="outline-none min-h-full p-4 sm:p-6 lg:p-8 pb-24 lg:pb-24 print:p-0 print:pb-0">
               <div className="max-w-[1400px] mx-auto w-full">
+                {isOffline && (
+                  <div className="mb-4 px-4 py-3 rounded-2xl bg-sky-50 dark:bg-sky-500/10 border border-sky-300/80 dark:border-sky-500/30 flex items-center justify-between gap-3 text-xs text-sky-900 dark:text-sky-200 print:hidden">
+                    <div className="flex items-center gap-2.5">
+                      <WifiOff className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                      <span>
+                        <strong>Sem conexão com a internet:</strong> algumas alterações podem não ser salvas até a rede voltar.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="px-3 py-1 rounded-lg bg-sky-600 text-white font-bold hover:bg-sky-700 transition shrink-0 cursor-pointer"
+                    >
+                      Recarregar
+                    </button>
+                  </div>
+                )}
                 <DemoModuleBanner activeView={activeView} currentInstitution={currentInstitution} />
                 {/* View Content */}
                 <AnimatePresence mode="wait">
@@ -1554,7 +1655,37 @@ export default function App() {
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.2 }}
                   >
+                    <AppErrorBoundary resetKey={activeView} onGoHome={() => setActiveView('home')}>
                     <React.Suspense fallback={<ModuleLoading />}>
+                    {isSuperAdminBypassingMaintenance && activeViewMaintenance && (
+                      <div className="mb-4 px-4 py-3 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300/80 dark:border-amber-500/30 flex items-center gap-3 text-xs text-amber-900 dark:text-amber-200 print:hidden">
+                        <Wrench className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>
+                          <strong>Modo Manutenção Ativo nesta aba:</strong> os servidores estão vendo o aviso de manutenção. Você tem acesso liberado por ser Super Admin.
+                        </span>
+                      </div>
+                    )}
+                    {shouldBlockActiveViewForMaintenance && activeViewMaintenance ? (
+                      <ModuleMaintenanceScreen
+                        moduleLabel={getManagedTabLabel(activeView)}
+                        config={activeViewMaintenance}
+                        onGoHome={activeView !== 'home' ? () => setActiveView('home') : undefined}
+                        onOpenSupport={activeView !== 'support' ? () => setActiveView('support') : undefined}
+                        showSupportAction={
+                          activeView !== 'support' &&
+                          !getMaintenanceForView(moduleMaintenanceMap, 'support', currentInstitution?.id)
+                        }
+                      />
+                    ) : !canAccessView(currentUser, currentInstitution, activeView) && SYSTEM_MANAGED_TABS.some((t) => t.id === activeView) ? (
+                      <SystemErrorPage
+                        variant="403"
+                        primaryActionLabel="Voltar ao Início"
+                        onPrimaryAction={() => setActiveView('home')}
+                        secondaryActionLabel="Falar com o Suporte"
+                        onSecondaryAction={() => setActiveView('support')}
+                      />
+                    ) : (
+                    <>
                     {activeView === 'patrimonio' && (
                       <PatrimonioModule
                         items={patrimonioItems}
@@ -1693,6 +1824,7 @@ export default function App() {
                         recentViews={navigation.recentViews}
                         favorites={navigation.favorites}
                         alerts={visibleAlerts}
+                        maintenanceViews={maintenanceViews}
                         onNavigate={setActiveView}
                         onToggleFavorite={navigation.toggleFavorite}
                         onOpenSearch={() => setIsSearchOpen(true)}
@@ -1785,25 +1917,20 @@ export default function App() {
                     {activeView === 'ouvidoria' && <OuvidoriaModule currentInstitution={currentInstitution} currentUser={currentUser} />}
                     {activeView === 'notafiscal' && <PublicNotaFiscalAuditor />}
 
-                    {/* Trava Anti-Tela-Branca: Redirecionamento seguro para tela inicial */}
+                    {/* Trava Anti-Tela-Branca: Página 404 para telas desconhecidas */}
                     {!['home', 'mayor', 'controls', 'accounting_changes', 'fleet_fuel', 'calendar', 'norms', 'risk', 'pntp', 'protocol', 'contracts', 'education', 'orders', 'doc_numbers', 'reports', 'certificates', 'course_certificates', 'laws', 'diario_oficial', 'obras', 'admin_financas', 'administracao', 'financas', 'saude', 'consultorio_medico', 'servicos_publicos', 'meio_ambiente', 'tributos', 'agricultura', 'assistencia_social', 'esporte', 'planejamento', 'camara', 'settings', 'support', 'templates', 'communication', 'forms', 'noticias', 'institutional_site', 'institutional_email', 'drive_files', 'ouvidoria', 'notafiscal', 'patrimonio'].includes(activeView) && (
-                      <div className="bg-white dark:bg-neutral-900 p-8 sm:p-12 rounded-3xl border border-neutral-200 dark:border-neutral-800 text-center max-w-lg mx-auto my-12 shadow-sm space-y-4">
-                        <div className="w-16 h-16 bg-amber-500/10 text-amber-500 rounded-2xl flex items-center justify-center mx-auto">
-                          <AlertTriangle size={32} />
-                        </div>
-                        <h3 className="text-xl font-black text-neutral-900 dark:text-white">Módulo em Configuração</h3>
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                          A tela solicitada não está disponível ou não foi contratada para este município.
-                        </p>
-                        <button
-                          onClick={() => setActiveView('home')}
-                          className="px-6 py-2.5 rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-neutral-950 font-bold text-xs hover:shadow-lg transition cursor-pointer"
-                        >
-                          Voltar ao Painel Geral
-                        </button>
-                      </div>
+                      <SystemErrorPage
+                        variant="404"
+                        primaryActionLabel="Voltar ao Início"
+                        onPrimaryAction={() => setActiveView('home')}
+                        secondaryActionLabel="Falar com o Suporte"
+                        onSecondaryAction={() => setActiveView('support')}
+                      />
+                    )}
+                    </>
                     )}
                     </React.Suspense>
+                    </AppErrorBoundary>
                   </motion.div>
                 </AnimatePresence>
               </div>

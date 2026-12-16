@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  Landmark, ArrowRightLeft, ShieldCheck, FileSpreadsheet, Layers
+  Landmark, ArrowRightLeft, ShieldCheck, FileSpreadsheet, Layers, TrendingUp
 } from 'lucide-react';
 
 import { Institution, AdminUser } from '../../types';
 import { RemanejamentoSaldos } from './RemanejamentoSaldos';
 import { ComparativoExtratos } from './ComparativoExtratos';
 import { ContabilidadeSuplementacao } from './ContabilidadeSuplementacao';
+import { IbsRevenueProjectionPanel } from './IbsRevenueProjectionPanel';
 
 interface FinanceModulesProps {
   currentInstitution?: Institution | null;
@@ -18,7 +19,7 @@ export const FinanceModules: React.FC<FinanceModulesProps> = ({
   currentInstitution,
   currentUser
 }) => {
-  const [activeTab, setActiveTab] = useState<'extratos' | 'remanejamento' | 'suplementacao'>('extratos');
+  const [activeTab, setActiveTab] = useState<'extratos' | 'remanejamento' | 'suplementacao' | 'projecao_ibs'>('extratos');
   const currentYear = new Date().getFullYear();
 
   return (
@@ -88,6 +89,18 @@ export const FinanceModules: React.FC<FinanceModulesProps> = ({
               <Layers size={16} />
               <span>Suplementação de Fichas</span>
             </button>
+
+            <button
+              onClick={() => setActiveTab('projecao_ibs')}
+              className={`flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all ${
+                activeTab === 'projecao_ibs'
+                  ? 'bg-gradient-to-r from-indigo-500 to-blue-600 text-white shadow-lg shadow-indigo-500/25'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <TrendingUp size={16} />
+              <span>Projeção IBS (LDO/LOA)</span>
+            </button>
           </div>
         </div>
       </div>
@@ -137,6 +150,18 @@ export const FinanceModules: React.FC<FinanceModulesProps> = ({
                 currentInstitution={currentInstitution}
                 currentUser={currentUser}
               />
+            </motion.div>
+          )}
+
+          {activeTab === 'projecao_ibs' && (
+            <motion.div
+              key="projecao_ibs"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+            >
+              <IbsRevenueProjectionPanel currentInstitution={currentInstitution} />
             </motion.div>
           )}
         </AnimatePresence>

@@ -1,15 +1,36 @@
 /**
- * Leitor e Extrator Inteligente de Notas Fiscais em PDF (DANFE e DANFSe)
+ * Leitor e Extrator Inteligente de Notas Fiscais em PDF (DANFE e DANFSe v2.0)
  * Suporte a:
- * - DANFE da NF-e (Modelo 55 - NT 2026.010 da Reforma Tributária)
- * - DANFSe da NFS-e (Padrão Nacional NT 008)
- * 
- * Utiliza IA Multimodal Gemini para OCR estruturado de alta fidelidade
- * e fallback de extração de texto vetorial no navegador.
+ * - DANFSe v2.0 da NFS-e Padrão Nacional (NT 008 / Reforma Tributária IBS/CBS)
+ * - DANFE da NF-e Modelo 55 (NT 2026.010 da Reforma Tributária)
+ *
+ * Estratégia em 2 camadas:
+ * 1. Extração vetorial fiel no navegador via `pdfjs-dist` com loader 3-níveis + leitura espacial 2D (X/Y)
+ * 2. Fallback para IA Multimodal Gemini (`/api/extract-pdf`) quando o PDF for imagem escaneada
  */
 
+import * as pdfjsLib from 'pdfjs-dist';
+// @ts-ignore - Vite resolves ?url imports to local static asset path
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { parseFiscalNumber, roundCurrency } from './fiscalValidatorEngine';
 import { getApiAuthHeaders } from '../lib/supabase';
+
+if (typeof window !== 'undefined') {
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      pdfWorkerUrl ||
+      `https://unpkg.com/pdfjs-dist@${pdfjsLib.version || '6.5.438'}/build/pdf.worker.min.mjs`;
+  } catch {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version || '6.5.438'}/build/pdf.worker.min.mjs`;
+  }
+}
+
+export interface PdfTextToken {
+  page: number;
+  x: number;
+  y: number;
+  str: string;
+}
 
 export interface ExtractedFiscalPdf {
   docType: 'NFE_55' | 'NFSE_NACIONAL';
@@ -19,6 +40,10 @@ export interface ExtractedFiscalPdf {
   serie?: string;
   dhEmi?: string;
   natOp?: string;
+  cst?: string;
+  cClassTrib?: string;
+  issRetido?: boolean;
+  cLocIncid?: string;
   emitter: {
     nome: string;
     cnpj?: string;
@@ -57,11 +82,17 @@ export interface ExtractedFiscalPdf {
     vCBS?: number;
     vIS?: number;
     vISSQN?: number;
+    vISSRet?: number;
+    vRetFederais?: number;
     vServ?: number;
     vDescIncond?: number;
     vDed?: number;
     vBCISS?: number;
     pAliqISS?: number;
+    vBCReforma?: number;
+    pAliqEfetUF?: number;
+    pAliqEfetMun?: number;
+    pAliqEfetCBS?: number;
     vLiq?: number;
   };
   xmlGenerated: string;
@@ -69,9 +100,15 @@ export interface ExtractedFiscalPdf {
   rawText?: string;
 }
 
-/**
- * Converte arquivo File para Base64 puro
- */
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 export async function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -81,12 +118,12 @@ export async function fileToBase64(file: File): Promise<string> {
       const base64 = result.includes(',') ? result.split(',')[1] : result;
       resolve(base64);
     };
-    reader.onerror = error => reject(error);
+    reader.onerror = (error) => reject(error);
   });
 }
 
 /**
- * Reconstrói um XML estruturado canônico a partir dos dados extraídos do PDF
+ * Reconstrói um XML estruturado canônico a partir dos dados reais extraídos do PDF
  */
 export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): string {
   const isNFe = data.docType === 'NFE_55' || !data.docType;
@@ -96,28 +133,30 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
     const nNF = data.nNF || '1';
     const serie = data.serie || '1';
     const dhEmi = data.dhEmi || new Date().toISOString();
-    const natOp = data.natOp || 'VENDA EXTRAIDA DE PDF';
-    const emitNome = data.emitter?.nome || 'Emitente Extraído do DANFE';
+    const natOp = escapeXml(data.natOp || 'OPERAÇÃO EXTRAÍDA DE PDF');
+    const emitNome = escapeXml(data.emitter?.nome || 'Emitente Extraído do DANFE');
     const emitCnpj = (data.emitter?.cnpj || '').replace(/\D/g, '') || '00000000000191';
-    const destNome = data.recipient?.nome || 'Destinatário Extraído do DANFE';
+    const destNome = escapeXml(data.recipient?.nome || 'Destinatário Extraído do DANFE');
     const destCnpj = (data.recipient?.cnpj || data.recipient?.cpf || '').replace(/\D/g, '') || '99999999000188';
 
-    const items = data.items && data.items.length > 0 ? data.items : [
-      {
-        nItem: 1,
-        xProd: 'Item Geral Extraído do DANFE',
-        ncm: '85234990',
-        cClassTrib: '010101',
-        vProd: data.totals?.vProd || data.totals?.vNF || 1000,
-        vBC: data.totals?.vProd || data.totals?.vNF || 1000,
-        pIBSUF: 0.05,
-        vIBSUF: roundCurrency((data.totals?.vProd || 1000) * 0.0005),
-        pIBSMun: 0.05,
-        vIBSMun: roundCurrency((data.totals?.vProd || 1000) * 0.0005),
-        pCBS: 0.90,
-        vCBS: roundCurrency((data.totals?.vProd || 1000) * 0.009)
-      }
-    ];
+    const items =
+      data.items && data.items.length > 0
+        ? data.items
+        : [
+            {
+              nItem: 1,
+              xProd: 'Item Extraído do DANFE',
+              cClassTrib: data.cClassTrib || '000001',
+              vProd: data.totals?.vProd || data.totals?.vNF || 0,
+              vBC: data.totals?.vProd || data.totals?.vNF || 0,
+              pIBSUF: 0,
+              vIBSUF: data.totals?.vIBSUF || 0,
+              pIBSMun: 0,
+              vIBSMun: data.totals?.vIBSMun || 0,
+              pCBS: 0,
+              vCBS: data.totals?.vCBS || 0,
+            },
+          ];
 
     let itemsXml = '';
     let sumIBSUF = 0;
@@ -126,29 +165,17 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
     let sumIS = 0;
 
     items.forEach((it, idx) => {
-      const nItem = it.nItem || (idx + 1);
+      const nItem = it.nItem || idx + 1;
       const vProd = parseFiscalNumber(it.vProd);
       const vBC = parseFiscalNumber(it.vBC || vProd);
-
-      let pIBSUF = parseFiscalNumber(it.pIBSUF);
-      let vIBSUF = parseFiscalNumber(it.vIBSUF);
-      let pIBSMun = parseFiscalNumber(it.pIBSMun);
-      let vIBSMun = parseFiscalNumber(it.vIBSMun);
-      let pCBS = parseFiscalNumber(it.pCBS);
-      let vCBS = parseFiscalNumber(it.vCBS);
+      const pIBSUF = parseFiscalNumber(it.pIBSUF);
+      const vIBSUF = parseFiscalNumber(it.vIBSUF);
+      const pIBSMun = parseFiscalNumber(it.pIBSMun);
+      const vIBSMun = parseFiscalNumber(it.vIBSMun);
+      const pCBS = parseFiscalNumber(it.pCBS);
+      const vCBS = parseFiscalNumber(it.vCBS);
       const pIS = parseFiscalNumber(it.pIS);
       const vIS = parseFiscalNumber(it.vIS);
-
-      // Se a nota lida for do regime tradicional (sem campos explícitos de IBS/CBS impressos no papel),
-      // aplica a parametrização de teste da Reforma 2026 para pré-validação do contador:
-      if (pIBSUF === 0 && pIBSMun === 0 && pCBS === 0 && vBC > 0) {
-        pIBSUF = 0.05;
-        pIBSMun = 0.05;
-        pCBS = 0.90;
-        vIBSUF = roundCurrency(vBC * 0.0005);
-        vIBSMun = roundCurrency(vBC * 0.0005);
-        vCBS = roundCurrency(vBC * 0.009);
-      }
 
       sumIBSUF += vIBSUF;
       sumIBSMun += vIBSMun;
@@ -159,13 +186,14 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
     <det nItem="${nItem}">
       <prod>
         <cProd>${nItem}</cProd>
-        <xProd>${it.xProd || `Item ${nItem}`}</xProd>
+        <xProd>${escapeXml(it.xProd || `Item ${nItem}`)}</xProd>
         ${it.ncm ? `<NCM>${it.ncm}</NCM>` : ''}
         <vProd>${vProd.toFixed(2)}</vProd>
       </prod>
       <imposto>
         <UB>
-          <cClassTrib>${it.cClassTrib || '010101'}</cClassTrib>
+          <CST>${data.cst || '000'}</CST>
+          <cClassTrib>${it.cClassTrib || data.cClassTrib || '000001'}</cClassTrib>
           <vBC>${vBC.toFixed(2)}</vBC>
           <pIBSUF>${pIBSUF.toFixed(2)}</pIBSUF>
           <vIBSUF>${vIBSUF.toFixed(2)}</vIBSUF>
@@ -174,17 +202,16 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
           <pCBS>${pCBS.toFixed(2)}</pCBS>
           <vCBS>${vCBS.toFixed(2)}</vCBS>
         </UB>
-        ${pIS > 0 || vIS > 0 ? `
-        <IS>
-          <vBCIS>${vBC.toFixed(2)}</vBCIS>
-          <pIS>${pIS.toFixed(2)}</pIS>
-          <vIS>${vIS.toFixed(2)}</vIS>
-        </IS>` : ''}
+        ${
+          pIS > 0 || vIS > 0
+            ? `<IS><vBCIS>${vBC.toFixed(2)}</vBCIS><pIS>${pIS.toFixed(2)}</pIS><vIS>${vIS.toFixed(2)}</vIS></IS>`
+            : ''
+        }
       </imposto>
     </det>`;
     });
 
-    const vProdTotal = parseFiscalNumber(data.totals?.vProd || data.totals?.vNF || 1000);
+    const vProdTotal = parseFiscalNumber(data.totals?.vProd || data.totals?.vNF || 0);
     const vNFTotal = parseFiscalNumber(data.totals?.vNF || vProdTotal);
     const vIBSUFTotal = parseFiscalNumber(data.totals?.vIBSUF) || roundCurrency(sumIBSUF);
     const vIBSMunTotal = parseFiscalNumber(data.totals?.vIBSMun) || roundCurrency(sumIBSMun);
@@ -195,7 +222,7 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
 <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
   <infNFe Id="NFe${rawKey}" versao="5.00">
     <ide>
-      <cUF>${rawKey.substring(0, 2) || '35'}</cUF>
+      <cUF>${rawKey.substring(0, 2) || '51'}</cUF>
       <cNF>${rawKey.substring(35, 43) || '12345678'}</cNF>
       <natOp>${natOp}</natOp>
       <mod>55</mod>
@@ -208,6 +235,7 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
     <emit>
       <CNPJ>${emitCnpj}</CNPJ>
       <xNome>${emitNome}</xNome>
+      ${data.emitter?.ie ? `<IE>${escapeXml(data.emitter.ie)}</IE>` : ''}
     </emit>
     <dest>
       <CNPJ>${destCnpj}</CNPJ>
@@ -230,30 +258,45 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
 </NFe>`;
   }
 
-  // Se for NFS-e Nacional
-  const rawKey = (data.chNFSe || '').replace(/\D/g, '') || '35503080000000000000000000000000000000000000000101';
+  // NFS-e Padrão Nacional (DANFSe v2.0)
+  const rawKey =
+    (data.chNFSe || '').replace(/^NFSe?/i, '').replace(/[^0-9A-Za-z]/g, '') ||
+    '51018031246098585000125000000000000126120000000000';
   const nNFSe = data.nNF || '1';
-  const emitNome = data.emitter?.nome || 'Prestador Extraído do DANFSe';
+  const emitNome = escapeXml(data.emitter?.nome || 'Prestador Extraído do DANFSe');
   const emitCnpj = (data.emitter?.cnpj || '').replace(/\D/g, '') || '00000000000191';
-  const destNome = data.recipient?.nome || 'Tomador Extraído do DANFSe';
+  const destNome = escapeXml(data.recipient?.nome || 'Tomador Extraído do DANFSe');
   const destCnpj = (data.recipient?.cnpj || data.recipient?.cpf || '').replace(/\D/g, '') || '99999999000188';
 
-  const vServ = parseFiscalNumber(data.totals?.vServ || data.totals?.vNF || 1000);
-  const vBCISS = parseFiscalNumber(data.totals?.vBCISS || vServ);
-  const pAliqISS = parseFiscalNumber(data.totals?.pAliqISS || 3.0);
-  const vISS = parseFiscalNumber(data.totals?.vISSQN || (vBCISS * (pAliqISS / 100)));
-  const vTotNF = parseFiscalNumber(data.totals?.vNF || vServ);
-  const vLiq = parseFiscalNumber(data.totals?.vLiq || vTotNF);
+  const vServ = parseFiscalNumber(data.totals?.vServ ?? data.totals?.vNF ?? 0);
+  const vBCISS = parseFiscalNumber(data.totals?.vBCISS ?? vServ);
+  const pAliqISS = parseFiscalNumber(data.totals?.pAliqISS ?? 0);
+  const vISS = parseFiscalNumber(data.totals?.vISSQN ?? 0);
+  const issRetido = Boolean(data.issRetido);
+  const vISSRet = issRetido ? parseFiscalNumber(data.totals?.vISSRet ?? vISS) : 0;
+  const vRetFederais = parseFiscalNumber(data.totals?.vRetFederais ?? 0);
+  const vTotNF = parseFiscalNumber(data.totals?.vNF ?? vServ);
+  const vLiq = parseFiscalNumber(
+    data.totals?.vLiq ?? Math.max(0, vServ - vISSRet - vRetFederais)
+  );
 
-  const vIBSMun = parseFiscalNumber(data.totals?.vIBSMun || (vServ * 0.0005));
-  const vIBSUF = parseFiscalNumber(data.totals?.vIBSUF || (vServ * 0.0005));
-  const vCBS = parseFiscalNumber(data.totals?.vCBS || (vServ * 0.009));
+  const vBCReforma = parseFiscalNumber(data.totals?.vBCReforma ?? vServ);
+  const pAliqEfetUF = parseFiscalNumber(data.totals?.pAliqEfetUF ?? 0);
+  const pAliqEfetMun = parseFiscalNumber(data.totals?.pAliqEfetMun ?? 0);
+  const pAliqEfetCBS = parseFiscalNumber(data.totals?.pAliqEfetCBS ?? 0);
+  const vIBSUF = parseFiscalNumber(data.totals?.vIBSUF ?? 0);
+  const vIBSMun = parseFiscalNumber(data.totals?.vIBSMun ?? 0);
+  const vCBS = parseFiscalNumber(data.totals?.vCBS ?? 0);
+  const cst = data.cst || '';
+  const cClassTrib = data.cClassTrib || data.items?.[0]?.cClassTrib || '';
+  const cLocIncid = data.cLocIncid || rawKey.substring(0, 7);
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <CompNFSe xmlns="http://www.sped.fazenda.gov.br/nfse">
   <infNFSe Id="NFSe${rawKey}">
-    <nNFSe>${nNFSe}</nNFSe>
+    <nNFSe>${escapeXml(nNFSe)}</nNFSe>
     <dhEmi>${data.dhEmi || new Date().toISOString()}</dhEmi>
+    <cLocIncid>${cLocIncid}</cLocIncid>
     <prest>
       <CNPJ>${emitCnpj}</CNPJ>
       <xNome>${emitNome}</xNome>
@@ -263,162 +306,495 @@ export function buildXmlFromExtractedData(data: Partial<ExtractedFiscalPdf>): st
       <xNome>${destNome}</xNome>
     </toma>
     <serv>
-      <xDescServ>${data.items?.[0]?.xProd || 'Serviços Extraídos do DANFSe'}</xDescServ>
+      <xDescServ>${escapeXml(data.items?.[0]?.xProd || 'Serviços Extraídos do DANFSe')}</xDescServ>
       <valores>
         <vServ>${vServ.toFixed(2)}</vServ>
-        <vDescIncond>0.00</vDescIncond>
-        <vDed>0.00</vDed>
+        <vDescIncond>${parseFiscalNumber(data.totals?.vDescIncond ?? 0).toFixed(2)}</vDescIncond>
+        <vDed>${parseFiscalNumber(data.totals?.vDed ?? 0).toFixed(2)}</vDed>
         <vBCISS>${vBCISS.toFixed(2)}</vBCISS>
         <pAliqISS>${pAliqISS.toFixed(2)}</pAliqISS>
         <vISS>${vISS.toFixed(2)}</vISS>
+        <vISSRet>${vISSRet.toFixed(2)}</vISSRet>
+        <vRetFederais>${vRetFederais.toFixed(2)}</vRetFederais>
+        <issRetido>${issRetido ? '1' : '0'}</issRetido>
         <vTotNF>${vTotNF.toFixed(2)}</vTotNF>
         <vLiq>${vLiq.toFixed(2)}</vLiq>
       </valores>
-      <tribReforma>
-        <vBC>${vServ.toFixed(2)}</vBC>
-        <pAliqEfetMun>0.05</pAliqEfetMun>
+      <IBSCBS>
+        ${cst ? `<CST>${escapeXml(cst)}</CST>` : ''}
+        ${cClassTrib ? `<cClassTrib>${escapeXml(cClassTrib)}</cClassTrib>` : ''}
+        <vBC>${vBCReforma.toFixed(2)}</vBC>
+        <pAliqEfetMun>${pAliqEfetMun.toFixed(2)}</pAliqEfetMun>
         <vIBSMun>${vIBSMun.toFixed(2)}</vIBSMun>
-        <pAliqEfetUF>0.05</pAliqEfetUF>
+        <pAliqEfetUF>${pAliqEfetUF.toFixed(2)}</pAliqEfetUF>
         <vIBSUF>${vIBSUF.toFixed(2)}</vIBSUF>
-        <pAliqEfetCBS>0.90</pAliqEfetCBS>
+        <pAliqEfetCBS>${pAliqEfetCBS.toFixed(2)}</pAliqEfetCBS>
         <vCBS>${vCBS.toFixed(2)}</vCBS>
-      </tribReforma>
+      </IBSCBS>
     </serv>
   </infNFSe>
 </CompNFSe>`;
 }
 
 /**
- * Extração de texto vetorial básico do PDF em caso de ausência de IA
+ * Carrega documento PDF usando fallback de 3 níveis (Worker local -> Worker em memória -> CDN unpkg)
  */
-export async function extractTextFromPdfClientSide(file: File): Promise<string> {
+async function loadPdfDocumentResilient(arrayBuffer: ArrayBuffer) {
+  try {
+    const task1 = pdfjsLib.getDocument({
+      data: new Uint8Array(arrayBuffer.slice(0)),
+      useSystemFonts: true,
+    });
+    return await task1.promise;
+  } catch (err1) {
+    console.warn('[pdfFiscalReader] Tentativa 1 (worker local) falhou, ativando worker em memória:', err1);
+  }
+
+  try {
+    // @ts-ignore - import dinâmico para execução in-thread sem depender de URL externa
+    const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs');
+    if (workerModule && typeof globalThis !== 'undefined') {
+      (globalThis as Record<string, unknown>).pdfjsWorker = workerModule;
+    }
+    const task2 = pdfjsLib.getDocument({
+      data: new Uint8Array(arrayBuffer.slice(0)),
+      useSystemFonts: true,
+    });
+    return await task2.promise;
+  } catch (err2) {
+    console.warn('[pdfFiscalReader] Tentativa 2 (worker em memória) falhou, tentando CDN:', err2);
+  }
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version || '6.5.438'}/build/pdf.worker.min.mjs`;
+  const task3 = pdfjsLib.getDocument({
+    data: new Uint8Array(arrayBuffer.slice(0)),
+    useSystemFonts: true,
+  });
+  return await task3.promise;
+}
+
+/**
+ * Extrai tokens 2D (x, y, str) e texto ordenado de um PDF via `pdfjs-dist`
+ */
+export async function extractPdfTokensAndText(file: File): Promise<{
+  tokens: PdfTextToken[];
+  rawText: string;
+}> {
   const arrayBuffer = await file.arrayBuffer();
-  const decoder = new TextDecoder('latin1');
-  const rawContent = decoder.decode(arrayBuffer);
+  const pdf = await loadPdfDocumentResilient(arrayBuffer);
 
-  // Extrai trechos de texto em parênteses ou delimitadores PDF
-  const matches = rawContent.match(/\(([^()]{2,120})\)/g) || [];
-  const textPieces = matches
-    .map(m => m.slice(1, -1))
-    .filter(t => !/^\s+$/.test(t) && !/[\\%<>{}]/.test(t) && t.length > 2);
+  const tokens: PdfTextToken[] = [];
+  const pageTexts: string[] = [];
+  const maxPages = Math.min(pdf.numPages, 10);
 
-  return textPieces.join(' ');
+  for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const content = await page.getTextContent();
+
+    const linesMap = new Map<number, Array<{ x: number; str: string }>>();
+    for (const item of content.items) {
+      if (!('str' in item) || !item.str.trim()) continue;
+      const transform = Array.isArray(item.transform) ? item.transform : [1, 0, 0, 1, 0, 0];
+      const x = Math.round(Number(transform[4]) || 0);
+      const y = Math.round(Number(transform[5]) || 0);
+      tokens.push({ page: pageNum, x, y, str: item.str.trim() });
+
+      const yBucket = Math.round(y / 3) * 3;
+      const bucket = linesMap.get(yBucket) || [];
+      bucket.push({ x, str: item.str.trim() });
+      linesMap.set(yBucket, bucket);
+    }
+
+    const sortedYs = Array.from(linesMap.keys()).sort((a, b) => b - a);
+    const lines = sortedYs.map((y) => {
+      const cells = (linesMap.get(y) || []).sort((a, b) => a.x - b.x);
+      return cells.map((c) => c.str).join(' ');
+    });
+    pageTexts.push(lines.filter(Boolean).join('\n'));
+  }
+
+  return { tokens, rawText: pageTexts.join('\n') };
+}
+
+export async function extractTextFromPdfClientSide(file: File): Promise<string> {
+  const { rawText } = await extractPdfTokensAndText(file);
+  return rawText;
+}
+
+/**
+ * Localiza um rótulo na página (por coordenadas X/Y) e retorna o texto posicionado
+ * imediatamente ABAIXO dele na mesma coluna (essencial para tabelas multi-coluna do DANFSe v2.0).
+ */
+function findValueBelowLabel(
+  tokens: PdfTextToken[],
+  labelRegex: RegExp,
+  options: { xTolerance?: number; maxYDelta?: number; minYDelta?: number; occurrence?: number } = {}
+): string | undefined {
+  const xTol = options.xTolerance ?? 32;
+  const minDy = options.minYDelta ?? 4;
+  const maxDy = options.maxYDelta ?? 24;
+  const targetIdx = options.occurrence ?? 0;
+
+  // Agrupa tokens contíguos na mesma linha e mesma célula para casar rótulos compostos
+  const matches: PdfTextToken[] = [];
+  for (const t of tokens) {
+    if (labelRegex.test(t.str)) {
+      matches.push(t);
+    }
+  }
+
+  const labelToken = matches[targetIdx];
+  if (!labelToken) return undefined;
+
+  // Coleta todos os tokens na mesma página, imediatamente abaixo do rótulo e alinhados na coluna X
+  const candidates = tokens
+    .filter(
+      (t) =>
+        t.page === labelToken.page &&
+        t.y < labelToken.y - minDy &&
+        t.y >= labelToken.y - maxDy &&
+        t.x >= labelToken.x - xTol &&
+        t.x <= labelToken.x + 150
+    )
+    .sort((a, b) => b.y - a.y || a.x - b.x);
+
+  if (candidates.length === 0) return undefined;
+
+  // Pega apenas a linha mais próxima do rótulo
+  const topY = candidates[0].y;
+  const sameLine = candidates
+    .filter((c) => Math.abs(c.y - topY) <= 4)
+    .sort((a, b) => a.x - b.x);
+
+  return sameLine.map((c) => c.str).join(' ').trim();
+}
+
+function parseBrMoneyAfterLabel(text: string, labelPattern: RegExp): number | undefined {
+  const match = text.match(labelPattern);
+  if (!match || !match[1]) return undefined;
+  return parseFiscalNumber(match[1]);
+}
+
+function parseBrDateToIso(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const m = raw.match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}:\d{2}))?/);
+  if (!m) return undefined;
+  return `${m[3]}-${m[2]}-${m[1]}T${m[4] || '12:00:00'}-03:00`;
+}
+
+/**
+ * Parser determinístico especializado em DANFSe v2.0 (Padrão Nacional) e DANFE NF-e 55.
+ * Usa leitura espacial 2D (quando `tokens` estão disponíveis) + fallback por regex multi-linha.
+ */
+export function parseFiscalPdfText(
+  rawText: string,
+  tokens: PdfTextToken[] = []
+): Partial<ExtractedFiscalPdf> | null {
+  const text = rawText.replace(/\r/g, '').trim();
+  if (text.length < 30) return null;
+
+  const compactDigits = text.replace(/\s+/g, '');
+  const chNFSe =
+    text.match(/\b\d{50}\b/)?.[0] ||
+    compactDigits.match(/CHAVEDEACESSODANFS-?e[^0-9]*(\d{50})/i)?.[1];
+  const chNFe =
+    !chNFSe
+      ? text.match(/\b\d{44}\b/)?.[0] ||
+        text.replace(/[^\d]/g, ' ').match(/\b\d{44}\b/)?.[0]
+      : undefined;
+
+  const isNFSe =
+    Boolean(chNFSe) ||
+    /DANFSe|NFS-e|ISSQN|PRESTADOR\s*\/\s*FORNECEDOR|TOMADOR\s*\/\s*ADQUIRENTE/i.test(text);
+
+  const cnpjMatches = text.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/g) || [];
+
+  const getSpatialMoney = (regex: RegExp): number | undefined => {
+    if (tokens.length === 0) return undefined;
+    const val = findValueBelowLabel(tokens, regex);
+    if (!val) return undefined;
+    const m = val.match(/R?\$?\s*([\d.]+,\d{2})/) || val.match(/([\d.]+,\d{2})\s*%/);
+    return m ? parseFiscalNumber(m[1]) : undefined;
+  };
+
+  if (isNFSe) {
+    const nNF =
+      findValueBelowLabel(tokens, /^N[ÚU]MERO\s+DA\s+NFS-?e$/i)?.match(/\d+/)?.[0] ||
+      text.match(/N[ÚU]MERO\s+DA\s+NFS-?e[\s\S]{0,120}?\n\s*(\d{1,15})\b/i)?.[1] ||
+      text.match(/N[ÚU]MERO\s+DA\s+NFS-?e[\s\S]{0,80}?\b(\d{1,15})\b/i)?.[1] ||
+      (chNFSe ? String(parseInt(chNFSe.substring(23, 36), 10) || '1') : undefined);
+
+    const dhEmiRaw =
+      findValueBelowLabel(tokens, /DATA\s+E\s+HORA\s+DA\s+EMISS[ÃA]O\s+DA\s+NFS-?e/i) ||
+      text.match(/(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}:\d{2})/)?.[1] ||
+      text.match(/COMPET[ÊE]NCIA\s+DA\s+NFS-?e[\s\S]{0,100}?(\d{2}\/\d{2}\/\d{4})/i)?.[1];
+
+    const prestBlock = text.match(/PRESTADOR\s*\/\s*FORNECEDOR([\s\S]*?)TOMADOR\s*\/\s*ADQUIRENTE/i)?.[1] || '';
+    const tomaBlock = text.match(/TOMADOR\s*\/\s*ADQUIRENTE([\s\S]*?)(?:DESTINAT[ÁA]RIO|INTERMEDI[ÁA]RIO|SERVI[ÇC]O\s+PRESTADO)/i)?.[1] || '';
+
+    const extractNomeFromBlock = (block: string, occ: number, fallback: string): string => {
+      const spatial = findValueBelowLabel(tokens, /Nome\s*\/\s*Nome\s+Empresarial/i, {
+        occurrence: occ,
+        xTolerance: 20,
+      });
+      if (spatial && spatial.length > 2) return spatial;
+      const m = block.match(/Nome\s*\/\s*Nome\s+Empresarial[^\n]*\n\s*([^\n]+)/i);
+      if (m?.[1]) return m[1].replace(/\s{2,}.*$/, '').trim();
+      return fallback;
+    };
+
+    const emitNome = extractNomeFromBlock(prestBlock, 0, 'Prestador Extraído do DANFSe');
+    const tomaNome = extractNomeFromBlock(tomaBlock, 1, 'Tomador Extraído do DANFSe');
+    const emitCnpj = prestBlock.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/)?.[0] || cnpjMatches[0];
+    const tomaCnpj = tomaBlock.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/)?.[0] || cnpjMatches[1];
+
+    const descServ =
+      text.match(/Descri[çc][ãa]o\s+do\s+Servi[çc]o\s*\n([\s\S]{5,350}?)(?=\nTRIBUTA[ÇC][ÃA]O)/i)?.[1]
+        ?.replace(/\s+/g, ' ')
+        .trim() || 'Serviços Extraídos do DANFSe';
+
+    // CST / cClassTrib
+    const spatialCstClass = findValueBelowLabel(tokens, /CST\s*\/\s*cClassTrib/i);
+    const cstClassMatch =
+      spatialCstClass?.match(/(\d{3})\s*\/\s*(\d{6})/) ||
+      text.match(/CST\s*\/\s*cClassTrib[\s\S]{0,160}?(\d{3})\s*\/\s*(\d{6})/i) ||
+      text.match(/\b(\d{3})\s*\/\s*(\d{6})\b/);
+    const cst = cstClassMatch?.[1];
+    const cClassTrib = cstClassMatch?.[2];
+
+    const cLocIncid =
+      text.match(/C[óo]digo\s+IBGE\s+Incid[êe]ncia[\s\S]{0,120}?\b(\d{7})\b/i)?.[1] ||
+      (chNFSe ? chNFSe.substring(0, 7) : undefined);
+
+    // ISSQN
+    const vBCISS =
+      getSpatialMoney(/^BC\s+ISSQN$/i) ??
+      parseBrMoneyAfterLabel(text, /BC\s+ISSQN[\s\S]{0,120}?R\$\s*([\d.,]+)/i);
+    const pAliqISS =
+      getSpatialMoney(/Al[íi]quota\s+Aplicada/i) ??
+      parseBrMoneyAfterLabel(text, /Al[íi]quota\s+Aplicada[\s\S]{0,120}?([\d.,]+)\s*%/i);
+    const vISSQN =
+      getSpatialMoney(/ISSQN\s+Apurado/i) ??
+      parseBrMoneyAfterLabel(text, /ISSQN\s+Apurado[\s\S]{0,120}?R\$\s*([\d.,]+)/i);
+    const retIssRaw =
+      findValueBelowLabel(tokens, /Reten[çc][ãa]o\s+do\s+ISSQN/i) ||
+      text.match(/Reten[çc][ãa]o\s+do\s+ISSQN[\s\S]{0,120}?(N[ãa]o\s+Retido|Retido)/i)?.[1] ||
+      '';
+    const issRetido = /retido/i.test(retIssRaw) && !/n[ãa]o\s+retido/i.test(retIssRaw);
+
+    // IBS / CBS
+    const vBCReforma =
+      getSpatialMoney(/Base\s+de\s+C[áa]lculo\s+Ap[óo]s\s+Exclus/i) ??
+      parseBrMoneyAfterLabel(
+        text,
+        /Base\s+de\s+C[áa]lculo\s+Ap[óo]s\s+Exclus[õo]es\s+e\s+Redu[çc][õo]es[\s\S]{0,140}?R\$\s*([\d.,]+)/i
+      );
+    const pAliqEfetMun =
+      getSpatialMoney(/Al[íi]q\.\s*Efetiva\s+Municipal/i) ??
+      parseBrMoneyAfterLabel(text, /Al[íi]q\.\s*Efetiva\s+Municipal\s*-\s*IBS[\s\S]{0,120}?([\d.,]+)\s*%/i);
+    const vIBSMun =
+      getSpatialMoney(/Valor\s+Apurado\s+Municipal/i) ??
+      parseBrMoneyAfterLabel(text, /Valor\s+Apurado\s+Municipal\s*-\s*IBS[\s\S]{0,120}?R\$\s*([\d.,]+)/i);
+    const pAliqEfetUF =
+      getSpatialMoney(/Al[íi]q\.\s*Efetiva\s+Estadual/i) ??
+      parseBrMoneyAfterLabel(text, /Al[íi]q\.\s*Efetiva\s+Estadual\s*-\s*IBS[\s\S]{0,120}?([\d.,]+)\s*%/i);
+    const vIBSUF =
+      getSpatialMoney(/Valor\s+Apurado\s+Estadual/i) ??
+      getSpatialMoney(/Valor\s+Total\s+Apurado\s*-\s*IBS/i) ??
+      parseBrMoneyAfterLabel(text, /Valor\s+Apurado\s+Estadual\s*-\s*IBS[\s\S]{0,120}?R\$\s*([\d.,]+)/i);
+    const pAliqEfetCBS =
+      getSpatialMoney(/Al[íi]quota\s+Efetiva\s*-\s*CBS/i) ??
+      parseBrMoneyAfterLabel(text, /Al[íi]quota\s+Efetiva\s*-\s*CBS[\s\S]{0,120}?([\d.,]+)\s*%/i);
+    const vCBS =
+      getSpatialMoney(/Valor\s+Total\s+Apurado\s*-\s*CBS/i) ??
+      parseBrMoneyAfterLabel(text, /Valor\s+Total\s+Apurado\s*-\s*CBS[\s\S]{0,120}?R\$\s*([\d.,]+)/i);
+
+    // Totais da NFS-e
+    const vServ =
+      getSpatialMoney(/VALOR\s+DA\s+OPERA[ÇC][ÃA]O\s*\/\s*SERVI[ÇC]O/i) ??
+      parseBrMoneyAfterLabel(text, /VALOR\s+DA\s+OPERA[ÇC][ÃA]O\s*\/\s*SERVI[ÇC]O[\s\S]{0,140}?R\$\s*([\d.,]+)/i) ??
+      vBCISS;
+    const vRetFederais =
+      getSpatialMoney(/Total\s+das\s+Reten[çc][õo]es/i) ??
+      getSpatialMoney(/^IRRF$/i) ??
+      parseBrMoneyAfterLabel(text, /Total\s+das\s+Reten[çc][õo]es[\s\S]{0,140}?R\$\s*([\d.,]+)/i) ??
+      parseBrMoneyAfterLabel(text, /IRRF[\s\S]{0,100}?R\$\s*([\d.,]+)/i) ??
+      0;
+    const vLiq =
+      getSpatialMoney(/VALOR\s+L[ÍI]QUIDO\s+DA\s+NFS-?e\s*\+\s*IBS\/CBS/i) ??
+      getSpatialMoney(/^VALOR\s+L[ÍI]QUIDO\s+DA\s+NFS-?e$/i) ??
+      parseBrMoneyAfterLabel(text, /VALOR\s+L[ÍI]QUIDO\s+DA\s+NFS-?e\s*\+\s*IBS\/CBS[\s\S]{0,120}?R\$\s*([\d.,]+)/i) ??
+      parseBrMoneyAfterLabel(text, /VALOR\s+L[ÍI]QUIDO\s+DA\s+NFS-?e[\s\S]{0,120}?R\$\s*([\d.,]+)/i);
+
+    if (!vServ && !chNFSe && !emitCnpj) {
+      return null;
+    }
+
+    const finalVServ = vServ ?? 0;
+
+    return {
+      docType: 'NFSE_NACIONAL',
+      chNFSe,
+      nNF: nNF || '1',
+      dhEmi: parseBrDateToIso(dhEmiRaw),
+      cst,
+      cClassTrib,
+      issRetido,
+      cLocIncid,
+      emitter: { nome: emitNome, cnpj: emitCnpj },
+      recipient: { nome: tomaNome, cnpj: tomaCnpj },
+      items: [
+        {
+          nItem: 1,
+          xProd: descServ,
+          cClassTrib,
+          vProd: finalVServ,
+          vBC: vBCReforma ?? finalVServ,
+          pIBSUF: pAliqEfetUF ?? 0,
+          vIBSUF: vIBSUF ?? 0,
+          pIBSMun: pAliqEfetMun ?? 0,
+          vIBSMun: vIBSMun ?? 0,
+          pCBS: pAliqEfetCBS ?? 0,
+          vCBS: vCBS ?? 0,
+        },
+      ],
+      totals: {
+        vProd: finalVServ,
+        vServ: finalVServ,
+        vNF: finalVServ,
+        vBCISS: vBCISS ?? finalVServ,
+        pAliqISS: pAliqISS ?? 0,
+        vISSQN: vISSQN ?? 0,
+        vISSRet: issRetido ? vISSQN ?? 0 : 0,
+        vRetFederais,
+        vBCReforma: vBCReforma ?? finalVServ,
+        pAliqEfetUF: pAliqEfetUF ?? 0,
+        pAliqEfetMun: pAliqEfetMun ?? 0,
+        pAliqEfetCBS: pAliqEfetCBS ?? 0,
+        vIBSUF: vIBSUF ?? 0,
+        vIBSMun: vIBSMun ?? 0,
+        vCBS: vCBS ?? 0,
+        vLiq: vLiq ?? Math.max(0, finalVServ - (issRetido ? vISSQN ?? 0 : 0) - vRetFederais),
+      },
+    };
+  }
+
+  // DANFE NF-e Modelo 55
+  const vNF =
+    getSpatialMoney(/VALOR\s+TOTAL\s+DA\s+NOTA/i) ??
+    parseBrMoneyAfterLabel(text, /VALOR\s+TOTAL\s+DA\s+NOTA[\s\S]{0,120}?([\d.]+,\d{2})/i) ??
+    parseBrMoneyAfterLabel(text, /VALOR\s+TOTAL\s+DOS\s+PRODUTOS[\s\S]{0,120}?([\d.]+,\d{2})/i);
+  const nNF =
+    text.match(/N[º°o.]\s*0*(\d{1,9})/i)?.[1] ||
+    (chNFe ? String(parseInt(chNFe.substring(25, 34), 10) || '1') : undefined);
+
+  if (!vNF && !chNFe) return null;
+
+  return {
+    docType: 'NFE_55',
+    chNFe,
+    nNF: nNF || '1',
+    emitter: { nome: 'Emitente Extraído do DANFE', cnpj: cnpjMatches[0] },
+    recipient: { nome: 'Destinatário Extraído do DANFE', cnpj: cnpjMatches[1] },
+    items: [
+      {
+        nItem: 1,
+        xProd: 'Mercadorias Extraídas do DANFE',
+        vProd: vNF ?? 0,
+        vBC: vNF ?? 0,
+      },
+    ],
+    totals: {
+      vProd: vNF ?? 0,
+      vNF: vNF ?? 0,
+    },
+  };
 }
 
 /**
  * Função Principal de Leitura de Nota Fiscal em PDF
  */
 export async function readFiscalPdf(
-  file: File, 
+  file: File,
   _apiKeyOverride?: string
 ): Promise<ExtractedFiscalPdf> {
-  // 1. Tenta OCR e Análise Estruturada via Serverless Function segura (/api/extract-pdf)
+  // 1. Extração vetorial real via pdfjs-dist (loader 3-níveis + leitura espacial 2D)
+  let rawText = '';
   try {
-    const base64Pdf = await fileToBase64(file);
-
-    const authHeaders = await getApiAuthHeaders();
-    const response = await fetch('/api/extract-pdf', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        mode: 'fiscal_reader',
-        base64Data: base64Pdf
-      })
-    });
-
-    if (response.ok) {
-      const parsed = await response.json();
-      const xmlGenerated = buildXmlFromExtractedData(parsed);
-
+    const extracted = await extractPdfTokensAndText(file);
+    rawText = extracted.rawText;
+    const localParsed = parseFiscalPdfText(rawText, extracted.tokens);
+    if (
+      localParsed &&
+      (localParsed.totals?.vNF ||
+        localParsed.totals?.vServ ||
+        localParsed.chNFSe ||
+        localParsed.chNFe)
+    ) {
+      const xmlGenerated = buildXmlFromExtractedData(localParsed);
       return {
-        docType: parsed.docType === 'NFSE_NACIONAL' ? 'NFSE_NACIONAL' : 'NFE_55',
-        chNFe: parsed.chNFe,
-        chNFSe: parsed.chNFSe,
-        nNF: parsed.nNF,
-        serie: parsed.serie,
-        dhEmi: parsed.dhEmi,
-        natOp: parsed.natOp,
-        emitter: parsed.emitter || { nome: 'Emitente Extraído do DANFE' },
-        recipient: parsed.recipient || { nome: 'Destinatário Extraído do DANFE' },
-        items: Array.isArray(parsed.items) && parsed.items.length > 0 ? parsed.items : [],
-        totals: parsed.totals || { vProd: 0, vNF: 0 },
+        docType: localParsed.docType || 'NFE_55',
+        chNFe: localParsed.chNFe,
+        chNFSe: localParsed.chNFSe,
+        nNF: localParsed.nNF,
+        serie: localParsed.serie,
+        dhEmi: localParsed.dhEmi,
+        natOp: localParsed.natOp,
+        cst: localParsed.cst,
+        cClassTrib: localParsed.cClassTrib,
+        issRetido: localParsed.issRetido,
+        cLocIncid: localParsed.cLocIncid,
+        emitter: localParsed.emitter || { nome: 'Emitente Extraído do PDF' },
+        recipient: localParsed.recipient || { nome: 'Destinatário Extraído do PDF' },
+        items: localParsed.items || [],
+        totals: localParsed.totals || { vProd: 0, vNF: 0 },
         xmlGenerated,
-        source: 'ai_vision'
+        source: 'text_stream',
+        rawText,
       };
-    } else {
-      const errorText = await response.text();
-      console.warn('API interna /api/extract-pdf retornou erro, acionando fallback vetorial:', response.status, errorText);
     }
   } catch (err) {
-    console.warn('Falha na comunicação com a API de extração de PDF, tentando fallback vetorial local:', err);
+    console.warn('[pdfFiscalReader] Falha na extração vetorial local, tentando IA multimodal:', err);
   }
 
+  // 2. Fallback para PDF escaneado (imagem): OCR Multimodal via /api/extract-pdf
+  const base64Pdf = await fileToBase64(file);
+  const authHeaders = await getApiAuthHeaders();
+  const response = await fetch('/api/extract-pdf', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      mode: 'fiscal_reader',
+      base64Data: base64Pdf,
+    }),
+  });
 
-  // Fallback: Análise vetorial de texto local
-  const rawText = await extractTextFromPdfClientSide(file);
+  if (response.ok) {
+    const parsed = (await response.json()) as Partial<ExtractedFiscalPdf>;
+    const xmlGenerated = buildXmlFromExtractedData(parsed);
 
-  // Busca de Chave de 44 dígitos
-  const keyMatches = rawText.match(/\b\d{44}\b/g) || rawText.replace(/\s+/g, '').match(/\b\d{44}\b/g);
-  const chNFe = keyMatches?.[0];
+    return {
+      docType: parsed.docType === 'NFSE_NACIONAL' ? 'NFSE_NACIONAL' : 'NFE_55',
+      chNFe: parsed.chNFe,
+      chNFSe: parsed.chNFSe,
+      nNF: parsed.nNF,
+      serie: parsed.serie,
+      dhEmi: parsed.dhEmi,
+      natOp: parsed.natOp,
+      cst: parsed.cst,
+      cClassTrib: parsed.cClassTrib,
+      issRetido: parsed.issRetido,
+      emitter: parsed.emitter || { nome: 'Emitente Extraído do PDF' },
+      recipient: parsed.recipient || { nome: 'Destinatário Extraído do PDF' },
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+      totals: parsed.totals || { vProd: 0, vNF: 0 },
+      xmlGenerated,
+      source: 'ai_vision',
+      rawText,
+    };
+  }
 
-  // Busca de Chave de 50 dígitos (NFS-e)
-  const nfseKeyMatches = rawText.match(/\b\d{50}\b/g) || rawText.replace(/\s+/g, '').match(/\b\d{50}\b/g);
-  const chNFSe = nfseKeyMatches?.[0];
-
-  // Busca de CNPJ
-  const cnpjMatches = rawText.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/g) || [];
-
-  const isNFSe = Boolean(chNFSe) || rawText.toLowerCase().includes('danfse') || rawText.toLowerCase().includes('issqn');
-
-  const fallbackData: Partial<ExtractedFiscalPdf> = {
-    docType: isNFSe ? 'NFSE_NACIONAL' : 'NFE_55',
-    chNFe,
-    chNFSe,
-    nNF: '1',
-    emitter: {
-      nome: 'Emitente do Documento em PDF',
-      cnpj: cnpjMatches[0] || '00000000000191'
-    },
-    recipient: {
-      nome: 'Destinatário do Documento em PDF',
-      cnpj: cnpjMatches[1] || '99999999000188'
-    },
-    items: [
-      {
-        nItem: 1,
-        xProd: 'Item Extraído do PDF (Leitura Local)',
-        vProd: 1000,
-        vBC: 1000,
-        pIBSUF: 0.05,
-        vIBSUF: 0.50,
-        pIBSMun: 0.05,
-        vIBSMun: 0.50,
-        pCBS: 0.90,
-        vCBS: 9.00
-      }
-    ],
-    totals: {
-      vProd: 1000,
-      vNF: 1000,
-      vIBSUF: 0.50,
-      vIBSMun: 0.50,
-      vCBS: 9.00
-    }
-  };
-
-  const xmlGenerated = buildXmlFromExtractedData(fallbackData);
-
-  return {
-    docType: isNFSe ? 'NFSE_NACIONAL' : 'NFE_55',
-    chNFe,
-    chNFSe,
-    nNF: '1',
-    emitter: fallbackData.emitter!,
-    recipient: fallbackData.recipient!,
-    items: fallbackData.items!,
-    totals: fallbackData.totals!,
-    xmlGenerated,
-    source: 'text_stream',
-    rawText
-  };
+  throw new Error(
+    'Este PDF parece ser uma imagem escaneada sem camada de texto. Faça login para ativar a leitura por IA ou envie o arquivo XML da nota fiscal.'
+  );
 }

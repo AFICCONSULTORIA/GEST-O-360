@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, ChevronRight, Search, Star } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Search, Star, Wrench } from 'lucide-react';
 import type { View } from '../../types';
 import type { NavAlert, NavCategory, NavItem } from './navigationItems';
 
@@ -11,6 +11,7 @@ interface HomeHubProps {
   recentViews: View[];
   favorites: View[];
   alerts: NavAlert[];
+  maintenanceViews?: Partial<Record<View, boolean>>;
   onNavigate: (view: View) => void;
   onToggleFavorite: (view: View) => void;
   onOpenSearch: () => void;
@@ -27,7 +28,7 @@ const CARD = 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border
 const FOCUS = 'cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600';
 
 export const HomeHub = ({
-  userName, institutionName, categories, items, recentViews, favorites, alerts, onNavigate, onToggleFavorite, onOpenSearch,
+  userName, institutionName, categories, items, recentViews, favorites, alerts, maintenanceViews, onNavigate, onToggleFavorite, onOpenSearch,
 }: HomeHubProps) => {
   const pick = (views: View[]) => views
     .map((view) => items.find((item) => item.id === view))
@@ -52,8 +53,15 @@ export const HomeHub = ({
               <span className="w-10 h-10 shrink-0 rounded-lg flex items-center justify-center bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                 <Icon size={20} />
               </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-neutral-900 dark:text-white leading-snug">{item.label}</span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900 dark:text-white leading-snug">
+                  <span className="truncate">{item.label}</span>
+                  {maintenanceViews?.[item.id] && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                      <Wrench size={10} /> Manutenção
+                    </span>
+                  )}
+                </span>
                 <span className="block text-xs text-neutral-500 dark:text-neutral-400 truncate">{item.categoryLabel}</span>
               </span>
             </button>
@@ -130,6 +138,11 @@ export const HomeHub = ({
                         >
                           <Icon size={18} className="shrink-0 text-neutral-500 dark:text-neutral-400" />
                           <span className="truncate">{item.label}</span>
+                          {maintenanceViews?.[item.id] && (
+                            <span className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                              <Wrench size={10} /> Manutenção
+                            </span>
+                          )}
                         </button>
                         <button
                           type="button"

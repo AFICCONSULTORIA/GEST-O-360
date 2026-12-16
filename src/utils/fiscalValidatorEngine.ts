@@ -652,57 +652,113 @@ export function validateChaveNFe(chave: string): {
 }
 
 /**
- * Validação de Chave de Acesso de Nota de Serviço (NFS-e Padrão Nacional - 50 dígitos)
- * Estrutura: cMun (7) + tpInsc (1) + CNPJ/CPF (14) + serie (5) + nNFSe (15) + cVerif (8) = 50 dígitos
+ * Validação e decodificação oficial da Chave de Acesso da NFS-e Padrão Nacional (50 caracteres)
+ * Estrutura Oficial (ADN / Sefin Nacional — NT 008 / Resolução CGSN):
+ * - Pos 01..07 (7):  cMun (Código IBGE do Município)
+ * - Pos 08     (1):  ambGer (1 = Sistema Próprio Municipal, 2 = Sefin Nacional)
+ * - Pos 09     (1):  tpInsc (1 = CPF, 2 = CNPJ)
+ * - Pos 10..23 (14): Inscrição Federal do Emitente (CNPJ 14 posições ou 000 + CPF 11 dígitos)
+ * - Pos 24..36 (13): nNFSe (Número sequencial da NFS-e)
+ * - Pos 37..40 (4):  AAMM (Ano e Mês de emissão)
+ * - Pos 41..49 (9):  cCodigo (Código numérico aleatório)
+ * - Pos 50     (1):  DV (Dígito Verificador)
  */
 export function validateChaveNFSeNacional(chave: string): { 
   valid: boolean; 
   reason?: string;
   cMun?: string;
   munNome?: string;
+  ambGer?: string;
+  ambGerNome?: string;
   tpInsc?: string;
   tipoInscricaoNome?: string;
   insc?: string;
   inscFormatada?: string;
   serie?: string;
   nNFSe?: string;
+  aamm?: string;
+  competencia?: string;
   cVerif?: string;
+  dv?: string;
   documentCategory?: 'SERVICO';
 } {
-  const clean = chave.replace(/\D/g, '');
+  // Remove prefixo "NFS"/"NFSe" se colado junto do Id e espaços/pontuação, preservando alfanuméricos (CNPJ alfanumérico 2026)
+  const clean = chave.replace(/^NFSe?/i, '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
   if (!clean) return { valid: false, reason: 'Chave de acesso da Nota de Serviço não informada.' };
 
   const cMun = clean.length >= 7 ? clean.substring(0, 7) : undefined;
-  const tpInsc = clean.length >= 8 ? clean.substring(7, 8) : undefined;
-  const insc = clean.length >= 22 ? clean.substring(8, 22) : undefined;
-  const serie = clean.length >= 27 ? clean.substring(22, 27) : undefined;
-  const nNFSe = clean.length >= 42 ? clean.substring(27, 42) : undefined;
-  const cVerif = clean.length >= 50 ? clean.substring(42, 50) : undefined;
+  const ambGer = clean.length >= 8 ? clean.substring(7, 8) : undefined;
+  const tpInsc = clean.length >= 9 ? clean.substring(8, 9) : undefined;
+  const insc = clean.length >= 23 ? clean.substring(9, 23) : undefined;
+  const nNFSeRaw = clean.length >= 36 ? clean.substring(23, 36) : undefined;
+  const aamm = clean.length >= 40 ? clean.substring(36, 40) : undefined;
+  const cVerif = clean.length >= 49 ? clean.substring(40, 49) : undefined;
+  const dv = clean.length >= 50 ? clean.substring(49, 50) : undefined;
 
-  const tipoInscricaoNome = tpInsc ? (tpInsc === '2' ? 'CPF' : 'CNPJ') : undefined;
+  const ambGerNome =
+    ambGer === '1'
+      ? 'Sistema Próprio do Município'
+      : ambGer === '2'
+      ? 'Sefin Nacional (Emissor Nacional)'
+      : ambGer
+      ? `Ambiente ${ambGer}`
+      : undefined;
+
+  const tipoInscricaoNome =
+    tpInsc === '1' ? 'CPF' : tpInsc === '2' ? 'CNPJ' : tpInsc ? 'CNPJ/CPF' : undefined;
+
   let inscFormatada = insc;
-  if (insc && tpInsc === '2') {
+  if (insc && tpInsc === '1') {
     inscFormatada = insc.slice(-11).replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
-  } else if (insc) {
-    inscFormatada = insc.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  } else if (insc && insc.length === 14) {
+    inscFormatada = insc.replace(/^([0-9A-Z]{2})([0-9A-Z]{3})([0-9A-Z]{3})([0-9A-Z]{4})([0-9]{2})$/, '$1.$2.$3/$4-$5');
   }
 
+  const competencia =
+    aamm && /^\d{4}$/.test(aamm) ? `${aamm.substring(2, 4)}/20${aamm.substring(0, 2)}` : undefined;
+
   const munNome = cMun ? (COMMON_IBGE_MUN[cMun] || `Município IBGE ${cMun}`) : undefined;
+  const nNFSe = nNFSeRaw ? String(parseInt(nNFSeRaw, 10) || nNFSeRaw) : undefined;
 
   if (clean.length !== 50) {
-    return { 
-      valid: false, 
-      reason: `Chave de Nota de Serviço (NFS-e Nacional) possui ${clean.length} dígitos (esperado: exatamente 50 dígitos).`,
+    return {
+      valid: false,
+      reason: `Chave de Nota de Serviço (NFS-e Nacional) possui ${clean.length} caracteres (esperado: exatamente 50).`,
       cMun,
       munNome,
+      ambGer,
+      ambGerNome,
       tpInsc,
       tipoInscricaoNome,
       insc,
       inscFormatada,
-      serie: serie ? String(parseInt(serie, 10) || serie) : undefined,
-      nNFSe: nNFSe ? String(parseInt(nNFSe, 10) || nNFSe) : undefined,
+      nNFSe,
+      aamm,
+      competencia,
       cVerif,
-      documentCategory: 'SERVICO'
+      dv,
+      documentCategory: 'SERVICO',
+    };
+  }
+
+  if (cMun && !/^\d{7}$/.test(cMun)) {
+    return {
+      valid: false,
+      reason: 'Os 7 primeiros dígitos da chave NFS-e devem corresponder ao código IBGE numérico do município.',
+      cMun,
+      munNome,
+      ambGer,
+      ambGerNome,
+      tpInsc,
+      tipoInscricaoNome,
+      insc,
+      inscFormatada,
+      nNFSe,
+      aamm,
+      competencia,
+      cVerif,
+      dv,
+      documentCategory: 'SERVICO',
     };
   }
 
@@ -710,14 +766,18 @@ export function validateChaveNFSeNacional(chave: string): {
     valid: true,
     cMun,
     munNome,
+    ambGer,
+    ambGerNome,
     tpInsc,
     tipoInscricaoNome,
     insc,
     inscFormatada,
-    serie: serie ? String(parseInt(serie, 10) || serie) : undefined,
-    nNFSe: nNFSe ? String(parseInt(nNFSe, 10) || nNFSe) : undefined,
+    nNFSe,
+    aamm,
+    competencia,
     cVerif,
-    documentCategory: 'SERVICO'
+    dv,
+    documentCategory: 'SERVICO',
   };
 }
 

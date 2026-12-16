@@ -14,6 +14,7 @@ interface AppSidebarProps {
   activeView: View;
   institutionName?: string;
   badges: Partial<Record<View, number>>;
+  maintenanceViews?: Partial<Record<View, boolean>>;
   mobileOpen: boolean;
   onMobileClose: () => void;
   onNavigate: (view: View) => void;
@@ -32,7 +33,7 @@ const readCollapsed = (): boolean => {
 };
 
 export const AppSidebar = ({
-  categories, items, favorites, activeView, institutionName, badges, mobileOpen, onMobileClose, onNavigate,
+  categories, items, favorites, activeView, institutionName, badges, maintenanceViews, mobileOpen, onMobileClose, onNavigate,
 }: AppSidebarProps) => {
   const [collapsed, setCollapsed] = React.useState(readCollapsed);
   const activeCategory = categories.find((c) => c.items.some((i) => i.id === activeView))?.id;
@@ -89,6 +90,7 @@ export const AppSidebar = ({
         active={activeView === item.id}
         collapsed={compact}
         badge={badges[item.id]}
+        inMaintenance={Boolean(maintenanceViews?.[item.id])}
         onClick={() => onNavigate(item.id)}
       />
     );

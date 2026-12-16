@@ -1,0 +1,201 @@
+/* ============================================================================
+   Manutenção Animada Divertida ("Café do TI & Servidor Rebelde")
+   100% scoped sob .g360-maint-stage
+   ============================================================================ */
+
+.g360-maint-stage {
+  position: relative;
+  width: 100%;
+  min-height: 310px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #165e53 0%, #0e3d42 65%, #09272b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 16px 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.g360-maint-stage.is-compact {
+  min-height: 185px;
+  padding: 12px;
+}
+
+.g360-maint-svg {
+  width: 100%;
+  max-width: 380px;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.g360-maint-stage.is-compact .g360-maint-svg {
+  max-width: 220px;
+}
+
+/* Servidor tremendo */
+.g360-m-server {
+  transform-origin: 190px 150px;
+  animation: g360-m-rattle 2.2s ease-in-out infinite;
+}
+
+.g360-maint-stage.is-turbo .g360-m-server {
+  animation: g360-m-rattle 0.45s ease-in-out infinite;
+}
+
+/* Fumaça cartoon saindo do servidor */
+.g360-m-puff-1 {
+  transform-origin: 172px 72px;
+  animation: g360-m-puff 2.4s ease-out infinite 0s;
+}
+.g360-m-puff-2 {
+  transform-origin: 198px 66px;
+  animation: g360-m-puff 2.4s ease-out infinite 0.8s;
+}
+.g360-m-puff-3 {
+  transform-origin: 220px 72px;
+  animation: g360-m-puff 2.4s ease-out infinite 1.6s;
+}
+
+/* Braço do técnico balançando a chave inglesa */
+.g360-m-wrench-arm {
+  transform-origin: 96px 154px;
+  animation: g360-m-swing 1.15s ease-in-out infinite;
+}
+
+.g360-maint-stage.is-turbo .g360-m-wrench-arm {
+  animation: g360-m-swing 0.35s ease-in-out infinite;
+}
+
+/* Cabeça do técnico balançando no ritmo */
+.g360-m-tech-head {
+  transform-origin: 86px 124px;
+  animation: g360-m-nod 1.15s ease-in-out infinite;
+}
+
+.g360-maint-stage.is-turbo .g360-m-tech-head {
+  animation: g360-m-nod 0.35s ease-in-out infinite;
+}
+
+/* Engrenagens girando */
+.g360-m-gear-big {
+  transform-origin: 292px 118px;
+  animation: g360-m-spin 5s linear infinite;
+}
+
+.g360-m-gear-small {
+  transform-origin: 326px 146px;
+  animation: g360-m-spin-rev 3.2s linear infinite;
+}
+
+.g360-maint-stage.is-turbo .g360-m-gear-big {
+  animation-duration: 1.2s;
+}
+
+.g360-maint-stage.is-turbo .g360-m-gear-small {
+  animation-duration: 0.8s;
+}
+
+/* Vapor do café */
+.g360-m-steam-1 {
+  animation: g360-m-steam 2s ease-in-out infinite 0s;
+}
+.g360-m-steam-2 {
+  animation: g360-m-steam 2s ease-in-out infinite 0.6s;
+}
+.g360-m-steam-3 {
+  animation: g360-m-steam 2s ease-in-out infinite 1.2s;
+}
+
+/* LEDs piscando */
+.g360-m-led-1 {
+  animation: g360-m-blink 0.9s steps(2, end) infinite;
+}
+.g360-m-led-2 {
+  animation: g360-m-blink 1.3s steps(2, end) infinite 0.3s;
+}
+
+/* Barra de progresso que chega em 99% e volta pra 15% */
+.g360-m-progress-bar {
+  animation: g360-m-stuck99 5.5s ease-in-out infinite;
+}
+
+.g360-maint-stage.is-turbo .g360-m-progress-bar {
+  animation-duration: 2s;
+}
+
+/* Faísca da chave inglesa */
+.g360-m-clank {
+  transform-origin: 138px 158px;
+  animation: g360-m-clank-pop 1.15s ease-out infinite;
+}
+
+.g360-maint-stage.is-turbo .g360-m-clank {
+  animation-duration: 0.35s;
+}
+
+@keyframes g360-m-rattle {
+  0%, 72%, 100% { transform: translate(0, 0) rotate(0deg); }
+  76% { transform: translate(-2px, -2px) rotate(-1.2deg); }
+  80% { transform: translate(2px, 0px) rotate(1.2deg); }
+  84% { transform: translate(-2px, 1px) rotate(-1deg); }
+  88% { transform: translate(2px, -1px) rotate(0.8deg); }
+  92% { transform: translate(0, 0) rotate(0deg); }
+}
+
+@keyframes g360-m-puff {
+  0% { opacity: 0; transform: translateY(4px) scale(0.45); }
+  25% { opacity: 0.85; }
+  100% { opacity: 0; transform: translateY(-34px) scale(1.35); }
+}
+
+@keyframes g360-m-swing {
+  0%, 100% { transform: rotate(-18deg); }
+  45% { transform: rotate(24deg); }
+  60% { transform: rotate(16deg); }
+}
+
+@keyframes g360-m-nod {
+  0%, 100% { transform: rotate(-4deg); }
+  45% { transform: rotate(6deg); }
+}
+
+@keyframes g360-m-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes g360-m-spin-rev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes g360-m-steam {
+  0% { opacity: 0; transform: translateY(4px); }
+  40% { opacity: 0.85; }
+  100% { opacity: 0; transform: translateY(-14px); }
+}
+
+@keyframes g360-m-blink {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
+@keyframes g360-m-stuck99 {
+  0% { width: 12px; }
+  55% { width: 82px; }
+  78% { width: 88px; }
+  84% { width: 88px; }
+  90% { width: 14px; }
+  100% { width: 12px; }
+}
+
+@keyframes g360-m-clank-pop {
+  0%, 38% { opacity: 0; transform: scale(0.4); }
+  46% { opacity: 1; transform: scale(1.15); }
+  65%, 100% { opacity: 0; transform: scale(1.4); }
+}

@@ -4,7 +4,7 @@ import {
   HeartPulse, UploadCloud, GraduationCap, FileSpreadsheet, 
   FileText, Sun, Moon, LogOut, Search, Menu, X, 
   ChevronRight, ChevronLeft, Compass, ShieldAlert, Sparkles, CheckCircle2,
-  Bot
+  Bot, Wrench
 } from 'lucide-react';
 import { SaaSActiveTab, SaaSNavGroup } from './types';
 import { Institution, AdminUser } from '../../types';
@@ -16,6 +16,7 @@ interface SaaSAdminLayoutProps {
   institutionsCount: number;
   usersCount: number;
   openTicketsCount: number;
+  maintenanceCount?: number;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onSignOut: () => void;
@@ -30,6 +31,7 @@ export const SaaSAdminLayout: React.FC<SaaSAdminLayoutProps> = ({
   institutionsCount,
   usersCount,
   openTicketsCount,
+  maintenanceCount = 0,
   darkMode,
   onToggleDarkMode,
   onSignOut,
@@ -100,6 +102,14 @@ export const SaaSAdminLayout: React.FC<SaaSAdminLayoutProps> = ({
           label: 'Comunicados Oficiais',
           icon: Bell,
           description: 'Alertas prioritários para prefeituras'
+        },
+        {
+          id: 'maintenance',
+          label: 'Manutenção de Abas',
+          icon: Wrench,
+          badge: maintenanceCount > 0 ? maintenanceCount : undefined,
+          badgeColor: 'amber',
+          description: 'Mensagens de manutenção por módulo do sistema'
         }
       ]
     },

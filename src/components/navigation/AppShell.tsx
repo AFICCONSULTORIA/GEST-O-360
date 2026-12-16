@@ -15,6 +15,7 @@ interface AppShellProps {
   currentInstitution: Institution | null;
   alerts: NavAlert[];
   badges: Partial<Record<View, number>>;
+  maintenanceViews?: Partial<Record<View, boolean>>;
   darkMode: boolean;
   searchOpen: boolean;
   onSearchOpenChange: (open: boolean) => void;
@@ -27,7 +28,7 @@ interface AppShellProps {
 
 /** Moldura do painel: menu lateral, cabeçalho e busca global. */
 export const AppShell = ({
-  navigation, activeView, currentUser, currentInstitution, alerts, badges, darkMode, searchOpen, onSearchOpenChange,
+  navigation, activeView, currentUser, currentInstitution, alerts, badges, maintenanceViews, darkMode, searchOpen, onSearchOpenChange,
   onNavigate, onToggleTheme, onChangePassword, onLogout, children,
 }: AppShellProps) => {
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -70,6 +71,7 @@ export const AppShell = ({
         activeView={activeView}
         institutionName={currentInstitution?.name}
         badges={badges}
+        maintenanceViews={maintenanceViews}
         mobileOpen={mobileOpen}
         onMobileClose={() => setMobileOpen(false)}
         onNavigate={go}

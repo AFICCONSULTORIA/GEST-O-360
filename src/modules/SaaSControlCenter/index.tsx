@@ -54,7 +54,9 @@ import { SaaSControlCenterPdfExtractor } from './SaaSControlCenterPdfExtractor';
 import { SaaSControlCenterProposal } from './SaaSControlCenterProposal';
 import { SupportDeskModule } from '../SupportDesk';
 import { SaaSControlCenterAnnouncements } from './SaaSControlCenterAnnouncements';
+import { SaaSControlCenterMaintenance } from './SaaSControlCenterMaintenance';
 import { SaaSControlCenterAuditLogs } from './SaaSControlCenterAuditLogs';
+import { fetchActiveModuleMaintenance } from '../../services/moduleMaintenanceService';
 import { SaaSAdminLayout } from './SaaSAdminLayout';
 import { SaaSCommandPalette } from './SaaSCommandPalette';
 import { AnimatedAgentOffice } from './components/AnimatedAgentOffice';
@@ -154,6 +156,11 @@ export const SaaSControlCenter: React.FC<SaaSControlCenterProps> = ({
   const [activeTab, setActiveTab] = useState<SaaSActiveTab>('tenants');
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [maintenanceCount, setMaintenanceCount] = useState(0);
+
+  useEffect(() => {
+    fetchActiveModuleMaintenance().then((items) => setMaintenanceCount(items.length));
+  }, []);
 
   // Filtros na Gestão de Usuários
   const [userFilterMunicipality, setUserFilterMunicipality] = useState<string>('all');
@@ -671,6 +678,7 @@ export const SaaSControlCenter: React.FC<SaaSControlCenterProps> = ({
       institutionsCount={institutions.length}
       usersCount={adminUsers.length}
       openTicketsCount={openTickets.length}
+      maintenanceCount={maintenanceCount}
       darkMode={darkMode}
       onToggleDarkMode={() => setDarkMode(!darkMode)}
       onSignOut={handleSignOut}
@@ -1294,6 +1302,17 @@ export const SaaSControlCenter: React.FC<SaaSControlCenterProps> = ({
       {activeTab === 'announcements' && (
         <div className="mt-8">
           <SaaSControlCenterAnnouncements institutions={institutions} currentUser={currentUser} />
+        </div>
+      )}
+
+      {/* CONTEÚDO 5.2: MANUTENÇÃO DE ABAS DO SISTEMA */}
+      {activeTab === 'maintenance' && (
+        <div className="mt-8">
+          <SaaSControlCenterMaintenance
+            institutions={institutions}
+            currentUser={currentUser}
+            onActiveCountChange={setMaintenanceCount}
+          />
         </div>
       )}
 

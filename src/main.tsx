@@ -1,6 +1,7 @@
 import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import './index.css';
 import { pruneOversizedLocalStorageCaches } from './lib/safeStorage';
 
@@ -92,8 +93,10 @@ const ModuleFallback = () => (
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Suspense fallback={<ModuleFallback />}>
-      <App />
-    </Suspense>
+    <AppErrorBoundary fullScreen>
+      <Suspense fallback={<ModuleFallback />}>
+        <App />
+      </Suspense>
+    </AppErrorBoundary>
   </StrictMode>
 );
