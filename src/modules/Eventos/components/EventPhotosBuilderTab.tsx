@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Cloud,
   Copy,
   Download,
   ImagePlus,
@@ -9,6 +10,7 @@ import {
   Move,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -17,6 +19,14 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { showToast } from '../../../components/ui/Toast';
+import type { Institution } from '../../../types';
+import {
+  deleteAllSyncedEventPhotoItems,
+  deleteSyncedEventPhotoItem,
+  listSyncedEventPhotoItems,
+  updateSyncedEventPhotoMeta,
+  uploadSyncedEventPhotoItem,
+} from '../services/eventPhotosService';
 import type { LocalPhotoBatchItem } from '../types';
 import {
   downloadFramedPhotoJpg,
@@ -34,6 +44,10 @@ import {
 } from '../utils/eventPhotoMath';
 
 interface EventPhotosBuilderTabProps {
+  projectId: string;
+  institutionId: string;
+  actorName: string;
+  currentInstitution?: Institution | null;
   eventTitle: string;
   eventSlug: string;
   frameDataUrl: string | null;
@@ -426,13 +440,23 @@ export function buildA4PrintHtml(sheetImageRows: string[][], documentTitle: stri
 }
 
 export const EventPhotosBuilderTab: React.FC<EventPhotosBuilderTabProps> = ({
+  projectId,
+  institutionId,
+  actorName,
+  currentInstitution,
   eventTitle,
   eventSlug,
   frameDataUrl,
   onGoToFrameTab,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const metaSaveTimersRef = useRef<Map<string, number>>(new Map());
   const [items, setItems] = useState<LocalPhotoBatchItem[]>([]);
+  const [loadingSaved, setLoadingSaved] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [usingLocalOnly, setUsingLocalOnly] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [frameImg, setFrameImg] = useState<HTMLImageElement | null>(null);
   const [printing, setPrinting] = useState(false);
@@ -471,11 +495,43 @@ export const EventPhotosBuilderTab: React.FC<EventPhotosBuilderTabProps> = ({
     };
   }, [frameDataUrl]);
 
-  // Limpa URLs de objeto ao desmontar
+  const refreshSavedPhotos = useCallback(
+    async (silent = false) => {
+      if (silent) {
+        setSyncing(true);
+      } else {
+        setLoadingSaved(true);
+      }
+      try {
+        const res = await listSyncedEventPhotoItems(projectId, currentInstitution);
+        setUsingLocalOnly(res.usingLocalFallback);
+        setItems((prev) => {
+          prev.forEach((p) => URL.revokeObjectURL(p.objectUrl));
+          return res.items;
+        });
+      } catch (err) {
+        console.warn('[Eventos/Fotos] Erro ao sincronizar fotos do evento:', err);
+      } finally {
+        setLoadingSaved(false);
+        setSyncing(false);
+      }
+    },
+    [projectId, currentInstitution]
+  );
+
+  // Carrega fotos salvas (nuvem privada + cache offline IndexedDB) ao abrir o evento
+  useEffect(() => {
+    void refreshSavedPhotos(false);
+  }, [refreshSavedPhotos]);
+
+  // Limpa URLs de objeto e timers pendentes ao desmontar
   const itemsRef = useRef<LocalPhotoBatchItem[]>([]);
   itemsRef.current = items;
   useEffect(() => {
+    const timers = metaSaveTimersRef.current;
     return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
       itemsRef.current.forEach((item) => URL.revokeObjectURL(item.objectUrl));
     };
   }, []);
@@ -492,82 +548,126 @@ export const EventPhotosBuilderTab: React.FC<EventPhotosBuilderTabProps> = ({
     const files = Array.from(fileList);
     const nextWarnings: string[] = [];
     const added: LocalPhotoBatchItem[] = [];
+    setUploadingCount(files.length);
 
-    for (const file of files) {
-      const check = checkPhotoFileSupport(file);
-      if (!check.supported) {
-        nextWarnings.push(check.reason || `"${file.name}" não pôde ser carregado.`);
-        continue;
+    try {
+      for (const file of files) {
+        const check = checkPhotoFileSupport(file);
+        if (!check.supported) {
+          nextWarnings.push(check.reason || `"${file.name}" não pôde ser carregado.`);
+          continue;
+        }
+
+        const objectUrl = URL.createObjectURL(file);
+        try {
+          const img = await loadHtmlImage(objectUrl);
+          const savedItem = await uploadSyncedEventPhotoItem({
+            projectId,
+            institutionId,
+            file,
+            objectUrl,
+            naturalWidth: img.naturalWidth,
+            naturalHeight: img.naturalHeight,
+            actorName,
+            institution: currentInstitution,
+          });
+          added.push(savedItem);
+        } catch {
+          URL.revokeObjectURL(objectUrl);
+          nextWarnings.push(
+            `"${file.name}" está corrompido ou em formato não suportado por este navegador e foi ignorado.`
+          );
+        }
       }
 
-      const objectUrl = URL.createObjectURL(file);
-      try {
-        const img = await loadHtmlImage(objectUrl);
-        added.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-          fileName: file.name,
-          objectUrl,
-          naturalWidth: img.naturalWidth,
-          naturalHeight: img.naturalHeight,
-          offsetX: 0,
-          offsetY: 0,
-          zoom: 1,
-          copies: 1,
-        });
-      } catch {
-        URL.revokeObjectURL(objectUrl);
-        nextWarnings.push(
-          `"${file.name}" está corrompido ou em formato não suportado por este navegador e foi ignorado.`
+      if (added.length > 0) {
+        const syncedAny = added.some((a) => a.synced);
+        setItems((prev) => [...prev, ...added]);
+        showToast(
+          syncedAny
+            ? `${added.length} foto${added.length === 1 ? '' : 's'} salva${added.length === 1 ? '' : 's'} e sincronizada${added.length === 1 ? '' : 's'} (disponível no celular e no computador).`
+            : `${added.length} foto${added.length === 1 ? '' : 's'} salva${added.length === 1 ? '' : 's'} localmente neste navegador.`,
+          'success'
         );
       }
-    }
 
-    if (added.length > 0) {
-      setItems((prev) => [...prev, ...added]);
-      showToast(
-        `${added.length} foto${added.length === 1 ? '' : 's'} adicionada${added.length === 1 ? '' : 's'} ao lote local.`,
-        'success'
-      );
-    }
-
-    if (nextWarnings.length > 0) {
-      setWarnings((prev) => [...nextWarnings, ...prev].slice(0, 10));
-      showToast(
-        `${nextWarnings.length} arquivo${nextWarnings.length === 1 ? '' : 's'} ignorado${nextWarnings.length === 1 ? '' : 's'} (formato inválido ou HEIC).`,
-        'warning'
-      );
-    }
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+      if (nextWarnings.length > 0) {
+        setWarnings((prev) => [...nextWarnings, ...prev].slice(0, 10));
+        showToast(
+          `${nextWarnings.length} arquivo${nextWarnings.length === 1 ? '' : 's'} ignorado${nextWarnings.length === 1 ? '' : 's'} (formato inválido ou HEIC).`,
+          'warning'
+        );
+      }
+    } finally {
+      setUploadingCount(0);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   };
 
   const handleUpdateItem = (id: string, patch: Partial<LocalPhotoBatchItem>) => {
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+
+    // Persiste ajustes (posição, zoom, cópias) no cache local e na nuvem privada com debounce
+    const existingTimer = metaSaveTimersRef.current.get(id);
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+    }
+    const timerId = window.setTimeout(() => {
+      metaSaveTimersRef.current.delete(id);
+      void updateSyncedEventPhotoMeta(
+        id,
+        {
+          ...(patch.offsetX !== undefined ? { offsetX: patch.offsetX } : {}),
+          ...(patch.offsetY !== undefined ? { offsetY: patch.offsetY } : {}),
+          ...(patch.zoom !== undefined ? { zoom: patch.zoom } : {}),
+          ...(patch.copies !== undefined ? { copies: patch.copies } : {}),
+        },
+        currentInstitution
+      );
+    }, 220);
+    metaSaveTimersRef.current.set(id, timerId);
   };
 
   const handleRemoveItem = (id: string) => {
-    setItems((prev) => {
-      const target = prev.find((i) => i.id === id);
-      if (target) URL.revokeObjectURL(target.objectUrl);
-      return prev.filter((i) => i.id !== id);
-    });
+    const existingTimer = metaSaveTimersRef.current.get(id);
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+      metaSaveTimersRef.current.delete(id);
+    }
+    const target = itemsRef.current.find((i) => i.id === id);
+    if (target) {
+      void deleteSyncedEventPhotoItem(target, currentInstitution);
+      URL.revokeObjectURL(target.objectUrl);
+    }
+    setItems((prev) => prev.filter((i) => i.id !== id));
   };
 
-  const handleClearBatch = () => {
+  const handleDeleteAllPhotos = async () => {
     if (items.length === 0) return;
     if (
       !window.confirm(
-        'Deseja começar um novo lote? Todas as fotos atuais serão removidas da memória deste navegador.'
+        `Deseja excluir TODAS as ${items.length} foto${items.length === 1 ? '' : 's'} salva${items.length === 1 ? '' : 's'} deste evento (no servidor e neste navegador)? Esta ação não pode ser desfeita.`
       )
     ) {
       return;
     }
-    items.forEach((item) => URL.revokeObjectURL(item.objectUrl));
-    setItems([]);
-    setWarnings([]);
-    showToast('Novo lote iniciado! Fotos anteriores removidas da memória.', 'success');
+    setDeletingAll(true);
+    try {
+      metaSaveTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      metaSaveTimersRef.current.clear();
+      await deleteAllSyncedEventPhotoItems(projectId, items, currentInstitution);
+      items.forEach((item) => URL.revokeObjectURL(item.objectUrl));
+      setItems([]);
+      setWarnings([]);
+      showToast('Todas as fotos deste evento foram excluídas.', 'success');
+    } catch (err) {
+      console.error('[Eventos/Fotos] Erro ao excluir todas as fotos:', err);
+      showToast('Erro ao excluir todas as fotos.', 'error');
+    } finally {
+      setDeletingAll(false);
+    }
   };
 
   const handlePrintA4 = async () => {
@@ -656,8 +756,14 @@ export const EventPhotosBuilderTab: React.FC<EventPhotosBuilderTabProps> = ({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800">
-                <ShieldCheck size={13} />
-                100% local no navegador (nenhuma foto vai para o servidor)
+                <Cloud size={13} />
+                {usingLocalOnly
+                  ? 'Modo local (aplique a migração SQL para sincronizar celular ↔ computador)'
+                  : 'Sincronizado entre celular e computador (privado, sem links públicos)'}
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300">
+                <ShieldCheck size={12} />
+                Acesso restrito ao evento
               </span>
               {isOffline && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800">
@@ -684,10 +790,22 @@ export const EventPhotosBuilderTab: React.FC<EventPhotosBuilderTabProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-extrabold text-white bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-600/20 transition-all"
+              disabled={uploadingCount > 0}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-extrabold text-white bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-600/20 transition-all disabled:opacity-50"
             >
               <ImagePlus size={15} />
-              Adicionar Fotos
+              {uploadingCount > 0 ? `Enviando (${uploadingCount})...` : 'Adicionar Fotos'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void refreshSavedPhotos(true)}
+              disabled={syncing || isOffline}
+              title="Buscar fotos recém-enviadas pelo celular"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors disabled:opacity-40"
+            >
+              <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+              {syncing ? 'Atualizando...' : 'Atualizar'}
             </button>
 
             <button
@@ -704,12 +822,12 @@ export const EventPhotosBuilderTab: React.FC<EventPhotosBuilderTabProps> = ({
 
             <button
               type="button"
-              onClick={handleClearBatch}
-              disabled={items.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors disabled:opacity-40"
+              onClick={() => void handleDeleteAllPhotos()}
+              disabled={items.length === 0 || deletingAll}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors disabled:opacity-40"
             >
-              <RotateCcw size={14} />
-              Começar Novo Lote
+              <Trash2 size={14} />
+              {deletingAll ? 'Excluindo...' : 'Excluir Tudo'}
             </button>
           </div>
         </div>
@@ -806,7 +924,9 @@ export const EventPhotosBuilderTab: React.FC<EventPhotosBuilderTabProps> = ({
       )}
 
       {/* Área de Drop / Lista de fotos */}
-      {items.length === 0 ? (
+      {loadingSaved ? (
+        <div className="h-56 rounded-3xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 animate-pulse" />
+      ) : items.length === 0 ? (
         <div
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {

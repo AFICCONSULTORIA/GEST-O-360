@@ -7,13 +7,26 @@ import type {
   EventPhotoChecklistPhase,
   EventPhotoConfig,
   EventPhotoSavedFrame,
+  LocalPhotoBatchItem,
 } from '../types';
 import { blobToDataUrl } from '../utils/eventPhotoCanvas';
+import {
+  clearSavedLocalPhotoBatch,
+  deleteLocalPhotoRecord,
+  getLocalPhotoBlobById,
+  loadSavedLocalPhotoBatch,
+  saveLocalPhotoRecord,
+  updateLocalPhotoRecordMeta,
+} from '../utils/eventPhotoLocalStore';
 
 const LOCAL_CONFIGS_KEY = '@gestao360:event_photo_configs_v1';
 const LOCAL_CHECKLISTS_KEY = '@gestao360:event_photo_checklists_v1';
 const LOCAL_FRAME_CACHE_PREFIX = '@gestao360:event_photo_frame_data_v1:';
 const FRAME_BUCKET = 'event-photo-frames';
+const PHOTOS_BUCKET = 'event-photos-private';
+
+const PHOTO_ITEM_COLUMNS =
+  'id, project_id, institution_id, file_name, storage_path, natural_width, natural_height, offset_x, offset_y, zoom, copies, uploaded_by, created_at, updated_at';
 
 const CONFIG_COLUMNS =
   'id, project_id, institution_id, expected_audience, planned_photos, photographer_name, printer_operator_name, delivery_responsible_name, frame_storage_path, frame_file_name, frame_width, frame_height, frame_updated_at, saved_frames, delivered_photos, sheets_used, total_cost, lessons_learned, created_by, updated_by, created_at, updated_at';
@@ -669,3 +682,299 @@ export async function removeActiveEventPhotoFrame(
   const result = await saveEventPhotoConfig(updated, actorName, institution);
   return result.config;
 }
+
+// ============================================================================
+// LOTE DE FOTOS SINCRONIZADO (CELULAR -> COMPUTADOR) + CACHE OFFLINE LOCAL
+// ============================================================================
+
+interface DbEventPhotoItemRow {
+  id: string;
+  project_id: string;
+  institution_id: string;
+  file_name: string;
+  storage_path: string;
+  natural_width: number;
+  natural_height: number;
+  offset_x: number;
+  offset_y: number;
+  zoom: number;
+  copies: number;
+  uploaded_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Carrega as fotos do evento sincronizadas no Supabase (bucket privado) e
+ * mantém cópia em cache no IndexedDB local para continuar funcionando offline.
+ */
+export async function listSyncedEventPhotoItems(
+  projectId: string,
+  institution?: Institution | null
+): Promise<{ items: LocalPhotoBatchItem[]; usingLocalFallback: boolean }> {
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (isDemoEnvironment(institution) || offline) {
+    const localItems = await loadSavedLocalPhotoBatch(projectId);
+    return { items: localItems, usingLocalFallback: true };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('event_photo_items')
+      .select(PHOTO_ITEM_COLUMNS)
+      .eq('project_id', projectId)
+      .order('created_at', { ascending: true })
+      .limit(300);
+
+    if (error) {
+      if (isMissingTableOrBucketError(error)) {
+        const localItems = await loadSavedLocalPhotoBatch(projectId);
+        return { items: localItems, usingLocalFallback: true };
+      }
+      throw error;
+    }
+
+    const rows = (data || []) as DbEventPhotoItemRow[];
+    const items: LocalPhotoBatchItem[] = [];
+
+    for (const row of rows) {
+      // Usa blob já em cache local se existir; caso contrário baixa do bucket privado
+      let blob = await getLocalPhotoBlobById(row.id);
+      if (!blob && row.storage_path) {
+        const { data: downloaded, error: dlError } = await supabase.storage
+          .from(PHOTOS_BUCKET)
+          .download(row.storage_path);
+        if (!dlError && downloaded) {
+          blob = downloaded;
+        }
+      }
+
+      if (!blob) continue;
+
+      const item: LocalPhotoBatchItem = {
+        id: row.id,
+        fileName: row.file_name,
+        objectUrl: URL.createObjectURL(blob),
+        naturalWidth: Number(row.natural_width) || 1100,
+        naturalHeight: Number(row.natural_height) || 1461,
+        offsetX: Number(row.offset_x) || 0,
+        offsetY: Number(row.offset_y) || 0,
+        zoom: Number(row.zoom) || 1,
+        copies: Math.max(1, Number(row.copies) || 1),
+        storagePath: row.storage_path,
+        uploadedBy: row.uploaded_by,
+        synced: true,
+      };
+
+      // Garante cache local atualizado para uso offline posterior
+      await saveLocalPhotoRecord(projectId, item, blob);
+      items.push(item);
+    }
+
+    // Inclui fotos locais pendentes (adicionadas enquanto estava offline)
+    const remoteIds = new Set(items.map((i) => i.id));
+    const localOnly = (await loadSavedLocalPhotoBatch(projectId)).filter(
+      (l) => !remoteIds.has(l.id) && !l.synced
+    );
+
+    return { items: [...items, ...localOnly], usingLocalFallback: false };
+  } catch (err) {
+    console.warn('[Eventos/Fotos] Fallback local ao carregar fotos do lote:', err);
+    const localItems = await loadSavedLocalPhotoBatch(projectId);
+    return { items: localItems, usingLocalFallback: true };
+  }
+}
+
+/**
+ * Envia uma foto do celular/computador para o bucket privado do evento + banco
+ * e também salva no cache local (IndexedDB). Se estiver offline, salva só localmente.
+ */
+export async function uploadSyncedEventPhotoItem(params: {
+  projectId: string;
+  institutionId: string;
+  file: File;
+  objectUrl: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  actorName: string;
+  institution?: Institution | null;
+}): Promise<LocalPhotoBatchItem> {
+  const {
+    projectId,
+    institutionId,
+    file,
+    objectUrl,
+    naturalWidth,
+    naturalHeight,
+    actorName,
+    institution,
+  } = params;
+  const inst = institutionId || 'inst_1';
+  const id = makeId();
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const storagePath = `${inst}/${projectId}/${id}-${safeName}`;
+
+  const baseItem: LocalPhotoBatchItem = {
+    id,
+    fileName: file.name,
+    objectUrl,
+    naturalWidth,
+    naturalHeight,
+    offsetX: 0,
+    offsetY: 0,
+    zoom: 1,
+    copies: 1,
+    storagePath: null,
+    uploadedBy: actorName || 'Servidor',
+    synced: false,
+  };
+
+  // Salva localmente primeiro (instantâneo e seguro offline)
+  await saveLocalPhotoRecord(projectId, baseItem, file);
+
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (isDemoEnvironment(institution) || offline) {
+    return baseItem;
+  }
+
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from(PHOTOS_BUCKET)
+      .upload(storagePath, file, {
+        contentType: file.type || 'image/jpeg',
+        upsert: true,
+      });
+
+    if (uploadError) {
+      if (!isMissingTableOrBucketError(uploadError)) {
+        console.warn('[Eventos/Fotos] Erro ao enviar foto ao Storage privado:', uploadError);
+      }
+      return baseItem;
+    }
+
+    const { error: insertError } = await supabase.from('event_photo_items').insert({
+      id,
+      project_id: projectId,
+      institution_id: inst,
+      file_name: file.name,
+      storage_path: storagePath,
+      natural_width: naturalWidth,
+      natural_height: naturalHeight,
+      offset_x: 0,
+      offset_y: 0,
+      zoom: 1,
+      copies: 1,
+      uploaded_by: actorName || 'Servidor',
+    });
+
+    if (insertError) {
+      if (!isMissingTableOrBucketError(insertError)) {
+        console.warn('[Eventos/Fotos] Erro ao registrar foto no banco:', insertError);
+      }
+      return baseItem;
+    }
+
+    const syncedItem: LocalPhotoBatchItem = {
+      ...baseItem,
+      storagePath,
+      synced: true,
+    };
+    await saveLocalPhotoRecord(projectId, syncedItem, file);
+    return syncedItem;
+  } catch (err) {
+    console.warn('[Eventos/Fotos] Foto salva apenas localmente (sem conexão):', err);
+    return baseItem;
+  }
+}
+
+/**
+ * Atualiza enquadramento (offsetX, offsetY, zoom) e cópias no cache local e no banco.
+ */
+export async function updateSyncedEventPhotoMeta(
+  id: string,
+  patch: Pick<Partial<LocalPhotoBatchItem>, 'offsetX' | 'offsetY' | 'zoom' | 'copies'>,
+  institution?: Institution | null
+): Promise<void> {
+  await updateLocalPhotoRecordMeta(id, patch);
+
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (isDemoEnvironment(institution) || offline) return;
+
+  const dbPatch: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.offsetX !== undefined) dbPatch.offset_x = patch.offsetX;
+  if (patch.offsetY !== undefined) dbPatch.offset_y = patch.offsetY;
+  if (patch.zoom !== undefined) dbPatch.zoom = patch.zoom;
+  if (patch.copies !== undefined) dbPatch.copies = Math.max(1, Math.floor(patch.copies));
+
+  try {
+    await supabase.from('event_photo_items').update(dbPatch).eq('id', id);
+  } catch {
+    // tolera falha offline silenciosamente
+  }
+}
+
+/**
+ * Remove uma única foto do cache local, do bucket privado e do banco.
+ */
+export async function deleteSyncedEventPhotoItem(
+  item: LocalPhotoBatchItem,
+  institution?: Institution | null
+): Promise<void> {
+  await deleteLocalPhotoRecord(item.id);
+
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (isDemoEnvironment(institution) || offline) return;
+
+  try {
+    if (item.storagePath) {
+      await supabase.storage.from(PHOTOS_BUCKET).remove([item.storagePath]);
+    }
+    await supabase.from('event_photo_items').delete().eq('id', item.id);
+  } catch (err) {
+    console.warn('[Eventos/Fotos] Erro ao remover foto do servidor:', err);
+  }
+}
+
+/**
+ * Exclui TODAS as fotos do evento (Storage privado + banco + cache local IndexedDB).
+ */
+export async function deleteAllSyncedEventPhotoItems(
+  projectId: string,
+  items: LocalPhotoBatchItem[],
+  institution?: Institution | null
+): Promise<void> {
+  await clearSavedLocalPhotoBatch(projectId);
+
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (isDemoEnvironment(institution) || offline) return;
+
+  try {
+    // Busca todos os storage_paths no banco para garantir limpeza completa mesmo de fotos de outros dispositivos
+    const { data: rows } = await supabase
+      .from('event_photo_items')
+      .select('storage_path')
+      .eq('project_id', projectId)
+      .limit(500);
+
+    const pathSet = new Set<string>();
+    items.forEach((i) => {
+      if (i.storagePath) pathSet.add(i.storagePath);
+    });
+    (rows || []).forEach((r: { storage_path?: string | null }) => {
+      if (r.storage_path) pathSet.add(r.storage_path);
+    });
+
+    const paths = Array.from(pathSet);
+    // Remove em lotes de 100 no Storage
+    for (let i = 0; i < paths.length; i += 100) {
+      await supabase.storage.from(PHOTOS_BUCKET).remove(paths.slice(i, i + 100));
+    }
+
+    await supabase.from('event_photo_items').delete().eq('project_id', projectId);
+  } catch (err) {
+    console.warn('[Eventos/Fotos] Erro ao excluir todas as fotos no servidor:', err);
+  }
+}
+

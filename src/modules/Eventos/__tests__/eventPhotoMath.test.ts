@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { buildA4PrintHtml } from '../components/EventPhotosBuilderTab';
 import {
+  clearSavedLocalPhotoBatch,
+  deleteLocalPhotoRecord,
+  loadSavedLocalPhotoBatch,
+  saveLocalPhotoRecord,
+  updateLocalPhotoRecordMeta,
+} from '../utils/eventPhotoLocalStore';
+import {
   EVENT_PHOTO_SPEC,
   calculatePhotoSheets,
   checkPhotoFileSupport,
@@ -152,3 +159,81 @@ describe('Fotos do Evento — Medidas exatas de impressão A4 e marcas de corte 
     expect(html).toContain('border-top: 0.35mm solid #000000');
   });
 });
+
+describe('Fotos do Evento — Persistência local do lote e botão Excluir Tudo', () => {
+  it('salva fotos localmente por evento, atualiza ajustes e exclui tudo sem afetar outros eventos', async () => {
+    const originalCreate = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:mock-local';
+
+    try {
+      const blob = new Blob(['fake-image-bytes'], { type: 'image/jpeg' });
+      await saveLocalPhotoRecord(
+        'evt-A',
+        {
+          id: 'p1',
+          fileName: 'foto1.jpg',
+          objectUrl: 'blob:mock-1',
+          naturalWidth: 1200,
+          naturalHeight: 1600,
+          offsetX: 0,
+          offsetY: 0,
+          zoom: 1,
+          copies: 1,
+        },
+        blob
+      );
+      await saveLocalPhotoRecord(
+        'evt-A',
+        {
+          id: 'p2',
+          fileName: 'foto2.jpg',
+          objectUrl: 'blob:mock-2',
+          naturalWidth: 1200,
+          naturalHeight: 1600,
+          offsetX: 0,
+          offsetY: 0,
+          zoom: 1,
+          copies: 2,
+        },
+        blob
+      );
+      await saveLocalPhotoRecord(
+        'evt-B',
+        {
+          id: 'p3',
+          fileName: 'foto-outro.jpg',
+          objectUrl: 'blob:mock-3',
+          naturalWidth: 1200,
+          naturalHeight: 1600,
+          offsetX: 0,
+          offsetY: 0,
+          zoom: 1,
+          copies: 1,
+        },
+        blob
+      );
+
+      await updateLocalPhotoRecordMeta('p1', { zoom: 1.5, offsetX: 0.2, copies: 3 });
+
+      const loadedA = await loadSavedLocalPhotoBatch('evt-A');
+      expect(loadedA).toHaveLength(2);
+      expect(loadedA.find((p) => p.id === 'p1')).toMatchObject({
+        zoom: 1.5,
+        offsetX: 0.2,
+        copies: 3,
+      });
+
+      await deleteLocalPhotoRecord('p2');
+      expect(await loadSavedLocalPhotoBatch('evt-A')).toHaveLength(1);
+
+      await clearSavedLocalPhotoBatch('evt-A');
+      expect(await loadSavedLocalPhotoBatch('evt-A')).toHaveLength(0);
+      // Outro evento permanece intacto
+      expect(await loadSavedLocalPhotoBatch('evt-B')).toHaveLength(1);
+      await clearSavedLocalPhotoBatch('evt-B');
+    } finally {
+      URL.createObjectURL = originalCreate;
+    }
+  });
+});
+

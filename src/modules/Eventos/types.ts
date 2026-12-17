@@ -200,5 +200,11 @@ export interface LocalPhotoBatchItem {
   zoom: number;
   /** Quantidade de cópias na impressão (>= 1) */
   copies: number;
+  /** Caminho no bucket privado do Supabase (para sincronizar entre celular e computador) */
+  storagePath?: string | null;
+  /** Quem enviou a foto */
+  uploadedBy?: string | null;
+  /** Indica se a foto já está sincronizada na nuvem privada */
+  synced?: boolean;
 }
 

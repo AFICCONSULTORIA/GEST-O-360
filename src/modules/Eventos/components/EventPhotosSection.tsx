@@ -284,6 +284,10 @@ export const EventPhotosSection: React.FC<EventPhotosSectionProps> = ({
         />
       ) : (
         <EventPhotosBuilderTab
+          projectId={project.id}
+          institutionId={institutionId}
+          actorName={actorName}
+          currentInstitution={currentInstitution}
           eventTitle={project.title}
           eventSlug={project.slug}
           frameDataUrl={frameDataUrl}
