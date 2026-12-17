@@ -66,6 +66,7 @@ const SEARCH_KEYWORDS: Partial<Record<View, string>> = {
   institutional_site: 'portal pagina banner',
   institutional_email: 'webmail mensagem',
   noticias: 'materia publicacao projeto',
+  eventos: 'evento qrcode qr code recado mensagem homenagem cartao equipe ambiente',
   forms: 'pesquisa enquete questionario',
   communication: 'whatsapp mensagem disparo',
   camara: 'vereador sessao materia legislativa',

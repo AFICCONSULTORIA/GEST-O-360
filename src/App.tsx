@@ -61,6 +61,8 @@ const PublicFormsModule = lazy(() => import('./modules/PublicForms').then(m => (
 const PublicFormRouteLoader = lazy(() => import('./modules/PublicForms/PublicFormRouteLoader').then(m => ({ default: m.PublicFormRouteLoader })));
 const NoticiasModule = lazy(() => import('./modules/Noticias').then(m => ({ default: m.NoticiasModule })));
 const PublicNewsPortal = lazy(() => import('./modules/Noticias/PublicNewsPortal').then(m => ({ default: m.PublicNewsPortal })));
+const EventosModule = lazy(() => import('./modules/Eventos').then(m => ({ default: m.EventosModule })));
+const PublicEventCardPage = lazy(() => import('./modules/Eventos/PublicEventCardPage').then(m => ({ default: m.PublicEventCardPage })));
 const OuvidoriaModule = lazy(() => import('./modules/Ouvidoria').then(m => ({ default: m.OuvidoriaModule })));
 const PublicOuvidoriaPortal = lazy(() => import('./modules/Ouvidoria/PublicPortal').then(m => ({ default: m.PublicOuvidoriaPortal })));
 const PublicNotaFiscalAuditor = lazy(() => import('./pages/PublicNotaFiscalAuditor').then(m => ({ default: m.PublicNotaFiscalAuditor })));
@@ -922,6 +924,12 @@ export default function App() {
     currentPath.startsWith('/form') ||
     currentPath.startsWith('/responder') ||
     (window.location.search.includes('form=') || window.location.search.includes('formulario='));
+  const isPublicEventRoute =
+    cleanPath === '/evento' ||
+    cleanPath.startsWith('/evento/') ||
+    cleanPath === '/recado' ||
+    cleanPath.startsWith('/recado/') ||
+    window.location.search.includes('evento=');
   const isArquivoMunicipalRoute =
     cleanPath === '/arquivo-municipal' ||
     cleanPath.startsWith('/arquivo-municipal/');
@@ -1280,6 +1288,14 @@ export default function App() {
         setDarkMode={setDarkMode}
         currentInstitution={currentInstitution}
       />
+    );
+  }
+
+  if (isPublicEventRoute) {
+    return (
+      <React.Suspense fallback={null}>
+        <PublicEventCardPage currentInstitution={currentInstitution} />
+      </React.Suspense>
     );
   }
 
@@ -1979,6 +1995,7 @@ export default function App() {
                     {activeView === 'communication' && <CommunicationCenter />}
                     {activeView === 'forms' && <PublicFormsModule currentUser={currentUser} institution={currentInstitution} />}
                     {activeView === 'noticias' && <NoticiasModule currentUser={currentUser} currentInstitution={currentInstitution} />}
+                    {activeView === 'eventos' && <EventosModule currentInstitution={currentInstitution} currentUser={currentUser} />}
                     {activeView === 'institutional_site' && (
                       <SiteInstitucionalModule
                         currentUser={currentUser}
@@ -2005,7 +2022,7 @@ export default function App() {
                     {activeView === 'notafiscal' && <PublicNotaFiscalAuditor />}
 
                     {/* Trava Anti-Tela-Branca: Página 404 para telas desconhecidas */}
-                    {!['home', 'mayor', 'controls', 'accounting_changes', 'fleet_fuel', 'calendar', 'norms', 'risk', 'pntp', 'protocol', 'contracts', 'education', 'orders', 'doc_numbers', 'reports', 'certificates', 'course_certificates', 'laws', 'diario_oficial', 'obras', 'admin_financas', 'administracao', 'financas', 'saude', 'consultorio_medico', 'servicos_publicos', 'meio_ambiente', 'tributos', 'agricultura', 'assistencia_social', 'esporte', 'planejamento', 'camara', 'settings', 'support', 'templates', 'communication', 'forms', 'noticias', 'institutional_site', 'institutional_email', 'drive_files', 'ouvidoria', 'notafiscal', 'patrimonio'].includes(activeView) && (
+                    {!['home', 'mayor', 'controls', 'accounting_changes', 'fleet_fuel', 'calendar', 'norms', 'risk', 'pntp', 'protocol', 'contracts', 'education', 'orders', 'doc_numbers', 'reports', 'certificates', 'course_certificates', 'laws', 'diario_oficial', 'obras', 'admin_financas', 'administracao', 'financas', 'saude', 'consultorio_medico', 'servicos_publicos', 'meio_ambiente', 'tributos', 'agricultura', 'assistencia_social', 'esporte', 'planejamento', 'camara', 'settings', 'support', 'templates', 'communication', 'forms', 'noticias', 'eventos', 'institutional_site', 'institutional_email', 'drive_files', 'ouvidoria', 'notafiscal', 'patrimonio'].includes(activeView) && (
                       <SystemErrorPage
                         variant="404"
                         primaryActionLabel="Voltar ao Início"
