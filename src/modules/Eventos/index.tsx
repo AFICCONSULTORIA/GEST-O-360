@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Camera,
   Check,
   Copy,
   Download,
@@ -29,6 +30,7 @@ import {
 import { EventBadgeIcon, getPersonInitials } from './components/EventBadgeIcon';
 import { EventCardEditorModal } from './components/EventCardEditorModal';
 import { EventProjectModal } from './components/EventProjectModal';
+import { EventPhotosSection } from './components/EventPhotosSection';
 import { PrintQrCardsModal } from './components/PrintQrCardsModal';
 import {
   buildPublicEventQrUrl,
@@ -47,7 +49,7 @@ interface EventosModuleProps {
   currentUser?: AdminUser | null;
 }
 
-type EventosSubTab = 'individuals' | 'general';
+type EventosSubTab = 'individuals' | 'general' | 'photos';
 
 export const EventosModule: React.FC<EventosModuleProps> = ({
   currentInstitution,
@@ -566,6 +568,18 @@ export const EventosModule: React.FC<EventosModuleProps> = ({
                 <MessageSquareHeart size={15} />
                 Mensagem Geral & QR Coletivo
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('photos')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                  activeTab === 'photos'
+                    ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white shadow-sm'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
+                }`}
+              >
+                <Camera size={15} />
+                Fotos
+              </button>
             </div>
 
             {activeTab === 'individuals' && (
@@ -780,6 +794,14 @@ export const EventosModule: React.FC<EventosModuleProps> = ({
                 })}
               </div>
             )
+          ) : activeTab === 'photos' ? (
+            /* Conteúdo: Fotos do Evento (Organização, Moldura e Montar/Imprimir) */
+            <EventPhotosSection
+              project={selectedProject}
+              institutionId={institutionId}
+              actorName={actorName}
+              currentInstitution={currentInstitution}
+            />
           ) : (
             /* Conteúdo: Mensagem Geral & QR Coletivo */
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
