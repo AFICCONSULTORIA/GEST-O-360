@@ -37,7 +37,9 @@ import {
   Headphones,
   Fuel,
   Truck,
-  Stethoscope
+  Stethoscope,
+  Coffee,
+  Gamepad2
 } from 'lucide-react';
 
 
@@ -169,6 +171,14 @@ export const NAVBAR_CATEGORIES = [
     items: [
       { id: 'camara', label: 'Câmara 360', icon: Landmark },
     ]
+  },
+  {
+    id: 'servidor',
+    label: 'Espaço do Servidor',
+    icon: Coffee,
+    items: [
+      { id: 'recreacao', label: 'Recreação & Pausa', icon: Gamepad2 },
+    ]
   }
 ];
 
@@ -212,6 +222,7 @@ export const AVAILABLE_PERMISSIONS: { id: View; label: string }[] = [
   { id: 'forms', label: 'Formulários & Consultas Populares' },
   { id: 'communication', label: 'Comunicação WhatsApp' },
   { id: 'ouvidoria', label: 'Ouvidoria Municipal' },
+  { id: 'recreacao', label: 'Recreação & Pausa (Mini-Games)' },
   { id: 'settings', label: 'Configurações' }
 ];
 

@@ -9,6 +9,7 @@ import {
 
 interface MaintenanceMiniGameProps {
   onExit?: () => void;
+  exitTitle?: string;
   playerName?: string;
   institutionId?: string | null;
 }
@@ -111,6 +112,7 @@ function saveRecord(val: number): void {
 
 export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
   onExit,
+  exitTitle = 'Voltar para a animação',
   playerName,
   institutionId,
 }) => {
@@ -1397,7 +1399,7 @@ export const MaintenanceMiniGame: React.FC<MaintenanceMiniGameProps> = ({
                 type="button"
                 className="g360m-x"
                 aria-label="Sair do jogo"
-                title="Voltar para a animação"
+                title={exitTitle}
                 onClick={() => {
                   if (document.fullscreenElement) {
                     void document.exitFullscreen().catch(() => {});

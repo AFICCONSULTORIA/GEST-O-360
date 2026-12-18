@@ -17,8 +17,8 @@ export function getModulePermissionLevel(user: AdminUser | null | undefined, mod
   // Se o usuário estiver inativo ou bloqueado, ele não tem acesso a nada
   if (user.status === 'Inativo' || user.status === 'Bloqueado') return 'none';
 
-  // O módulo de suporte é sempre acessível a todos os usuários ativos
-  if (moduleId === 'support') return 'admin';
+  // Os módulos de suporte e recreação são sempre acessíveis a todos os usuários ativos
+  if (moduleId === 'support' || moduleId === 'recreacao') return 'admin';
 
   const permissions = user.permissions || [];
 

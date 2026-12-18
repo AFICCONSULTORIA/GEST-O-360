@@ -49,7 +49,7 @@ export function isInstitutionModuleActive(
   moduleId: string
 ): boolean {
   // Módulos estruturais básicos sempre disponíveis no painel interno
-  if (moduleId === 'home' || moduleId === 'settings' || moduleId === 'support') {
+  if (moduleId === 'home' || moduleId === 'settings' || moduleId === 'support' || moduleId === 'recreacao') {
     return true;
   }
 

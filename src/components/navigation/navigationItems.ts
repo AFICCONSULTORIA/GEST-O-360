@@ -70,6 +70,7 @@ const SEARCH_KEYWORDS: Partial<Record<View, string>> = {
   forms: 'pesquisa enquete questionario',
   communication: 'whatsapp mensagem disparo',
   camara: 'vereador sessao materia legislativa',
+  recreacao: 'jogo minigame mini game pausa intervalo descansar desestressar diversao bem estar cafe corrida manutencao tetris arquivos blocos termo palavra wordle respiracao zen memoria cartas subway surfers prefeitura rush corredor 3d',
   settings: 'usuario permissao secretaria departamento',
   support: 'ajuda chamado atendimento',
 };

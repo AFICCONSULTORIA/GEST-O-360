@@ -13,6 +13,7 @@ describe('acesso às telas pela URL', () => {
   it('exige permissão do usuário e módulo contratado', () => {
     expect(canAccessView(user({}), institution, 'orders')).toBe(true);
     expect(canAccessView(user({}), institution, 'contracts')).toBe(false);
+    expect(canAccessView(user({}), institution, 'recreacao')).toBe(true);
     expect(canAccessView(superAdmin, institution, 'saude')).toBe(false);
     expect(canAccessView(null, institution, 'orders')).toBe(false);
   });

@@ -51,6 +51,7 @@ const EducationCertificatesManager = lazy(() => import('./modules/Education/comp
 const CalendarModule = lazy(() => import('./modules/Calendar').then(m => ({ default: m.CalendarModule })));
 const NormsModule = lazy(() => import('./modules/Norms').then(m => ({ default: m.NormsModule })));
 const SupportModule = lazy(() => import('./modules/Support').then(m => ({ default: m.SupportModule })));
+const RecreacaoModule = lazy(() => import('./modules/Recreacao').then(m => ({ default: m.RecreacaoModule })));
 const SupportHelpLauncher = lazy(() => import('./components/support/SupportHelpLauncher').then(m => ({ default: m.SupportHelpLauncher })));
 const SupportDeskModule = lazy(() => import('./modules/SupportDesk').then(m => ({ default: m.SupportDeskModule })));
 const AssistenciaSocialModule = lazy(() => import('./modules/AssistenciaSocial').then(m => ({ default: m.AssistenciaSocialModule })));
@@ -1991,6 +1992,7 @@ export default function App() {
                     {activeView === 'camara' && <CamaraModule />}
                     {activeView === 'settings' && <SettingsModule users={adminUsers} setUsers={setAdminUsers} institutions={institutions} setInstitutions={setInstitutions} departments={departments} setDepartments={setDepartments} currentUser={currentUser} />}
                     {activeView === 'support' && <SupportModule currentUser={currentUser} institution={currentInstitution} />}
+                    {activeView === 'recreacao' && <RecreacaoModule currentUser={currentUser} currentInstitution={currentInstitution} />}
                     {activeView === 'templates' && <TemplatesModule currentUser={currentUser} currentInstitution={currentInstitution} />}
                     {activeView === 'communication' && <CommunicationCenter />}
                     {activeView === 'forms' && <PublicFormsModule currentUser={currentUser} institution={currentInstitution} />}
@@ -2022,7 +2024,7 @@ export default function App() {
                     {activeView === 'notafiscal' && <PublicNotaFiscalAuditor />}
 
                     {/* Trava Anti-Tela-Branca: Página 404 para telas desconhecidas */}
-                    {!['home', 'mayor', 'controls', 'accounting_changes', 'fleet_fuel', 'calendar', 'norms', 'risk', 'pntp', 'protocol', 'contracts', 'education', 'orders', 'doc_numbers', 'reports', 'certificates', 'course_certificates', 'laws', 'diario_oficial', 'obras', 'admin_financas', 'administracao', 'financas', 'saude', 'consultorio_medico', 'servicos_publicos', 'meio_ambiente', 'tributos', 'agricultura', 'assistencia_social', 'esporte', 'planejamento', 'camara', 'settings', 'support', 'templates', 'communication', 'forms', 'noticias', 'eventos', 'institutional_site', 'institutional_email', 'drive_files', 'ouvidoria', 'notafiscal', 'patrimonio'].includes(activeView) && (
+                    {!['home', 'mayor', 'controls', 'accounting_changes', 'fleet_fuel', 'calendar', 'norms', 'risk', 'pntp', 'protocol', 'contracts', 'education', 'orders', 'doc_numbers', 'reports', 'certificates', 'course_certificates', 'laws', 'diario_oficial', 'obras', 'admin_financas', 'administracao', 'financas', 'saude', 'consultorio_medico', 'servicos_publicos', 'meio_ambiente', 'tributos', 'agricultura', 'assistencia_social', 'esporte', 'planejamento', 'camara', 'settings', 'support', 'templates', 'communication', 'forms', 'noticias', 'eventos', 'institutional_site', 'institutional_email', 'drive_files', 'ouvidoria', 'notafiscal', 'patrimonio', 'recreacao'].includes(activeView) && (
                       <SystemErrorPage
                         variant="404"
                         primaryActionLabel="Voltar ao Início"
