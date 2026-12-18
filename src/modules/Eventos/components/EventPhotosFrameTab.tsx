@@ -18,6 +18,7 @@ interface EventPhotosFrameTabProps {
   uploadingFrame: boolean;
   onUploadFrame: (file: File, width: number, height: number) => Promise<void>;
   onSelectSavedFrame: (frame: EventPhotoSavedFrame) => Promise<void>;
+  onDeleteSavedFrame: (frame: EventPhotoSavedFrame) => Promise<void>;
   onRemoveActiveFrame: () => Promise<void>;
 }
 
@@ -27,6 +28,7 @@ export const EventPhotosFrameTab: React.FC<EventPhotosFrameTabProps> = ({
   uploadingFrame,
   onUploadFrame,
   onSelectSavedFrame,
+  onDeleteSavedFrame,
   onRemoveActiveFrame,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -220,19 +222,30 @@ export const EventPhotosFrameTab: React.FC<EventPhotosFrameTabProps> = ({
                         {frame.width} × {frame.height} px
                       </p>
                     </div>
-                    {isActive ? (
-                      <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-900/50 shrink-0">
-                        Em uso
-                      </span>
-                    ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isActive ? (
+                        <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-blue-700 dark:text-blue-300 bg-blue-100 dark:bg-blue-900/50">
+                          Em uso
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void onSelectSavedFrame(frame)}
+                          className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 hover:border-blue-500 transition-colors cursor-pointer"
+                        >
+                          Usar esta
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void onSelectSavedFrame(frame)}
-                        className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 hover:border-blue-500 transition-colors shrink-0"
+                        onClick={() => void onDeleteSavedFrame(frame)}
+                        title={`Excluir "${frame.name}"`}
+                        aria-label={`Excluir moldura ${frame.name}`}
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
                       >
-                        Usar esta
+                        <Trash2 size={14} />
                       </button>
-                    )}
+                    </div>
                   </div>
                 );
               })}

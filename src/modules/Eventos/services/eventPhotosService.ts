@@ -154,7 +154,52 @@ export function buildEmptyEventPhotoConfig(
   };
 }
 
+/**
+ * Remove molduras duplicadas (mesmo storage_path ou mesmo nome de arquivo, ignorando maiúsculas/espaços),
+ * preservando a moldura ativa ou a versão mais recente.
+ */
+export function dedupeSavedFrames(
+  frames: EventPhotoSavedFrame[] | null | undefined,
+  activeStoragePath?: string | null
+): EventPhotoSavedFrame[] {
+  if (!Array.isArray(frames) || frames.length === 0) return [];
+
+  const byKey = new Map<string, EventPhotoSavedFrame>();
+  const seenPaths = new Set<string>();
+
+  for (const frame of frames) {
+    if (!frame || !frame.storage_path) continue;
+    if (seenPaths.has(frame.storage_path)) continue;
+    seenPaths.add(frame.storage_path);
+
+    const nameKey = (frame.name || '').trim().toLowerCase() || frame.storage_path;
+    const existing = byKey.get(nameKey);
+    if (!existing) {
+      byKey.set(nameKey, frame);
+      continue;
+    }
+
+    const currIsActive = Boolean(activeStoragePath && frame.storage_path === activeStoragePath);
+    const prevIsActive = Boolean(activeStoragePath && existing.storage_path === activeStoragePath);
+    if (currIsActive && !prevIsActive) {
+      byKey.set(nameKey, frame);
+    } else if (!prevIsActive) {
+      const currTime = Date.parse(frame.uploaded_at || '') || 0;
+      const prevTime = Date.parse(existing.uploaded_at || '') || 0;
+      if (currTime > prevTime) {
+        byKey.set(nameKey, frame);
+      }
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
 function normalizeConfig(row: Record<string, unknown>): EventPhotoConfig {
+  const activePath = row.frame_storage_path ? String(row.frame_storage_path) : null;
+  const rawSavedFrames = Array.isArray(row.saved_frames)
+    ? (row.saved_frames as EventPhotoSavedFrame[])
+    : [];
   return {
     id: String(row.id || makeId()),
     project_id: String(row.project_id || ''),
@@ -164,12 +209,12 @@ function normalizeConfig(row: Record<string, unknown>): EventPhotoConfig {
     photographer_name: String(row.photographer_name || ''),
     printer_operator_name: String(row.printer_operator_name || ''),
     delivery_responsible_name: String(row.delivery_responsible_name || ''),
-    frame_storage_path: row.frame_storage_path ? String(row.frame_storage_path) : null,
+    frame_storage_path: activePath,
     frame_file_name: row.frame_file_name ? String(row.frame_file_name) : null,
     frame_width: row.frame_width ? Number(row.frame_width) : null,
     frame_height: row.frame_height ? Number(row.frame_height) : null,
     frame_updated_at: row.frame_updated_at ? String(row.frame_updated_at) : null,
-    saved_frames: Array.isArray(row.saved_frames) ? (row.saved_frames as EventPhotoSavedFrame[]) : [],
+    saved_frames: dedupeSavedFrames(rawSavedFrames, activePath),
     delivered_photos: Number(row.delivered_photos || 0),
     sheets_used: Number(row.sheets_used || 0),
     total_cost: Number(row.total_cost || 0),
@@ -211,7 +256,12 @@ export async function loadEventPhotoConfig(
 
   const getLocal = () => {
     const existing = readLocalConfigs().find((c) => c.project_id === projectId);
-    if (existing) return existing;
+    if (existing) {
+      return {
+        ...existing,
+        saved_frames: dedupeSavedFrames(existing.saved_frames, existing.frame_storage_path),
+      };
+    }
     return buildEmptyEventPhotoConfig(projectId, inst);
   };
 
@@ -283,8 +333,8 @@ export async function saveEventPhotoConfig(
     frame_width: nextLocal.frame_width,
     frame_height: nextLocal.frame_height,
     frame_updated_at: nextLocal.frame_updated_at,
-    // Não envia data URLs locais para o banco — apenas metadados e storage_path
-    saved_frames: (nextLocal.saved_frames || []).map((f) => ({
+    // Não envia data URLs locais para o banco — apenas metadados e storage_path (sem duplicatas)
+    saved_frames: dedupeSavedFrames(nextLocal.saved_frames, nextLocal.frame_storage_path).map((f) => ({
       id: f.id,
       name: f.name,
       storage_path: f.storage_path,
@@ -588,10 +638,31 @@ export async function uploadEventPhotoFrame(params: {
     uploaded_by: actorName,
   };
 
-  const nextSavedFrames = [
-    newFrameEntry,
-    ...(currentConfig.saved_frames || []).filter((f) => f.id !== frameId),
-  ].slice(0, 12);
+  const normalizedNewName = file.name.trim().toLowerCase();
+  const replacedFrames = (currentConfig.saved_frames || []).filter(
+    (f) => f.id === frameId || f.name.trim().toLowerCase() === normalizedNewName
+  );
+  const nextSavedFrames = dedupeSavedFrames(
+    [
+      newFrameEntry,
+      ...(currentConfig.saved_frames || []).filter(
+        (f) => f.id !== frameId && f.name.trim().toLowerCase() !== normalizedNewName
+      ),
+    ],
+    effectivePath
+  ).slice(0, 12);
+
+  // Limpa do Storage versões antigas substituídas com o mesmo nome para não acumular arquivos duplicados
+  const oldStoragePaths = replacedFrames
+    .map((f) => f.storage_path)
+    .filter((p): p is string => Boolean(p && p !== effectivePath && !p.startsWith('local:')));
+  if (oldStoragePaths.length > 0 && !isDemoEnvironment(institution)) {
+    try {
+      await supabase.storage.from(FRAME_BUCKET).remove(oldStoragePaths);
+    } catch {
+      // ignora falha de limpeza de arquivo antigo
+    }
+  }
 
   const updatedConfig: EventPhotoConfig = {
     ...currentConfig,
@@ -674,6 +745,42 @@ export async function removeActiveEventPhotoFrame(
   if (prevPath && !prevPath.startsWith('local:') && !isDemoEnvironment(institution)) {
     try {
       await supabase.storage.from(FRAME_BUCKET).remove([prevPath]);
+    } catch {
+      // ignora falha de limpeza no storage
+    }
+  }
+
+  const result = await saveEventPhotoConfig(updated, actorName, institution);
+  return result.config;
+}
+
+/**
+ * Exclui uma moldura específica da lista de molduras enviadas no evento.
+ */
+export async function deleteSavedEventPhotoFrame(
+  currentConfig: EventPhotoConfig,
+  frame: EventPhotoSavedFrame,
+  actorName: string,
+  institution?: Institution | null
+): Promise<EventPhotoConfig> {
+  if (frame.storage_path === currentConfig.frame_storage_path) {
+    return removeActiveEventPhotoFrame(currentConfig, actorName, institution);
+  }
+
+  if (frame.storage_path) {
+    clearCachedFrameDataUrl(currentConfig.project_id, frame.storage_path);
+  }
+
+  const updated: EventPhotoConfig = {
+    ...currentConfig,
+    saved_frames: (currentConfig.saved_frames || []).filter(
+      (f) => f.id !== frame.id && f.storage_path !== frame.storage_path
+    ),
+  };
+
+  if (frame.storage_path && !frame.storage_path.startsWith('local:') && !isDemoEnvironment(institution)) {
+    try {
+      await supabase.storage.from(FRAME_BUCKET).remove([frame.storage_path]);
     } catch {
       // ignora falha de limpeza no storage
     }

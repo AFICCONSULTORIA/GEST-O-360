@@ -5,6 +5,7 @@ import type { Institution } from '../../../types';
 import {
   addCustomChecklistItem,
   buildEmptyEventPhotoConfig,
+  deleteSavedEventPhotoFrame,
   loadEventPhotoChecklists,
   loadEventPhotoConfig,
   loadEventPhotoFrameDataUrl,
@@ -216,6 +217,25 @@ export const EventPhotosSection: React.FC<EventPhotosSectionProps> = ({
     }
   };
 
+  const handleDeleteSavedFrame = async (frame: EventPhotoSavedFrame) => {
+    if (!window.confirm(`Excluir a moldura "${frame.name}" deste evento?`)) return;
+    try {
+      const wasActive = frame.storage_path === config.frame_storage_path;
+      const updated = await deleteSavedEventPhotoFrame(
+        config,
+        frame,
+        actorName,
+        currentInstitution
+      );
+      setConfig(updated);
+      if (wasActive) setFrameDataUrl(null);
+      showToast(`Moldura "${frame.name}" excluída.`, 'success');
+    } catch (err) {
+      console.error('[Eventos/Fotos] Erro ao excluir moldura salva:', err);
+      showToast('Erro ao excluir moldura.', 'error');
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Navegação das 3 partes de Fotos do Evento */}
@@ -280,6 +300,7 @@ export const EventPhotosSection: React.FC<EventPhotosSectionProps> = ({
           uploadingFrame={uploadingFrame}
           onUploadFrame={handleUploadFrame}
           onSelectSavedFrame={handleSelectSavedFrame}
+          onDeleteSavedFrame={handleDeleteSavedFrame}
           onRemoveActiveFrame={handleRemoveActiveFrame}
         />
       ) : (
