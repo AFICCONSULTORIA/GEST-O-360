@@ -54,79 +54,8 @@ interface TeacherInterventionPlanProps {
   onOpenChat?: (studentId: string | number) => void;
 }
 
-const DEFAULT_INTERVENTIONS: InterventionPlan[] = [
-  {
-    id: 'plan-1',
-    studentId: 4,
-    studentName: 'Enzo Costa',
-    studentAvatar: '',
-    studentClass: 'Turma 5B',
-    title: 'Recuperação Intensiva em Geografia e Busca Ativa',
-    type: 'Reforço Contraturno',
-    priority: 'Alta',
-    status: 'Em Andamento',
-    diagnostic: 'Nota 4.2 e 12 faltas no bimestre. Risco elevado de abandono e defasagem em conceitos básicos de relevo e clima.',
-    goals: [
-      { id: 'g1', text: 'Contato telefônico realizado com os responsáveis', completed: true },
-      { id: 'g2', text: 'Presença confirmada em 4 aulas de reforço no contraturno', completed: true },
-      { id: 'g3', text: 'Entrega das atividades práticas adaptadas', completed: false },
-      { id: 'g4', text: 'Avaliação formativa de recuperação', completed: false }
-    ],
-    startDate: '2026-09-15',
-    targetDate: '2026-10-25',
-    responsibleTeacher: 'Prof. Carlos Andrade',
-    logs: [
-      { id: 'l1', date: '15/09/2026', author: 'Prof. Carlos', note: 'Plano aberto após fechamento da prévia bimestral com nota 4.2.' },
-      { id: 'l2', date: '22/09/2026', author: 'Coordenação', note: 'Mãe compareceu à escola e justificou as faltas por questões de transporte. Aluno iniciou o contraturno.' }
-    ]
-  },
-  {
-    id: 'plan-2',
-    studentId: 3,
-    studentName: 'Lucas Oliveira',
-    studentAvatar: '',
-    studentClass: 'Turma 4A',
-    title: 'Nivelamento em Frações e Resolução de Problemas',
-    type: 'Adaptação Curricular',
-    priority: 'Média',
-    status: 'Em Andamento',
-    diagnostic: 'Queda de 15% nas avaliações de Matemática (Nota 6.0). Dificuldade com operações com frações e raciocínio lógico.',
-    goals: [
-      { id: 'g5', text: 'Disponibilizar material lúdico e concreto sobre frações', completed: true },
-      { id: 'g6', text: 'Sessão semanal de 45 minutos de tutoria assistida', completed: true },
-      { id: 'g7', text: 'Realização de quiz gamificado no Portal do Aluno', completed: false }
-    ],
-    startDate: '2026-09-20',
-    targetDate: '2026-10-30',
-    responsibleTeacher: 'Prof. Carlos Andrade',
-    logs: [
-      { id: 'l3', date: '20/09/2026', author: 'Prof. Carlos', note: 'Lucas tem demonstrado esforço, mas precisa consolidar o conceito de MMC e frações equivalentes.' }
-    ]
-  },
-  {
-    id: 'plan-3',
-    studentId: 6,
-    studentName: 'João Pedro',
-    studentAvatar: '',
-    studentClass: 'Turma 5B',
-    title: 'Organização da Rotina de Estudos e Tutoria de Pares',
-    type: 'Tutoria de Pares',
-    priority: 'Baixa',
-    status: 'Concluído',
-    diagnostic: 'Desorganização com prazos de entrega e cadernos incompletos. Potencial cognitivo preservado.',
-    goals: [
-      { id: 'g8', text: 'Dupla formada com Beatriz Almeida para monitoria solidária', completed: true },
-      { id: 'g9', text: 'Preenchimento do planner diário escolar', completed: true },
-      { id: 'g10', text: 'Supervisão semanal com o professor regente', completed: true }
-    ],
-    startDate: '2026-08-10',
-    targetDate: '2026-09-18',
-    responsibleTeacher: 'Prof. Carlos Andrade',
-    logs: [
-      { id: 'l4', date: '18/09/2026', author: 'Prof. Carlos', note: 'Objetivos alcançados com sucesso. João Pedro melhorou notas para média 7.0 e regularizou cadernos.' }
-    ]
-  }
-];
+// Sem planos fictícios em produção — dados carregados exclusivamente do Supabase
+const DEFAULT_INTERVENTIONS: InterventionPlan[] = [];
 
 export const TeacherInterventionPlan: React.FC<TeacherInterventionPlanProps> = ({
   students,
@@ -138,17 +67,7 @@ export const TeacherInterventionPlan: React.FC<TeacherInterventionPlanProps> = (
   const [isSaving, setIsSaving] = useState(false);
   const [internalStudents, setInternalStudents] = useState<any[]>(students);
 
-  const [plans, setPlans] = useState<InterventionPlan[]>(() => {
-    const saved = localStorage.getItem('gestao360_interventions');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Erro ao ler gestao360_interventions:', e);
-      }
-    }
-    return DEFAULT_INTERVENTIONS;
-  });
+  const [plans, setPlans] = useState<InterventionPlan[]>([]);
 
   // Keep internalStudents synced
   useEffect(() => {
@@ -200,12 +119,12 @@ export const TeacherInterventionPlan: React.FC<TeacherInterventionPlanProps> = (
             ],
             startDate: p.created_at ? p.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
             targetDate: p.deadline || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-            responsibleTeacher: localStorage.getItem('gestao360_teacher_name') || 'Prof. Carlos Andrade',
+            responsibleTeacher: localStorage.getItem('gestao360_teacher_name') || 'Educador(a)',
             logs: [
               {
                 id: `l-${p.id}`,
                 date: p.created_at ? new Date(p.created_at).toLocaleDateString('pt-BR') : new Date().toLocaleDateString('pt-BR'),
-                author: localStorage.getItem('gestao360_teacher_name') || 'Prof. Carlos Andrade',
+                author: localStorage.getItem('gestao360_teacher_name') || 'Educador(a)',
                 note: `Plano de intervenção (${p.difficulty_type}) registrado no banco Supabase.`
               }
             ]

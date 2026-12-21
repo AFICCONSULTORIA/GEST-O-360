@@ -6,11 +6,23 @@ import {
 import { 
   AnnouncementRecord, 
   getFamilyAnnouncements, 
-  createAnnouncement 
+  createAnnouncement,
+  getEnrollments
 } from '../../../lib/api/education';
 
-export const SchoolAnnouncementsManager: React.FC = () => {
+interface SchoolAnnouncementsManagerProps {
+  institutionId?: string;
+  allowedClasses?: string[];
+  defaultAuthorName?: string;
+}
+
+export const SchoolAnnouncementsManager: React.FC<SchoolAnnouncementsManagerProps> = ({
+  institutionId,
+  allowedClasses,
+  defaultAuthorName
+}) => {
   const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+  const [availableClasses, setAvailableClasses] = useState<string[]>(allowedClasses || []);
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -21,7 +33,7 @@ export const SchoolAnnouncementsManager: React.FC = () => {
   const [category, setCategory] = useState<'geral' | 'reuniao' | 'urgente' | 'falta'>('geral');
   const [targetClass, setTargetClass] = useState<string>('Todas');
   const [authorName, setAuthorName] = useState(() => {
-    return localStorage.getItem('gestao360_teacher_name') || 'Coordenação Pedagógica';
+    return defaultAuthorName || localStorage.getItem('gestao360_teacher_name') || 'Coordenação Pedagógica';
   });
 
   // Toast
@@ -34,7 +46,7 @@ export const SchoolAnnouncementsManager: React.FC = () => {
   const loadAnnouncements = async () => {
     setIsLoading(true);
     try {
-      const data = await getFamilyAnnouncements();
+      const data = await getFamilyAnnouncements(undefined, undefined, institutionId);
       setAnnouncements(data);
     } catch (err) {
       console.error('Erro ao carregar comunicados:', err);
@@ -44,8 +56,28 @@ export const SchoolAnnouncementsManager: React.FC = () => {
   };
 
   useEffect(() => {
-    loadAnnouncements();
-  }, []);
+    void loadAnnouncements();
+  }, [institutionId]);
+
+  useEffect(() => {
+    if (allowedClasses && allowedClasses.length > 0) {
+      setAvailableClasses(allowedClasses);
+      return;
+    }
+    let active = true;
+    getEnrollments(institutionId ? { institutionId } : undefined)
+      .then((list) => {
+        if (!active) return;
+        const set = new Set<string>(list.map((e) => e.class_name).filter(Boolean));
+        setAvailableClasses(Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR')));
+      })
+      .catch(() => {
+        // mantém lista atual
+      });
+    return () => {
+      active = false;
+    };
+  }, [institutionId, allowedClasses]);
 
   const handleCreateAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,6 +89,7 @@ export const SchoolAnnouncementsManager: React.FC = () => {
     setIsSaving(true);
     try {
       const created = await createAnnouncement({
+        institution_id: institutionId,
         title: title.trim(),
         content: content.trim(),
         category,
@@ -221,10 +254,11 @@ export const SchoolAnnouncementsManager: React.FC = () => {
                     className="w-full px-3 py-3 bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-2xl text-xs font-bold text-neutral-900 dark:text-white focus:outline-none focus:border-indigo-500"
                   >
                     <option value="Todas">Toda a Escola (Geral)</option>
-                    <option value="1º Ano A">1º Ano A</option>
-                    <option value="4º Ano A">4º Ano A</option>
-                    <option value="5º Ano B">5º Ano B</option>
-                    <option value="Berçário II">Berçário II</option>
+                    {availableClasses.map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

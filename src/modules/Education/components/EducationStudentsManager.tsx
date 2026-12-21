@@ -13,11 +13,19 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
-  CloudUpload
+  CloudUpload,
+  KeyRound
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { formatCPF, validateCPF } from '../../../lib/masks';
 import { showToast } from '../../../components/ui/Toast';
+import { GuardianActivationModal } from './GuardianActivationModal';
+import {
+  EDUCATION_SHIFTS,
+  EduClassRecord,
+  EduSchoolRecord,
+  schoolStructureService
+} from '../services/schoolStructureService';
 import {
   EducationStudentRecord,
   downloadStudentsTemplateExcel,
@@ -61,8 +69,11 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
   const storageKey = `gestao360_edu_students_${institutionId}`;
 
   const [students, setStudents] = useState<EducationStudentRecord[]>([]);
+  const [schools, setSchools] = useState<EduSchoolRecord[]>([]);
+  const [eduClasses, setEduClasses] = useState<EduClassRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [schoolFilter, setSchoolFilter] = useState<string>('Todas');
   const [classFilter, setClassFilter] = useState<string>('Todas');
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -72,13 +83,56 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [localOnlyCount, setLocalOnlyCount] = useState(0);
   const [cloudErrorMsg, setCloudErrorMsg] = useState<string | null>(null);
+  const [activationTargets, setActivationTargets] = useState<EducationStudentRecord[] | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+
+  const syncEnrollmentsForStudents = async (records: EducationStudentRecord[]) => {
+    const valid = records.filter((r) => r.id && r.class_name && r.class_name !== 'Sem Turma');
+    if (valid.length === 0) return;
+    const currentYear = new Date().getFullYear();
+    const studentIds = valid.map((r) => r.id);
+    try {
+      const { data: existing } = await supabase
+        .from('education_enrollments')
+        .select('student_id')
+        .eq('institution_id', institutionId)
+        .eq('academic_year', currentYear)
+        .in('student_id', studentIds);
+
+      const existingIds = new Set((existing || []).map((row: { student_id?: string }) => String(row.student_id)));
+      const missing = valid.filter((r) => !existingIds.has(r.id));
+      if (missing.length === 0) return;
+
+      const toInsert = missing.map((r) => ({
+        institution_id: institutionId,
+        student_id: r.id,
+        student_name: r.name,
+        school_id: r.school_id || null,
+        school_name: r.school_name || institutionName,
+        class_id: r.class_id || null,
+        class_name: r.class_name,
+        shift: r.shift || 'Matutino',
+        academic_year: currentYear,
+        status: 'matriculado'
+      }));
+
+      for (let i = 0; i < toInsert.length; i += 200) {
+        await supabase.from('education_enrollments').insert(toInsert.slice(i, i + 200));
+      }
+    } catch {
+      // Melhor esforço: não bloqueia cadastro principal se matrícula já existir ou schema diferir
+    }
+  };
 
   const [form, setForm] = useState({
     name: '',
     cpf: '',
     birth_date: '',
-    class_name: ''
+    school_id: '',
+    school_name: '',
+    class_id: '',
+    class_name: '',
+    shift: 'Matutino'
   });
 
   const loadStudents = async () => {
@@ -87,12 +141,19 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
     let loaded: EducationStudentRecord[] = [];
     let dbHadRows = false;
     try {
-      const { data, error } = await supabase
-        .from('education_students')
-        .select('id, institution_id, name, cpf, birth_date, class_name, enrollment_code')
-        .eq('institution_id', institutionId)
-        .order('name')
-        .range(0, 4999);
+      const [schoolList, classList, studentsRes] = await Promise.all([
+        schoolStructureService.listSchools(institutionId),
+        schoolStructureService.listClasses(institutionId),
+        supabase
+          .from('education_students')
+          .select('id, institution_id, name, cpf, birth_date, school_id, school_name, class_id, class_name, shift, enrollment_code')
+          .eq('institution_id', institutionId)
+          .order('name')
+          .range(0, 4999)
+      ]);
+      setSchools(schoolList);
+      setEduClasses(classList);
+      const { data, error } = studentsRes;
       if (error) {
         setCloudErrorMsg(error.message);
       } else if (Array.isArray(data) && data.length > 0) {
@@ -103,7 +164,11 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
           name?: string | null;
           cpf?: string | null;
           birth_date?: string | null;
+          school_id?: string | null;
+          school_name?: string | null;
+          class_id?: string | null;
           class_name?: string | null;
+          shift?: string | null;
           enrollment_code?: string | null;
         }) => ({
           id: String(row.id || ''),
@@ -111,7 +176,11 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
           name: String(row.name || ''),
           cpf: String(row.cpf || '').replace(/\D/g, ''),
           birth_date: row.birth_date ? String(row.birth_date).slice(0, 10) : '',
+          school_id: row.school_id || null,
+          school_name: row.school_name ? String(row.school_name) : '',
+          class_id: row.class_id || null,
           class_name: String(row.class_name || 'Sem Turma'),
+          shift: row.shift ? String(row.shift) : 'Matutino',
           enrollment_code: row.enrollment_code ? String(row.enrollment_code) : undefined
         }));
       }
@@ -185,28 +254,45 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
     }
   };
 
+  const uniqueSchools = useMemo(() => {
+    const names = new Set<string>([
+      ...schools.map((s) => s.name),
+      ...students.map((s) => s.school_name || '').filter(Boolean)
+    ]);
+    return ['Todas', 'Sem Escola', ...Array.from(names).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
+  }, [schools, students]);
+
   const uniqueClasses = useMemo(() => {
-    const set = new Set<string>(students.map((s) => s.class_name).filter(Boolean));
+    const filteredBySchool =
+      schoolFilter === 'Todas'
+        ? students
+        : schoolFilter === 'Sem Escola'
+          ? students.filter((s) => !s.school_name)
+          : students.filter((s) => s.school_name === schoolFilter);
+    const set = new Set<string>(filteredBySchool.map((s) => s.class_name).filter(Boolean));
     return ['Todas', ...Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
-  }, [students]);
+  }, [students, schoolFilter]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const digits = q.replace(/\D/g, '');
     return students.filter((st) => {
+      if (schoolFilter === 'Sem Escola' && st.school_name) return false;
+      if (schoolFilter !== 'Todas' && schoolFilter !== 'Sem Escola' && st.school_name !== schoolFilter) return false;
       if (classFilter !== 'Todas' && st.class_name !== classFilter) return false;
       if (!q) return true;
       return (
         st.name.toLowerCase().includes(q) ||
+        (st.school_name || '').toLowerCase().includes(q) ||
         (st.class_name || '').toLowerCase().includes(q) ||
         (digits.length > 0 && (st.cpf || '').replace(/\D/g, '').includes(digits))
       );
     });
-  }, [students, searchQuery, classFilter]);
+  }, [students, searchQuery, schoolFilter, classFilter]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, classFilter, institutionId]);
+  }, [searchQuery, schoolFilter, classFilter, institutionId]);
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -225,17 +311,34 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
 
   const openNewModal = () => {
     setEditingStudent(null);
-    setForm({ name: '', cpf: '', birth_date: '', class_name: '' });
+    const defaultSchool = schools[0];
+    setForm({
+      name: '',
+      cpf: '',
+      birth_date: '',
+      school_id: defaultSchool?.id || '',
+      school_name: defaultSchool?.name || '',
+      class_id: '',
+      class_name: '',
+      shift: 'Matutino'
+    });
     setIsModalOpen(true);
   };
 
   const openEditModal = (st: EducationStudentRecord) => {
     setEditingStudent(st);
+    const matchedSchool =
+      schools.find((s) => s.id === st.school_id) ||
+      schools.find((s) => s.name.toLowerCase() === (st.school_name || '').toLowerCase());
     setForm({
       name: st.name,
       cpf: st.cpf ? formatCPF(st.cpf) : '',
       birth_date: st.birth_date || '',
-      class_name: st.class_name === 'Sem Turma' ? '' : st.class_name
+      school_id: matchedSchool?.id || st.school_id || '',
+      school_name: matchedSchool?.name || st.school_name || '',
+      class_id: st.class_id || '',
+      class_name: st.class_name === 'Sem Turma' ? '' : st.class_name,
+      shift: st.shift || 'Matutino'
     });
     setIsModalOpen(true);
   };
@@ -252,13 +355,25 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
       return;
     }
 
+    const matchedSchool = schools.find((s) => s.id === form.school_id);
+    const matchedClass = eduClasses.find(
+      (c) =>
+        (form.class_id && c.id === form.class_id) ||
+        (c.school_id === (matchedSchool?.id || form.school_id) &&
+          c.name.toLowerCase() === form.class_name.trim().toLowerCase())
+    );
+
     const record: EducationStudentRecord = {
       id: editingStudent?.id || crypto.randomUUID(),
       institution_id: institutionId,
       name: form.name.trim(),
       cpf: cleanCpf,
       birth_date: form.birth_date,
+      school_id: matchedSchool?.id || form.school_id || null,
+      school_name: matchedSchool?.name || form.school_name || '',
+      class_id: matchedClass?.id || null,
       class_name: form.class_name.trim(),
+      shift: matchedClass?.shift || form.shift || 'Matutino',
       enrollment_code: editingStudent?.enrollment_code || generateStudentEnrollmentCode(cleanCpf)
     };
 
@@ -277,7 +392,11 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
         name: record.name,
         cpf: record.cpf,
         birth_date: record.birth_date,
+        school_id: record.school_id || null,
+        school_name: record.school_name || null,
+        class_id: record.class_id || null,
         class_name: record.class_name,
+        shift: record.shift || 'Matutino',
         enrollment_code: record.enrollment_code,
         updated_at: new Date().toISOString()
       },
@@ -288,6 +407,8 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
       showToast(`Salvo apenas localmente (erro no banco: ${dbError.message}).`, 'warning');
       return;
     }
+
+    await syncEnrollmentsForStudents([record]);
 
     showToast(
       editingStudent ? 'Aluno atualizado no banco com sucesso!' : 'Aluno cadastrado no banco com sucesso!',
@@ -369,6 +490,7 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
           'warning'
         );
       } else {
+        await syncEnrollmentsForStudents(incoming);
         showToast(`${incoming.length} aluno(s) importado(s) e salvos no banco com sucesso!`, 'success');
       }
     } catch (err: unknown) {
@@ -437,6 +559,17 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
 
           <button
             type="button"
+            disabled={filteredStudents.length === 0}
+            onClick={() => setActivationTargets(filteredStudents)}
+            className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-neutral-950 text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-40"
+            title="Gerar e imprimir códigos de ativação do Portal da Família para os alunos listados"
+          >
+            <KeyRound size={14} />
+            <span>Códigos Pais ({filteredStudents.length})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={openNewModal}
             className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer"
           >
@@ -498,18 +631,35 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
       {/* Filtros + Tabela */}
       <div className="bg-white dark:bg-neutral-900 rounded-3xl border border-neutral-200/80 dark:border-neutral-800 p-5 sm:p-6 shadow-xs space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-8 relative">
+          <div className="md:col-span-6 relative">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar aluno por nome, CPF ou turma..."
+              placeholder="Buscar aluno por nome, CPF, escola ou turma..."
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
             />
           </div>
 
-          <div className="md:col-span-4">
+          <div className="md:col-span-3">
+            <select
+              value={schoolFilter}
+              onChange={(e) => {
+                setSchoolFilter(e.target.value);
+                setClassFilter('Todas');
+              }}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-bold"
+            >
+              {uniqueSchools.map((sc) => (
+                <option key={sc} value={sc}>
+                  {sc === 'Todas' ? 'Escola: Todas' : sc}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-3">
             <select
               value={classFilter}
               onChange={(e) => setClassFilter(e.target.value)}
@@ -531,6 +681,7 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
                 <th className="py-3 px-4">Nome do Aluno</th>
                 <th className="py-3 px-4">CPF</th>
                 <th className="py-3 px-4">Data de Nascimento</th>
+                <th className="py-3 px-4">Escola</th>
                 <th className="py-3 px-4">Turma</th>
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
@@ -538,13 +689,13 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
             <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
               {isLoading ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-neutral-400">
+                  <td colSpan={6} className="py-8 text-center text-neutral-400">
                     Carregando cadastro de alunos...
                   </td>
                 </tr>
               ) : filteredStudents.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-neutral-400">
+                  <td colSpan={6} className="py-10 text-center text-neutral-400">
                     <Users size={28} className="mx-auto mb-2 text-neutral-300" />
                     Nenhum aluno encontrado. Clique em <strong>Novo Aluno</strong> ou importe uma planilha.
                   </td>
@@ -562,6 +713,9 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
                         {formatBirthDateBR(st.birth_date)}
                       </span>
                     </td>
+                    <td className="py-3 px-4 text-neutral-600 dark:text-neutral-300 font-semibold">
+                      {st.school_name || <span className="text-amber-600 dark:text-amber-400">Não vinculada</span>}
+                    </td>
                     <td className="py-3 px-4">
                       <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
                         {st.class_name || 'Sem Turma'}
@@ -569,6 +723,14 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setActivationTargets([st])}
+                          className="p-1.5 rounded-lg text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-500/15 cursor-pointer"
+                          title="Gerar código de ativação para os pais (Portal da Família)"
+                        >
+                          <KeyRound size={14} />
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(st)}
@@ -694,21 +856,82 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
 
               <div className="sm:col-span-2">
                 <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">
+                  Unidade Escolar
+                </label>
+                <select
+                  value={form.school_id}
+                  onChange={(e) => {
+                    const sc = schools.find((s) => s.id === e.target.value);
+                    setForm({
+                      ...form,
+                      school_id: e.target.value,
+                      school_name: sc?.name || '',
+                      class_id: ''
+                    });
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm font-bold"
+                >
+                  <option value="">Selecione a escola...</option>
+                  {schools.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">
                   Turma *
                 </label>
                 <input
                   required
                   list="edu-student-classes"
                   value={form.class_name}
-                  onChange={(e) => setForm({ ...form, class_name: e.target.value })}
-                  placeholder="Ex: 5º Ano A, Pré II, Maternal I..."
+                  onChange={(e) => {
+                    const matched = eduClasses.find(
+                      (c) =>
+                        (!form.school_id || c.school_id === form.school_id) &&
+                        c.name.toLowerCase() === e.target.value.trim().toLowerCase()
+                    );
+                    setForm({
+                      ...form,
+                      class_name: e.target.value,
+                      class_id: matched?.id || '',
+                      shift: matched?.shift || form.shift
+                    });
+                  }}
+                  placeholder="Ex: 5º Ano A, Pré II..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm font-bold"
                 />
                 <datalist id="edu-student-classes">
-                  {SUGGESTED_CLASSES.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
+                  {(form.school_id
+                    ? eduClasses.filter((c) => c.school_id === form.school_id).map((c) => c.name)
+                    : eduClasses.map((c) => c.name)
+                  )
+                    .concat(SUGGESTED_CLASSES)
+                    .filter((v, i, arr) => arr.indexOf(v) === i)
+                    .map((c) => (
+                      <option key={c} value={c} />
+                    ))}
                 </datalist>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black uppercase text-neutral-500 mb-1">
+                  Turno
+                </label>
+                <select
+                  value={form.shift}
+                  onChange={(e) => setForm({ ...form, shift: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm font-bold"
+                >
+                  {EDUCATION_SHIFTS.map((sh) => (
+                    <option key={sh} value={sh}>
+                      {sh}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -720,6 +943,14 @@ export const EducationStudentsManager: React.FC<EducationStudentsManagerProps> =
             </button>
           </form>
         </div>
+      )}
+      {activationTargets && (
+        <GuardianActivationModal
+          isOpen={true}
+          onClose={() => setActivationTargets(null)}
+          students={activationTargets}
+          institutionName={institutionName}
+        />
       )}
     </div>
   );

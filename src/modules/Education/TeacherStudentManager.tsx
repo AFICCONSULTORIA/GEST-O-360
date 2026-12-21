@@ -8,7 +8,7 @@ import {
 import { generateEnrollmentCode, getTeacherStudents, TeacherStudent, assignStudentClass } from '../../lib/api/education';
 import { EducationAvatar, optimizeAvatarImage } from './components/EducationAvatar'; import { bestEffort } from '../../lib/logger';
 
-const MOCK_SUBJECTS = [
+const DEFAULT_SUBJECTS = [
   { id: 1, name: 'Matemática', color: 'bg-blue-500' },
   { id: 2, name: 'Português', color: 'bg-emerald-500' },
   { id: 3, name: 'Ciências', color: 'bg-amber-500' },
@@ -16,81 +16,95 @@ const MOCK_SUBJECTS = [
   { id: 5, name: 'Geografia', color: 'bg-purple-500' },
 ];
 
-const MOCK_CLASSES = [
-  { id: 1, name: 'Turma 4A', subjects: ['Matemática', 'Português', 'Ciências'], studentCount: 15, avgGrade: 8.5 },
-  { id: 2, name: 'Turma 5B', subjects: ['Matemática', 'Geografia'], studentCount: 12, avgGrade: 7.2 },
-];
+// Sem turmas ou alunos fictícios em produção — dados carregados exclusivamente do Supabase
+const EMPTY_CLASSES: Array<{ id: number; name: string; subjects: string[]; studentCount: number; avgGrade: number }> = [];
+const EMPTY_STUDENTS: any[] = [];
 
-const MOCK_STUDENTS = [
-  { id: 1, classId: 1, enrollmentId: 'MAR002', password: '123', name: 'Mariana Santos', email: 'mariana.santos@escola.gov.br', level: 8, xp: 2100, nextLevelXp: 2500, coins: 650, streak: 21, avatar: '', status: 'Excelente', grade: 9.5, completedTrails: 4, subjectGrades: [{ subject: 'Matemática', grade: 9.5, xp: 1100, streak: 10 }, { subject: 'Português', grade: 9.5, xp: 1000, streak: 11 }], evaluations: [{ subject: 'Matemática', bimonthly: ['A', 'A', 'A', null], absences: 2 }, { subject: 'Português', bimonthly: ['A', 'ED', 'A', null], absences: 0 }, { subject: 'Ciências', bimonthly: ['A', 'A', 'ED', null], absences: 1 }], feedback: 'Mariana demonstra excelente compreensão matemática e avançou muito na leitura neste bimestre. É colaborativa e muito participativa nas aulas.', messages: [{ sender: 'teacher', text: 'Olá Mariana, parabéns pelas ótimas notas neste bimestre!', time: '10:00' }, { sender: 'student', text: 'Muito obrigada, professor!', time: '10:15' }] },
-  { id: 2, classId: 1, enrollmentId: 'ART001', password: '123', name: 'Arthur da Silva', email: 'arthur.silva@escola.gov.br', level: 7, xp: 1850, nextLevelXp: 2000, coins: 450, streak: 12, avatar: '', status: 'Excelente', grade: 8.8, completedTrails: 3, subjectGrades: [{ subject: 'Matemática', grade: 8.8, xp: 950, streak: 5 }, { subject: 'Ciências', grade: 8.8, xp: 900, streak: 7 }], evaluations: [{ subject: 'Matemática', bimonthly: ['A', 'ED', 'A', null], absences: 1 }, { subject: 'Português', bimonthly: ['ED', 'ED', 'A', null], absences: 2 }, { subject: 'Ciências', bimonthly: ['A', 'A', 'A', null], absences: 0 }], feedback: 'Arthur é curioso e adora ciências. Melhorou bastante sua concentração nas últimas semanas.', messages: [] },
-  { id: 3, classId: 1, enrollmentId: 'LUC003', password: '123', name: 'Lucas Oliveira', email: 'lucas.oliveira@escola.gov.br', level: 5, xp: 1200, nextLevelXp: 1500, coins: 200, streak: 4, avatar: '', status: 'Atenção', grade: 6.5, completedTrails: 1, subjectGrades: [{ subject: 'Matemática', grade: 6.0, xp: 500, streak: 1 }, { subject: 'Português', grade: 7.0, xp: 700, streak: 3 }], evaluations: [{ subject: 'Matemática', bimonthly: ['ED', 'NA', 'ED', null], absences: 6 }, { subject: 'Português', bimonthly: ['ED', 'ED', 'ED', null], absences: 5 }, { subject: 'Ciências', bimonthly: ['A', 'ED', 'A', null], absences: 2 }], feedback: 'Lucas precisa de mais atenção e apoio em matemática. Tem faltado um pouco mais que o normal, o que impacta no seu ritmo.', messages: [{ sender: 'teacher', text: 'Lucas, notei que faltou nas últimas aulas. Precisa de alguma ajuda com o material?', time: '09:30' }] },
-  { id: 4, classId: 2, enrollmentId: 'ENZ004', password: '123', name: 'Enzo Costa', email: 'enzo.costa@escola.gov.br', level: 3, xp: 500, nextLevelXp: 800, coins: 50, streak: 1, avatar: '', status: 'Em Risco', grade: 4.2, completedTrails: 0, subjectGrades: [{ subject: 'Geografia', grade: 4.2, xp: 500, streak: 1 }], evaluations: [{ subject: 'Matemática', bimonthly: ['NA', 'NA', 'NA', null], absences: 12 }, { subject: 'Geografia', bimonthly: ['ED', 'NA', 'NA', null], absences: 10 }], feedback: 'Enzo está com muitas faltas, o que prejudicou severamente seu aprendizado neste bimestre. A coordenação já foi acionada para contato com os responsáveis.', messages: [] },
-  { id: 5, classId: 2, enrollmentId: 'BEA005', password: '123', name: 'Beatriz Almeida', email: 'beatriz.almeida@escola.gov.br', level: 6, xp: 1600, nextLevelXp: 2000, coins: 300, streak: 8, avatar: '', status: 'Excelente', grade: 9.0, completedTrails: 2, subjectGrades: [{ subject: 'Geografia', grade: 9.0, xp: 1600, streak: 8 }], evaluations: [{ subject: 'Matemática', bimonthly: ['A', 'A', 'A', null], absences: 0 }, { subject: 'Geografia', bimonthly: ['A', 'A', 'A', null], absences: 0 }], feedback: 'Beatriz é uma aluna exemplar. Sempre disposta a ajudar os colegas.', messages: [] },
-  { id: 6, classId: 2, enrollmentId: 'JOA006', password: '123', name: 'João Pedro', email: 'joao.pedro@escola.gov.br', level: 4, xp: 950, nextLevelXp: 1200, coins: 150, streak: 2, avatar: '', status: 'Atenção', grade: 7.0, completedTrails: 1, subjectGrades: [{ subject: 'Geografia', grade: 7.0, xp: 950, streak: 2 }], evaluations: [{ subject: 'Matemática', bimonthly: ['ED', 'ED', 'A', null], absences: 4 }, { subject: 'Geografia', bimonthly: ['A', 'ED', 'ED', null], absences: 2 }], feedback: 'João Pedro começou o ano com algumas dificuldades em se organizar, mas apresentou melhora neste último bimestre.', messages: [] },
-];
-
-export const TeacherStudentManager = () => {
-  const [classes, setClasses] = useState<any[]>(() => {
-    const saved = localStorage.getItem('gestao360_classes');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-    }
-    return MOCK_CLASSES;
-  });
-
-  const [students, setStudents] = useState(() => {
-    const saved = localStorage.getItem('gestao360_students');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        // Garante que alunos salvos tenham enrollmentId padronizado e password
-        return parsed.map((s: any, idx: number) => ({
-          ...s,
-          enrollmentId: s.enrollmentId || generateEnrollmentCode(s.name, idx + 1),
-          password: s.password || '123'
-        }));
-      } catch (e) {
-        return MOCK_STUDENTS;
-      }
-    }
-    return MOCK_STUDENTS;
-  });
-
-  const [isLoadingStudents, setIsLoadingStudents] = useState(false);
+export const TeacherStudentManager = ({ institutionId }: { institutionId?: string } = {}) => {
+  const [classes, setClasses] = useState<any[]>(EMPTY_CLASSES);
+  const [students, setStudents] = useState<any[]>(EMPTY_STUDENTS);
+  const [isLoadingStudents, setIsLoadingStudents] = useState(true);
 
   useEffect(() => {
     async function fetchStudentsFromApi() {
       setIsLoadingStudents(true);
       try {
-        const teacherId = localStorage.getItem('gestao360_teacher_id') || '00000000-0000-0000-0000-000000000001';
-        const data = await getTeacherStudents(teacherId);
-        if (data && data.length > 0) {
-          setStudents((prev: any[]) => {
-            return data.map((st, idx) => {
-              const existing = prev.find(p => String(p.id) === String(st.id) || p.enrollmentId === st.enrollmentId);
-              return {
-                ...st,
-                classId: existing?.classId || (idx % 2 === 0 ? 1 : 2),
-                className: existing?.className || (idx % 2 === 0 ? 'Turma 4A' : 'Turma 5B'),
-                password: existing?.password || '123',
-                nextLevelXp: (st.level || 1) * 300,
-                subjectGrades: existing?.subjectGrades || [{ subject: 'Matemática', grade: st.grade, xp: st.xp, streak: st.streak }],
-                evaluations: existing?.evaluations || [{ subject: 'Matemática', bimonthly: ['A', 'A', 'A', null], absences: 1 }],
-                feedback: existing?.feedback || 'Estudante com bom aproveitamento nas atividades.',
-                messages: existing?.messages || []
-              };
-            });
-          });
-        }
+        const teacherId = localStorage.getItem('gestao360_teacher_id') || '';
+        const [data, enrollments] = await Promise.all([
+          getTeacherStudents(teacherId),
+          import('../../lib/api/education').then((m) =>
+            m.getEnrollments(institutionId ? { institutionId } : undefined)
+          )
+        ]);
+
+        const enrollmentByStudent = new Map<string, { class_name: string }>();
+        (enrollments || []).forEach((e) => {
+          if (e.student_id && e.class_name) {
+            enrollmentByStudent.set(String(e.student_id), { class_name: e.class_name });
+          }
+        });
+
+        // Constrói lista real de turmas a partir das matrículas/alunos reais
+        const classNameSet = new Set<string>();
+        (enrollments || []).forEach((e) => {
+          if (e.class_name) classNameSet.add(e.class_name);
+        });
+        (data || []).forEach((st) => {
+          const cls = enrollmentByStudent.get(String(st.id))?.class_name;
+          if (cls) classNameSet.add(cls);
+        });
+
+        const sortedClassNames = Array.from(classNameSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const classIdByName = new Map<string, number>();
+        sortedClassNames.forEach((name, idx) => classIdByName.set(name, idx + 1));
+
+        const mappedStudents = (data || []).map((st) => {
+          const className = enrollmentByStudent.get(String(st.id))?.class_name || 'Sem Turma';
+          const classId = classIdByName.get(className) || 0;
+          return {
+            ...st,
+            classId,
+            className,
+            nextLevelXp: (st.level || 1) * 300,
+            subjectGrades: [{ subject: 'Geral', grade: st.grade, xp: st.xp, streak: st.streak }],
+            evaluations: [],
+            feedback: '',
+            messages: []
+          };
+        });
+
+        const builtClasses = sortedClassNames.map((name, idx) => {
+          const clsStudents = mappedStudents.filter((s) => s.className === name);
+          const avg =
+            clsStudents.length > 0
+              ? Number(
+                  (
+                    clsStudents.reduce((acc, s) => acc + Number(s.grade || 0), 0) /
+                    clsStudents.length
+                  ).toFixed(1)
+                )
+              : 0;
+          return {
+            id: idx + 1,
+            name,
+            subjects: DEFAULT_SUBJECTS.map((s) => s.name),
+            studentCount: clsStudents.length,
+            avgGrade: avg
+          };
+        });
+
+        setClasses(builtClasses);
+        setStudents(mappedStudents);
       } catch (err) {
         console.error('Erro ao buscar alunos do professor:', err);
+        setClasses([]);
+        setStudents([]);
       } finally {
         setIsLoadingStudents(false);
       }
     }
-    fetchStudentsFromApi();
-  }, []);
+    void fetchStudentsFromApi();
+  }, [institutionId]);
 
   useEffect(() => {
     try { localStorage.setItem('gestao360_classes', JSON.stringify(classes)); } catch (caughtErr) { bestEffort('localStorage quota excedida ao salvar turmas', caughtErr); }
@@ -137,7 +151,7 @@ export const TeacherStudentManager = () => {
     if (saved) {
       try { return JSON.parse(saved); } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
     }
-    return MOCK_SUBJECTS;
+    return DEFAULT_SUBJECTS;
   });
 
   useEffect(() => {
@@ -438,7 +452,7 @@ export const TeacherStudentManager = () => {
             </div>
             <div>
               <p className="text-neutral-500 font-bold text-sm">Alunos na Turma</p>
-              <h4 className="text-2xl font-black text-neutral-900 dark:text-white">{MOCK_CLASSES.find(c => c.id === selectedClassId)?.studentCount}</h4>
+              <h4 className="text-2xl font-black text-neutral-900 dark:text-white">{classes.find(c => c.id === selectedClassId)?.studentCount ?? classStudents.length}</h4>
             </div>
           </div>
           <div className="bg-white/80 dark:bg-neutral-900/80 backdrop-blur-md p-6 rounded-[24px] border border-neutral-200/50 dark:border-neutral-800/50 shadow-sm flex items-center gap-4">
@@ -447,7 +461,7 @@ export const TeacherStudentManager = () => {
             </div>
             <div>
               <p className="text-neutral-500 font-bold text-sm">Média da Turma</p>
-              <h4 className="text-2xl font-black text-neutral-900 dark:text-white">{MOCK_CLASSES.find(c => c.id === selectedClassId)?.avgGrade.toFixed(1)}</h4>
+              <h4 className="text-2xl font-black text-neutral-900 dark:text-white">{(classes.find(c => c.id === selectedClassId)?.avgGrade ?? 0).toFixed(1)}</h4>
             </div>
           </div>
           <div className="bg-white/80 dark:bg-neutral-900/80 backdrop-blur-md p-6 rounded-[24px] border border-neutral-200/50 dark:border-neutral-800/50 shadow-sm flex items-center gap-4">

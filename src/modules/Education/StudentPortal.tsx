@@ -8,7 +8,8 @@ import {
   spendCoins, 
   fetchCoursesWithProgress, 
   completeLesson, 
-  submitQuizAttempt
+  submitQuizAttempt,
+  recordStudentDailyActivity
 } from '../../lib/api/education';
 import { 
   ArrowLeft,
@@ -373,26 +374,13 @@ export const StudentPortal = ({
         }))
       }));
 
-      // Identificar turma do estudante para controle de acesso às trilhas
-      let studentClass = '';
-      const savedStudents = localStorage.getItem('gestao360_students');
-      if (savedStudents && currentStudentId) {
-        try {
-          const list = JSON.parse(savedStudents);
-          const currentStudent = list.find((s: any) => String(s.id) === String(currentStudentId) || s.enrollmentId === currentStudentId);
-          if (currentStudent) {
-            const savedClasses = localStorage.getItem('gestao360_classes');
-            if (savedClasses && currentStudent.classId) {
-              const cList = JSON.parse(savedClasses);
-              const foundC = cList.find((c: any) => c.id === currentStudent.classId);
-              if (foundC) studentClass = foundC.name;
-            }
-            if (!studentClass && currentStudent.studentClass) {
-              studentClass = currentStudent.studentClass;
-            }
-          }
-        } catch (caughtErr) { bestEffort('armazenamento local indisponível ou JSON local inválido; segue com valor padrão', caughtErr); }
-      }
+      // Identifica a turma real do estudante a partir do banco (perfil/matrícula) — sem depender de localStorage
+      const studentClass = (
+        profileData?.className ||
+        initialStudent?.class_name ||
+        localStorage.getItem('edu_student_class') ||
+        ''
+      ).trim();
 
       // Filtra apenas as trilhas destinadas à turma do aluno (ou abertas para todas)
       const allowedCourses = (!previewCourseId && studentClass)
@@ -455,9 +443,24 @@ export const StudentPortal = ({
         localStorage.setItem(`edu_activity_${currentStudentId}`, JSON.stringify(localActivity));
       }
 
+      // Sincroniza datas de atividade, escudos, inventário e avatar vindos do Supabase
+      const mergedDates =
+        profile?.activity_dates && profile.activity_dates.length > 0
+          ? profile.activity_dates
+          : localActivity.dates;
+      const mergedFreezes =
+        typeof profile?.streak_freezes === 'number'
+          ? profile.streak_freezes
+          : localActivity.freezes;
+      const mergedInventory =
+        profile?.inventory && profile.inventory.length > 0
+          ? profile.inventory
+          : localActivity.inventory;
+      const mergedAvatar = profile?.avatar_url || localActivity.avatar || '';
+
       // Calcular estado exato da ofensiva (Duolingo)
-      const streakData = calculateDuolingoStreak(localActivity.dates, localActivity.freezes);
-      const weeklyActivity = calculateWeeklyActivity(localActivity.dates);
+      const streakData = calculateDuolingoStreak(mergedDates, mergedFreezes);
+      const weeklyActivity = calculateWeeklyActivity(mergedDates);
 
       if (profile) {
         const todayStr = getLocalDateString();
@@ -475,10 +478,10 @@ export const StudentPortal = ({
           streak: currentStreak,
           hasPracticedToday,
           highestStreak: Math.max(localActivity.highestStreak || 0, currentStreak),
-          streakFreezes: streakData.freezesRemaining,
+          streakFreezes: mergedFreezes,
           weeklyActivity,
-          avatar: localActivity.avatar || prev.avatar,
-          inventory: localActivity.inventory || prev.inventory,
+          avatar: mergedAvatar || prev.avatar,
+          inventory: mergedInventory || prev.inventory,
           className: studentClass || profile.className || prev.className,
           classId: profile.classId || (studentClass?.includes('5') ? 2 : 1)
         }));
@@ -546,6 +549,21 @@ export const StudentPortal = ({
     localActivity.highestStreak = Math.max(localActivity.highestStreak || 0, newStreak);
     localActivity.freezes = newCalculation.freezesRemaining;
     localStorage.setItem(`edu_activity_${studentId}`, JSON.stringify(localActivity));
+
+    // Persiste a atividade diária e a ofensiva no Supabase (sincronizado entre dispositivos)
+    void recordStudentDailyActivity(todayStr).then((res) => {
+      if (res.success && typeof res.streak_count === 'number') {
+        setStudentData((prev) => ({
+          ...prev,
+          streak: res.streak_count ?? prev.streak,
+          streakFreezes: res.streak_freezes ?? prev.streakFreezes,
+          weeklyActivity:
+            res.activity_dates && res.activity_dates.length > 0
+              ? calculateWeeklyActivity(res.activity_dates)
+              : prev.weeklyActivity
+        }));
+      }
+    });
 
     // Sincroniza no gestao360_students (para refletir no painel do professor)
     const savedStudents = localStorage.getItem('gestao360_students');
@@ -827,7 +845,7 @@ export const StudentPortal = ({
                 weeklyActivity: studentData.weeklyActivity
               }}
               completedActivitiesStats={completedActivitiesStats}
-              onOpenTeacherChat={() => setIsChatOpen(true)}
+              onOpenTeacherChat={undefined}
             />
           </div>
         )}

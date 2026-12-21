@@ -21,7 +21,8 @@ import {
   ArrowLeft,
   Landmark,
   Briefcase,
-  Trophy
+  Trophy,
+  School
 } from 'lucide-react';
 import { EducationCrecheAdmin } from './components/EducationCrecheAdmin';
 import { EducationStaffAdmin } from './components/EducationStaffAdmin';
@@ -37,6 +38,7 @@ import { EducationEducacensoExport } from './components/EducationEducacensoExpor
 import { EducationCouncilsManager } from './components/EducationCouncilsManager';
 import { EducationEmployeesManager } from './components/EducationEmployeesManager';
 import { EducationStudentsManager } from './components/EducationStudentsManager';
+import { EducationSchoolsClassesManager } from './components/EducationSchoolsClassesManager';
 import { EducationPremiacoesManager } from './Premiacoes';
 
 interface EducationModuleProps {
@@ -46,6 +48,7 @@ interface EducationModuleProps {
 
 type EducationViewId =
   | 'home'
+  | 'escolas'
   | 'premiacoes'
   | 'matriculas'
   | 'alunos'
@@ -84,6 +87,16 @@ const EDU_GROUPS: Array<{
 ];
 
 const EDU_ITEMS: EduMenuItem[] = [
+  {
+    id: 'escolas',
+    label: 'Escolas & Turmas',
+    shortDesc: 'Cadastro oficial das unidades escolares e turmas por ano letivo',
+    icon: School,
+    group: 'gestao',
+    badge: 'BASE',
+    accentBg: 'bg-emerald-50 dark:bg-emerald-500/15',
+    accentText: 'text-emerald-600 dark:text-emerald-400'
+  },
   {
     id: 'premiacoes',
     label: 'Premiações e Reconhecimentos',
@@ -519,6 +532,21 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
 
             {/* Submódulo Ativo */}
             <AnimatePresence mode="wait">
+              {educationView === 'escolas' && (
+                <motion.div
+                  key="escolas"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.18 }}
+                >
+                  <EducationSchoolsClassesManager
+                    institutionId={currentInstitution?.id || 'inst_1'}
+                    institutionName={currentInstitution?.name}
+                  />
+                </motion.div>
+              )}
+
               {educationView === 'staff' && (
                 <motion.div
                   key="staff"
@@ -527,7 +555,7 @@ export const EducationModule: React.FC<EducationModuleProps> = ({
                   exit={{ opacity: 0, y: -10 }}
                   transition={{ duration: 0.18 }}
                 >
-                  <EducationStaffAdmin />
+                  <EducationStaffAdmin institutionId={currentInstitution?.id || 'inst_1'} />
                 </motion.div>
               )}
 

@@ -38,6 +38,7 @@ import { BoletimEscolarPDF } from './BoletimEscolarPDF';
 
 interface TeacherProficiencyEntryProps {
   onBack?: () => void;
+  institutionId?: string;
 }
 
 const BIMESTERS = [
@@ -65,11 +66,14 @@ const PEDAGOGICAL_OPINION_SUGGESTIONS = [
   'Apresenta avanços significativos na leitura e interpretação textual em relação ao período anterior.'
 ];
 
-export const TeacherProficiencyEntry: React.FC<TeacherProficiencyEntryProps> = ({ onBack }) => {
+export const TeacherProficiencyEntry: React.FC<TeacherProficiencyEntryProps> = ({
+  onBack,
+  institutionId
+}) => {
   // Dados do professor logado
-  const teacherId = localStorage.getItem('gestao360_teacher_id') || 'c1000000-0000-0000-0000-000000000001';
-  const teacherName = localStorage.getItem('gestao360_teacher_name') || 'Prof. Carlos Eduardo Silva';
-  const teacherEmail = localStorage.getItem('gestao360_teacher_email') || 'carlos.eduardo@escola.gov.br';
+  const teacherId = localStorage.getItem('gestao360_teacher_id') || '';
+  const teacherName = localStorage.getItem('gestao360_teacher_name') || 'Educador(a)';
+  const teacherEmail = localStorage.getItem('gestao360_teacher_email') || '';
   const teacherRole = localStorage.getItem('gestao360_teacher_role') || 'teacher';
 
   // Turmas e disciplinas atribuídas ao professor pelo coordenador
@@ -77,9 +81,9 @@ export const TeacherProficiencyEntry: React.FC<TeacherProficiencyEntryProps> = (
   const [assignedSubjects, setAssignedSubjects] = useState<string[]>([]);
 
   // Filtros ativos
-  const [selectedClass, setSelectedClass] = useState<string>('4º Ano A');
+  const [selectedClass, setSelectedClass] = useState<string>('');
   const [selectedSubject, setSelectedSubject] = useState<string>('Matemática');
-  const [selectedBimester, setSelectedBimester] = useState<number>(4);
+  const [selectedBimester, setSelectedBimester] = useState<number>(1);
 
   // Alunos e Lançamentos
   const [students, setStudents] = useState<EnrollmentRecord[]>([]);
@@ -116,9 +120,13 @@ export const TeacherProficiencyEntry: React.FC<TeacherProficiencyEntryProps> = (
           setAssignedClasses(found.assigned_classes);
           setSelectedClass(found.assigned_classes[0]);
         } else {
-          // Fallback para coordenadores ou professor polivalente
-          setAssignedClasses(['4º Ano A', '5º Ano B', '1º Ano A']);
-          setSelectedClass('4º Ano A');
+          // Carrega turmas reais cadastradas nas matrículas da instituição
+          const allEnrollments = await getEnrollments(institutionId ? { institutionId } : undefined);
+          const uniqueClasses = Array.from(
+            new Set(allEnrollments.map((e) => e.class_name).filter(Boolean))
+          ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+          setAssignedClasses(uniqueClasses);
+          setSelectedClass(uniqueClasses[0] || '');
         }
 
         if (found && found.assigned_subjects && found.assigned_subjects.length > 0) {
@@ -130,81 +138,35 @@ export const TeacherProficiencyEntry: React.FC<TeacherProficiencyEntryProps> = (
         }
       } catch (err) {
         console.warn('Erro ao carregar atribuições docentes:', err);
-        setAssignedClasses(['4º Ano A', '5º Ano B']);
+        setAssignedClasses([]);
         setAssignedSubjects(DEFAULT_SUBJECTS);
       }
     }
     loadTeacherProfile();
-  }, [teacherEmail, teacherId]);
+  }, [teacherEmail, teacherId, institutionId]);
 
   // 2. Carrega lista de alunos da turma selecionada e proficiências existentes
   const loadClassData = async () => {
+    if (!selectedClass) {
+      setStudents([]);
+      setEntries({});
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     try {
-      // 1. Busca matrículas da turma
-      let enrollmentsList = await getEnrollments({ class_name: selectedClass });
-      if (enrollmentsList.length === 0) {
-        // Fallback de alunos demonstrativos caso a tabela ainda não contenha registros da turma
-        enrollmentsList = [
-          {
-            id: 'b0000000-0000-0000-0000-000000000001',
-            student_id: '00000000-0000-0000-0000-000000000001',
-            student_name: 'Ana Silva',
-            class_name: selectedClass,
-            school_name: 'Escola Municipal Monteiro Lobato',
-            shift: 'Matutino',
-            academic_year: 2026,
-            status: 'matriculado'
-          },
-          {
-            id: 'b0000000-0000-0000-0000-000000000002',
-            student_id: '00000000-0000-0000-0000-000000000002',
-            student_name: 'Bruno Souza',
-            class_name: selectedClass,
-            school_name: 'Escola Municipal Monteiro Lobato',
-            shift: 'Matutino',
-            academic_year: 2026,
-            status: 'matriculado'
-          },
-          {
-            id: 'b0000000-0000-0000-0000-000000000003',
-            student_id: '00000000-0000-0000-0000-000000000003',
-            student_name: 'Carla Dias',
-            class_name: selectedClass,
-            school_name: 'Escola Municipal Monteiro Lobato',
-            shift: 'Matutino',
-            academic_year: 2026,
-            status: 'matriculado'
-          },
-          {
-            id: 'b0000000-0000-0000-0000-000000000004',
-            student_id: '00000000-0000-0000-0000-000000000004',
-            student_name: 'Diego Ramos',
-            class_name: selectedClass,
-            school_name: 'Escola Municipal Monteiro Lobato',
-            shift: 'Vespertino',
-            academic_year: 2026,
-            status: 'matriculado'
-          },
-          {
-            id: 'b0000000-0000-0000-0000-000000000005',
-            student_id: '00000000-0000-0000-0000-000000000005',
-            student_name: 'Enzo Costa',
-            class_name: selectedClass,
-            school_name: 'Escola Municipal Monteiro Lobato',
-            shift: 'Vespertino',
-            academic_year: 2026,
-            status: 'matriculado'
-          }
-        ];
-      }
+      // 1. Busca matrículas reais da turma no Supabase (sem fallback fictício)
+      const enrollmentsList = await getEnrollments({
+        class_name: selectedClass,
+        ...(institutionId ? { institutionId } : {})
+      });
       setStudents(enrollmentsList);
 
       // 2. Busca lançamentos já existentes
       const existingProfs = await getProficienciesByClass(selectedClass, selectedSubject, selectedBimester);
       const initialMap: Record<string, { proficiency_level: ProficiencyLevel; descriptive_opinion: string }> = {};
 
-      enrollmentsList.forEach((st, idx) => {
+      enrollmentsList.forEach((st) => {
         const found = existingProfs.find(p => p.enrollment_id === st.id || p.student_id === st.student_id);
         if (found) {
           initialMap[st.id] = {
@@ -212,10 +174,8 @@ export const TeacherProficiencyEntry: React.FC<TeacherProficiencyEntryProps> = (
             descriptive_opinion: found.descriptive_opinion || ''
           };
         } else {
-          // Padrão pedagógico equilibrado para novas inserções
-          const defaultLevel: ProficiencyLevel = idx === 0 ? 'avancado' : (idx === 1 ? 'adequado' : (idx === 3 ? 'basico' : 'adequado'));
           initialMap[st.id] = {
-            proficiency_level: defaultLevel,
+            proficiency_level: 'adequado',
             descriptive_opinion: ''
           };
         }

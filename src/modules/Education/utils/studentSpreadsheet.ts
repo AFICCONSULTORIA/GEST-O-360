@@ -7,7 +7,11 @@ export interface EducationStudentRecord {
   name: string;
   cpf: string;
   birth_date: string;
+  school_id?: string | null;
+  school_name?: string;
+  class_id?: string | null;
   class_name: string;
+  shift?: string;
   enrollment_code?: string;
 }
 
@@ -84,14 +88,18 @@ export async function exportStudentsToExcel(students: EducationStudentRecord[]):
     { header: 'Nome do Aluno', key: 'nome', width: 36 },
     { header: 'CPF', key: 'cpf', width: 18 },
     { header: 'Data de Nascimento', key: 'nascimento', width: 20 },
-    { header: 'Turma', key: 'turma', width: 20 }
+    { header: 'Escola', key: 'escola', width: 30 },
+    { header: 'Turma', key: 'turma', width: 18 },
+    { header: 'Turno', key: 'turno', width: 14 }
   ];
   students.forEach((st) => {
     ws.addRow({
       nome: st.name,
       cpf: st.cpf ? formatCPF(st.cpf) : '',
       nascimento: formatBirthDateBR(st.birth_date),
-      turma: st.class_name
+      escola: st.school_name || '',
+      turma: st.class_name,
+      turno: st.shift || 'Matutino'
     });
   });
   const buffer = await wb.xlsx.writeBuffer();
@@ -105,13 +113,17 @@ export async function downloadStudentsTemplateExcel(): Promise<void> {
     { header: 'Nome do Aluno', key: 'nome', width: 36 },
     { header: 'CPF', key: 'cpf', width: 18 },
     { header: 'Data de Nascimento', key: 'nascimento', width: 20 },
-    { header: 'Turma', key: 'turma', width: 20 }
+    { header: 'Escola', key: 'escola', width: 30 },
+    { header: 'Turma', key: 'turma', width: 18 },
+    { header: 'Turno', key: 'turno', width: 14 }
   ];
   ws.addRow({
     nome: 'Pedro Henrique Oliveira',
     cpf: '123.456.789-01',
     nascimento: '15/05/2016',
-    turma: '5º Ano A'
+    escola: 'E.M. São José',
+    turma: '5º Ano A',
+    turno: 'Matutino'
   });
   const buffer = await wb.xlsx.writeBuffer();
   triggerXlsxDownload(buffer, 'modelo_importacao_alunos_educacao.xlsx');
@@ -130,12 +142,21 @@ export async function parseStudentsSpreadsheet(
   );
   const existingOthers = currentStudents.filter((st) => (st.cpf || '').replace(/\D/g, '').length !== 11);
 
-  const pushRow = (rawName: unknown, rawCpf: unknown, rawBirth: unknown, rawClass: unknown) => {
+  const pushRow = (
+    rawName: unknown,
+    rawCpf: unknown,
+    rawBirth: unknown,
+    rawClass: unknown,
+    rawSchool?: unknown,
+    rawShift?: unknown
+  ) => {
     const name = String(rawName ?? '').trim();
     const digits = String(rawCpf ?? '').replace(/\D/g, '');
     const cleanCpf = digits.length > 0 && digits.length < 11 ? digits.padStart(11, '0') : digits;
     const birthIso = normalizeBirthDateToISO(rawBirth);
     const className = String(rawClass ?? '').trim() || 'Sem Turma';
+    const schoolName = String(rawSchool ?? '').trim();
+    const shift = String(rawShift ?? '').trim();
 
     if (name.length < 3 || cleanCpf.length !== 11 || !birthIso) return;
 
@@ -146,7 +167,11 @@ export async function parseStudentsSpreadsheet(
       name,
       cpf: cleanCpf,
       birth_date: birthIso,
+      school_id: existing?.school_id || null,
+      school_name: schoolName || existing?.school_name || '',
+      class_id: existing?.class_id || null,
       class_name: className !== 'Sem Turma' ? className : existing?.class_name || 'Sem Turma',
+      shift: shift || existing?.shift || 'Matutino',
       enrollment_code: existing?.enrollment_code || generateStudentEnrollmentCode(cleanCpf)
     };
     existingByCpf.set(cleanCpf, rec);
@@ -163,12 +188,21 @@ export async function parseStudentsSpreadsheet(
       const idxName = Math.max(0, headers.findIndex((h) => /nome|aluno|estudante/.test(h)));
       const idxCpf = Math.max(1, headers.findIndex((h) => /cpf|doc/.test(h)));
       const idxBirth = Math.max(2, headers.findIndex((h) => /nasc|data|dt|aniv/.test(h)));
-      const idxClass = Math.max(3, headers.findIndex((h) => /turma|s[eé]rie|ano|classe/.test(h)));
+      const idxClass = headers.findIndex((h) => /turma|s[eé]rie|ano|classe/.test(h));
+      const idxSchool = headers.findIndex((h) => /escola|unidade|cmei/.test(h));
+      const idxShift = headers.findIndex((h) => /turno|per[ií]odo/.test(h));
       const start = /nome|aluno|cpf/.test(lines[0].toLowerCase()) ? 1 : 0;
 
       for (let i = start; i < lines.length; i++) {
         const cols = lines[i].split(sep).map((c) => c.replace(/^"|"$/g, '').trim());
-        pushRow(cols[idxName], cols[idxCpf], cols[idxBirth], cols[idxClass]);
+        pushRow(
+          cols[idxName],
+          cols[idxCpf],
+          cols[idxBirth],
+          idxClass >= 0 ? cols[idxClass] : cols[3],
+          idxSchool >= 0 ? cols[idxSchool] : undefined,
+          idxShift >= 0 ? cols[idxShift] : undefined
+        );
       }
     }
   } else {
@@ -181,6 +215,8 @@ export async function parseStudentsSpreadsheet(
       let cCpf = 2;
       let cBirth = 3;
       let cClass = 4;
+      let cSchool = 0;
+      let cShift = 0;
       let hasHeader = false;
 
       ws.getRow(1).eachCell((cell, colNum) => {
@@ -194,8 +230,14 @@ export async function parseStudentsSpreadsheet(
         } else if (/nasc|data|dt|aniv/.test(h)) {
           cBirth = colNum;
           hasHeader = true;
+        } else if (/escola|unidade|cmei/.test(h)) {
+          cSchool = colNum;
+          hasHeader = true;
         } else if (/turma|s[eé]rie|ano|classe/.test(h)) {
           cClass = colNum;
+          hasHeader = true;
+        } else if (/turno|per[ií]odo/.test(h)) {
+          cShift = colNum;
           hasHeader = true;
         }
       });
@@ -207,8 +249,8 @@ export async function parseStudentsSpreadsheet(
           birthCell instanceof Date || typeof birthCell === 'number'
             ? birthCell
             : row.getCell(cBirth).text || birthCell;
-        const val = (col: number) => row.getCell(col).text || row.getCell(col).value;
-        pushRow(val(cName), val(cCpf), rawBirth, val(cClass));
+        const val = (col: number) => (col > 0 ? row.getCell(col).text || row.getCell(col).value : undefined);
+        pushRow(val(cName), val(cCpf), rawBirth, val(cClass), val(cSchool), val(cShift));
       });
     }
   }

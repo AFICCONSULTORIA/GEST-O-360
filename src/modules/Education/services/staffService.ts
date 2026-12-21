@@ -22,6 +22,7 @@ export interface StaffMember {
   phone?: string;
   subject: string;
   school: string;
+  schoolId?: string | null;
   classes?: string[];
   workloadHours?: number;
   status: StaffStatus;
@@ -40,6 +41,7 @@ interface EduStaffRow {
   phone?: string | null;
   subject?: string | null;
   school?: string | null;
+  school_id?: string | null;
   classes?: string[] | null;
   workload_hours?: number | null;
   status?: string | null;
@@ -61,6 +63,7 @@ function mapFromDb(row: EduStaffRow): StaffMember {
     phone: row.phone || '',
     subject: row.subject || 'Geral',
     school: row.school || 'Rede Municipal',
+    schoolId: row.school_id || null,
     classes: Array.isArray(row.classes) ? row.classes : [],
     workloadHours: row.workload_hours || 40,
     status: (row.status === 'leave' || row.status === 'inactive' ? row.status : 'active') as StaffStatus,
@@ -111,13 +114,19 @@ export const staffService = {
   /**
    * Obtém a lista real de educadores diretamente do Supabase (sem fallback em localStorage).
    */
-  async getStaff(): Promise<StaffMember[]> {
-    const { data, error } = await supabase
+  async getStaff(institutionId?: string): Promise<StaffMember[]> {
+    let query = supabase
       .from('edu_staff')
       .select(
-        'id, user_id, name, role, email, registration, cpf, phone, subject, school, classes, workload_hours, status, avatar, created_at'
+        'id, user_id, name, role, email, registration, cpf, phone, subject, school, school_id, classes, workload_hours, status, avatar, created_at'
       )
       .order('created_at', { ascending: false });
+
+    if (institutionId) {
+      query = query.eq('institution_id', institutionId);
+    }
+
+    const { data, error } = await query;
 
     if (error || !Array.isArray(data)) {
       if (error) reportError('staffService:getStaff', error);
@@ -148,6 +157,7 @@ export const staffService = {
           phone: data.phone || '',
           subject: data.subject,
           school: data.school,
+          school_id: data.schoolId || null,
           classes: data.classes || [],
           workload_hours: data.workloadHours || 40,
           status: data.status,
@@ -195,6 +205,7 @@ export const staffService = {
     if (updates.phone !== undefined) payload.phone = updates.phone;
     if (updates.subject !== undefined) payload.subject = updates.subject;
     if (updates.school !== undefined) payload.school = updates.school;
+    if (updates.schoolId !== undefined) payload.school_id = updates.schoolId || null;
     if (updates.classes !== undefined) payload.classes = updates.classes;
     if (updates.workloadHours !== undefined) payload.workload_hours = updates.workloadHours;
     if (updates.status !== undefined) payload.status = updates.status;

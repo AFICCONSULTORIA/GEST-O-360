@@ -87,6 +87,7 @@ export const EducationClassDiaryManager: React.FC<EducationClassDiaryManagerProp
   teacherName = 'Professor(a) Regente'
 }) => {
   const [enrollments, setEnrollments] = useState<EnrollmentRecord[]>([]);
+  const [selectedSchool, setSelectedSchool] = useState<string>('Todas');
   const [selectedClass, setSelectedClass] = useState<string>('');
   const [selectedSubject, setSelectedSubject] = useState<string>('Língua Portuguesa');
   const [lessonDate, setLessonDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
@@ -223,18 +224,32 @@ export const EducationClassDiaryManager: React.FC<EducationClassDiaryManagerProp
     };
   }, [institutionId]);
 
-  const classOptions = useMemo(() => {
+  const schoolOptions = useMemo(() => {
     const set = new Set<string>();
     enrollments.forEach((e) => {
-      if (e.class_name) set.add(e.class_name);
+      if (e.school_name) set.add(e.school_name);
     });
-    if (set.size === 0) set.add('Turma 4A');
-    return Array.from(set).sort();
+    return ['Todas', ...Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))];
   }, [enrollments]);
 
+  const classOptions = useMemo(() => {
+    const set = new Set<string>();
+    enrollments
+      .filter((e) => selectedSchool === 'Todas' || e.school_name === selectedSchool)
+      .forEach((e) => {
+        if (e.class_name) set.add(e.class_name);
+      });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [enrollments, selectedSchool]);
+
   const classStudents = useMemo(
-    () => enrollments.filter((e) => !selectedClass || e.class_name === selectedClass),
-    [enrollments, selectedClass]
+    () =>
+      enrollments.filter(
+        (e) =>
+          (selectedSchool === 'Todas' || e.school_name === selectedSchool) &&
+          (!selectedClass || e.class_name === selectedClass)
+      ),
+    [enrollments, selectedSchool, selectedClass]
   );
 
   useEffect(() => {
@@ -436,6 +451,32 @@ export const EducationClassDiaryManager: React.FC<EducationClassDiaryManagerProp
             Dados da Aula &amp; Habilidade BNCC
           </h4>
 
+          {schoolOptions.length > 1 && (
+            <div>
+              <label className="block text-[11px] font-black uppercase tracking-wider text-neutral-500 mb-1">
+                Unidade Escolar
+              </label>
+              <select
+                value={selectedSchool}
+                onChange={(e) => {
+                  const nextSchool = e.target.value;
+                  setSelectedSchool(nextSchool);
+                  const firstClass = enrollments.find(
+                    (en) => nextSchool === 'Todas' || en.school_name === nextSchool
+                  )?.class_name || '';
+                  setSelectedClass(firstClass);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm font-bold text-neutral-900 dark:text-white"
+              >
+                {schoolOptions.map((sc) => (
+                  <option key={sc} value={sc}>
+                    {sc === 'Todas' ? 'Todas as Escolas' : sc}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-black uppercase tracking-wider text-neutral-500 mb-1">
@@ -446,11 +487,15 @@ export const EducationClassDiaryManager: React.FC<EducationClassDiaryManagerProp
                 onChange={(e) => setSelectedClass(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm font-bold text-neutral-900 dark:text-white"
               >
-                {classOptions.map((cls) => (
-                  <option key={cls} value={cls}>
-                    {cls}
-                  </option>
-                ))}
+                {classOptions.length === 0 ? (
+                  <option value="">Nenhuma turma matriculada</option>
+                ) : (
+                  classOptions.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 

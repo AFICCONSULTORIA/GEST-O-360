@@ -25,18 +25,20 @@ import {
 } from 'lucide-react';
 import { staffService, StaffMember, StaffRole, StaffStatus, generateStaffRegistration } from '../services/staffService';
 import { EducationAvatar } from './EducationAvatar';
-import { VotingService } from '../services/votingService';
+import { schoolStructureService } from '../services/schoolStructureService';
 import { registerTeacherByCoordinator } from '../../../lib/api/education';
 
 export const AVAILABLE_CLASSES = ['1º Ano A', '2º Ano A', '3º Ano A', '4º Ano A', '5º Ano B', 'Berçário II', 'Maternal I', 'Maternal II'];
 export const AVAILABLE_SUBJECTS = ['Língua Portuguesa', 'Matemática', 'Ciências da Natureza', 'História', 'Geografia', 'Arte', 'Educação Física'];
 
 interface EducationStaffAdminProps {
+  institutionId?: string;
   schoolFilter?: string;
   isTeacherPortal?: boolean;
 }
 
 export const EducationStaffAdmin: React.FC<EducationStaffAdminProps> = ({ 
+  institutionId,
   schoolFilter,
   isTeacherPortal = false
 }) => {
@@ -84,11 +86,13 @@ export const EducationStaffAdmin: React.FC<EducationStaffAdminProps> = ({
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const staff = await staffService.getStaff();
+      const [staff, schools] = await Promise.all([
+        staffService.getStaff(institutionId),
+        schoolStructureService.listSchools(institutionId)
+      ]);
       setStaffList(staff);
 
-      // Carregar exclusivamente escolas reais cadastradas no sistema
-      const schools = VotingService.getSchools();
+      // Fonte única oficial: escolas cadastradas em edu_schools para o município atual
       const schoolNames = Array.from(new Set([
         ...schools.map(s => s.name),
         ...staff.map(st => st.school).filter(Boolean)

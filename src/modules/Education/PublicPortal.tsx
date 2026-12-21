@@ -11,6 +11,7 @@ import { StudentPortal } from './StudentPortal';
 import { TeacherDashboard } from './TeacherDashboard';
 import { TeddyLoginCharacter } from './components/TeddyLoginCharacter';
 import { loginStudentViaServer } from '../../lib/api/studentPortalAuth';
+import { supabase } from '../../lib/supabase';
 import { formatCPF, validateCPF } from '../../lib/masks';
 import { bestEffort } from '../../lib/logger';
 import { staffService } from './services/staffService';
@@ -91,6 +92,8 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
   const [teacherEmail, setTeacherEmail] = useState('');
   const [teacherPassword, setTeacherPassword] = useState('');
   const [teacherLoginError, setTeacherLoginError] = useState<string | null>(null);
+  const [teacherResetInfo, setTeacherResetInfo] = useState<string | null>(null);
+  const [isSendingReset, setIsSendingReset] = useState(false);
 
   // Student Dashboard State
   const [authenticatedStudent, setAuthenticatedStudent] = useState<{
@@ -108,6 +111,95 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [quizScore, setQuizScore] = useState(0);
   const [quizFinished, setQuizFinished] = useState(false);
+
+  // Restaura sessão ativa do Supabase Auth ao recarregar a página (F5)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const user = data?.session?.user;
+        if (!user || !active) return;
+
+        if (String(user.user_metadata?.role || '').toLowerCase() === 'student') {
+          const { data: st } = await supabase
+            .from('education_students')
+            .select('id, name, enrollment_code, class_name, level, title, xp, coins, streak_count')
+            .eq('user_id', user.id)
+            .maybeSingle();
+          if (st && active) {
+            setAuthenticatedStudent({
+              id: String(st.id),
+              name: String(st.name || 'Estudante'),
+              enrollment_code: String(st.enrollment_code || ''),
+              class_name: String(st.class_name || ''),
+              level: Number(st.level || 1),
+              title: String(st.title || 'Explorador Aprendiz'),
+              xp: Number(st.xp || 0),
+              coins: Number(st.coins || 0),
+              streak: Number(st.streak_count || 0)
+            });
+            setActiveTab('student');
+          }
+          return;
+        }
+
+        const { data: staff } = await supabase
+          .from('edu_staff')
+          .select('id, name, email, role, subject, school, avatar, status')
+          .eq('user_id', user.id)
+          .maybeSingle();
+        if (staff && staff.status !== 'inactive' && active) {
+          try {
+            localStorage.setItem('gestao360_teacher_id', String(staff.id));
+            localStorage.setItem('gestao360_teacher_name', String(staff.name || 'Educador(a)'));
+            localStorage.setItem('gestao360_teacher_email', String(staff.email || ''));
+            localStorage.setItem('gestao360_teacher_role', String(staff.role || 'teacher'));
+            localStorage.setItem('gestao360_teacher_subject', String(staff.subject || 'Ensino Fundamental'));
+            localStorage.setItem('gestao360_teacher_school', String(staff.school || 'Rede Municipal'));
+            if (staff.avatar) localStorage.setItem('gestao360_teacher_photo', String(staff.avatar));
+          } catch (caughtErr) { bestEffort('PublicPortal:restoreSession localStorage', caughtErr); }
+          setActiveTab('teacher');
+        }
+      } catch (caughtErr) { bestEffort('PublicPortal:restoreSession', caughtErr); }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const handlePortalLogout = async () => {
+    try { await supabase.auth.signOut(); } catch (caughtErr) { bestEffort('PublicPortal:signOut', caughtErr); }
+    try {
+      ['edu_student_id', 'edu_student_name', 'edu_student_code', 'edu_student_class', 'gestao360_teacher_id', 'gestao360_teacher_name', 'gestao360_teacher_email', 'gestao360_teacher_role'].forEach((k) => localStorage.removeItem(k));
+    } catch (caughtErr) { bestEffort('PublicPortal:clearLocalStorage', caughtErr); }
+    setAuthenticatedStudent(null);
+    setActiveTab('home');
+  };
+
+  const handleTeacherPasswordReset = async () => {
+    const cleanEmail = teacherEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setTeacherLoginError('Digite seu e-mail profissional acima para receber o link de redefinição de senha.');
+      setTeacherResetInfo(null);
+      return;
+    }
+    setIsSendingReset(true);
+    setTeacherLoginError(null);
+    setTeacherResetInfo(null);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/educacao`
+      });
+      if (error) {
+        setTeacherLoginError('Não foi possível enviar o e-mail de redefinição. Procure a Coordenação Pedagógica.');
+      } else {
+        setTeacherResetInfo(
+          'Se o e-mail estiver cadastrado, enviamos um link de redefinição de senha para sua caixa de entrada.'
+        );
+      }
+    } finally {
+      setIsSendingReset(false);
+    }
+  };
 
   const formatBirthDateInput = (raw: string): string => {
     const digits = raw.replace(/\D/g, '').slice(0, 8);
@@ -195,7 +287,7 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
       } else if (result.error === 'INACTIVE') {
         setTeacherLoginError('Este cadastro está inativo. Procure a Secretaria de Educação.');
       } else {
-        setTeacherLoginError('Educador não encontrado! Verifique o e-mail ou cadastre-se na aba ao lado.');
+        setTeacherLoginError('Educador não encontrado! Verifique o e-mail ou solicite o cadastro à Coordenação Pedagógica.');
       }
       return;
     }
@@ -593,18 +685,20 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
               </div>
             </div>
 
-            {/* Atalho Demonstrativo Educador */}
-            <div className="space-y-2">
+            {teacherResetInfo && (
+              <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/50 rounded-2xl text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                {teacherResetInfo}
+              </div>
+            )}
+
+            <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => {
-                  setTeacherEmail('carlos.eduardo@escola.gov.br');
-                  setTeacherPassword('123');
-                  setTeacherLoginError(null);
-                }}
-                className="w-full py-2 px-3 bg-neutral-50 dark:bg-neutral-800/60 hover:bg-neutral-100 dark:hover:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded-xl text-neutral-600 dark:text-neutral-400 text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                disabled={isSendingReset}
+                onClick={() => void handleTeacherPasswordReset()}
+                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer disabled:opacity-50"
               >
-                <span>Professor Demonstrativo (carlos.eduardo@escola.gov.br · 123)</span>
+                {isSendingReset ? 'Enviando link...' : 'Esqueci minha senha'}
               </button>
             </div>
 
@@ -663,13 +757,16 @@ export const PublicEducacaoPortal = ({ darkMode, currentInstitution }: PublicEdu
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <StudentPortal
               initialStudent={authenticatedStudent || undefined}
-              onBack={() => setActiveTab('home')}
+              onBack={() => void handlePortalLogout()}
             />
           </motion.div>
         )}
         {activeTab === 'teacher' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <TeacherDashboard onBack={() => setActiveTab('home')} />
+            <TeacherDashboard
+              institutionId={currentInstitution?.id}
+              onBack={() => void handlePortalLogout()}
+            />
           </motion.div>
         )}
       </AnimatePresence>

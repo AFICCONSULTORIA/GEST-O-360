@@ -65,11 +65,34 @@ import { TeacherTrainingCenter } from './TeacherTrainingCenter';
 import { EducationStaffAdmin } from './components/EducationStaffAdmin';
 import { EducationAvatar, optimizeAvatarImage } from './components/EducationAvatar';
 import { TeacherProficiencyEntry } from './components/TeacherProficiencyEntry';
-import { getTeacherDashboardMetrics, TeacherDashboardMetrics } from '../../lib/api/education'; import { bestEffort } from '../../lib/logger';
+import { EducationClassDiaryManager } from './components/EducationClassDiaryManager';
+import { SchoolAnnouncementsManager } from './components/SchoolAnnouncementsManager';
+import { staffService } from './services/staffService';
+import { getTeacherDashboardMetrics, TeacherDashboardMetrics } from '../../lib/api/education';
+import { bestEffort } from '../../lib/logger';
 
 
-export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
-  const [activeView, setActiveView] = useState<'dashboard' | 'proficiency-entry' | 'training' | 'intervention' | 'settings' | 'support' | 'student-portal-mgmt' | 'student-mgmt' | 'profile' | 'staff-mgmt'>('dashboard');
+export const TeacherDashboard = ({
+  onBack,
+  institutionId
+}: {
+  onBack: () => void;
+  institutionId?: string;
+}) => {
+  const [activeView, setActiveView] = useState<
+    | 'dashboard'
+    | 'diary'
+    | 'announcements'
+    | 'proficiency-entry'
+    | 'training'
+    | 'intervention'
+    | 'settings'
+    | 'support'
+    | 'student-portal-mgmt'
+    | 'student-mgmt'
+    | 'profile'
+    | 'staff-mgmt'
+  >('dashboard');
   const [studioMode, setStudioMode] = useState<StudioInitialMode>('list');
   const [activeSupportTab, setActiveSupportTab] = useState<'home' | 'articles' | 'tutorials' | 'community' | 'tickets'>('home');
   const [selectedArticleCategory, setSelectedArticleCategory] = useState<string | null>(null);
@@ -109,7 +132,7 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const teacherFileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const handleSaveSettings = () => {
+  const handleSaveSettings = async () => {
     setTeacherName(formTeacherName);
     setTeacherEmail(formTeacherEmail);
     setTeacherSubject(formTeacherSubject);
@@ -118,6 +141,14 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
     localStorage.setItem('gestao360_teacher_subject', formTeacherSubject);
     localStorage.setItem('gestao360_teacher_pref_alerts', JSON.stringify(notifyRiskAlerts));
     localStorage.setItem('gestao360_teacher_pref_gcal', JSON.stringify(googleCalendarSync));
+    if (teacherId && !teacherId.startsWith('00000000-')) {
+      await staffService.updateStaff(teacherId, {
+        name: formTeacherName,
+        email: formTeacherEmail,
+        subject: formTeacherSubject,
+        avatar: teacherPhoto
+      });
+    }
     window.dispatchEvent(new CustomEvent('teacher-updated', {
       detail: {
         name: formTeacherName,
@@ -138,6 +169,9 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
       const optimized = await optimizeAvatarImage(file, 360, 0.85);
       setTeacherPhoto(optimized);
       localStorage.setItem('gestao360_teacher_photo', optimized);
+      if (teacherId && !teacherId.startsWith('00000000-')) {
+        await staffService.updateStaff(teacherId, { avatar: optimized });
+      }
       window.dispatchEvent(new CustomEvent('teacher-updated', { detail: { photo: optimized } }));
     } catch (err) {
       console.error('Erro ao processar foto do professor:', err);
@@ -147,9 +181,12 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
     }
   };
 
-  const handleResetTeacherPhoto = () => {
+  const handleResetTeacherPhoto = async () => {
     setTeacherPhoto('');
     localStorage.removeItem('gestao360_teacher_photo');
+    if (teacherId && !teacherId.startsWith('00000000-')) {
+      await staffService.updateStaff(teacherId, { avatar: '' });
+    }
     window.dispatchEvent(new CustomEvent('teacher-updated', { detail: { photo: '' } }));
   };
 
@@ -179,14 +216,14 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
   const [newMessageText, setNewMessageText] = useState('');
   const [chatStudents, setChatStudents] = useState<any[]>([]);
 
-  const LOGGED_IN_TEACHER_ID = 1; // Simulando Prof. Carlos
-  const teacherId = localStorage.getItem('gestao360_teacher_id') || '00000000-0000-0000-0000-000000000001';
+  const LOGGED_IN_TEACHER_ID = 1;
+  const teacherId = localStorage.getItem('gestao360_teacher_id') || '';
 
   const [metrics, setMetrics] = useState<TeacherDashboardMetrics>({
-    total_students: 15,
-    active_interventions: 2,
-    average_completion_rate: 84.5,
-    pending_quizzes: 3
+    total_students: 0,
+    active_interventions: 0,
+    average_completion_rate: 0,
+    pending_quizzes: 0
   });
   const [isLoadingMetrics, setIsLoadingMetrics] = useState(true);
 
@@ -537,6 +574,28 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
             <span>Turmas & Alunos</span>
           </button>
 
+          <button
+            onClick={() => {
+              setActiveView('diary');
+              setIsMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold transition-all cursor-pointer ${activeView === 'diary' ? 'bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400' : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800/50 hover:text-neutral-900 dark:hover:text-white group'}`}
+          >
+            <FileCheck size={20} className={activeView === 'diary' ? "text-sky-600 dark:text-sky-400" : "text-sky-500 group-hover:scale-110 transition-transform"} />
+            <span>Diário & Chamada</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setActiveView('announcements');
+              setIsMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold transition-all cursor-pointer ${activeView === 'announcements' ? 'bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800/50 hover:text-neutral-900 dark:hover:text-white group'}`}
+          >
+            <Bell size={20} className={activeView === 'announcements' ? "text-amber-600 dark:text-amber-400" : "text-amber-500 group-hover:scale-110 transition-transform"} />
+            <span>Comunicados Pais</span>
+          </button>
+
           <div className="px-3 pt-4 pb-1 text-[10px] font-black uppercase tracking-widest text-neutral-400">
             Acompanhamento & Gestão
           </div>
@@ -612,18 +671,40 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
       <main className="flex-1 flex flex-col min-h-[100dvh] relative overflow-x-hidden">
 
         {/* Dashboard Content */}
+        {activeView === 'diary' && (
+          <div className="p-4 md:p-8 max-w-7xl mx-auto w-full pb-24 md:pb-8">
+            <EducationClassDiaryManager
+              institutionId={institutionId}
+              teacherName={teacherName}
+            />
+          </div>
+        )}
+
+        {activeView === 'announcements' && (
+          <div className="p-4 md:p-8 max-w-7xl mx-auto w-full pb-24 md:pb-8">
+            <SchoolAnnouncementsManager
+              institutionId={institutionId}
+              defaultAuthorName={teacherName}
+            />
+          </div>
+        )}
+
         {activeView === 'proficiency-entry' && (
-          <TeacherProficiencyEntry onBack={() => setActiveView('dashboard')} />
+          <TeacherProficiencyEntry
+            onBack={() => setActiveView('dashboard')}
+            institutionId={institutionId}
+          />
         )}
 
         {activeView === 'student-portal-mgmt' && (
           <TeacherEducationManager
             initialMode={studioMode}
+            institutionId={institutionId}
           />
         )}
 
         {activeView === 'student-mgmt' && (
-          <TeacherStudentManager />
+          <TeacherStudentManager institutionId={institutionId} />
         )}
 
         {activeView === 'staff-mgmt' && (
@@ -1275,7 +1356,9 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
         {activeView === 'support' && <TeacherSupportPanel />}
       </main>
 
-      {/* Botão Flutuante de Chat Global */}
+      {/* Botão Flutuante de Chat Global — oculto no piloto escolar (chat direto desativado por enquanto) */}
+      {false && (
+      <>
       <div className="fixed bottom-6 right-6 z-[150] print:hidden">
         <div className="relative">
           <button
@@ -1423,6 +1506,8 @@ export const TeacherDashboard = ({ onBack }: { onBack: () => void }) => {
           </>
         )}
       </div>
+      </>
+      )}
 
       {/* Support Live Chat Window */}
       <div className={`fixed bottom-24 right-6 w-[350px] h-[500px] max-h-[80vh] bg-white dark:bg-neutral-900 rounded-[32px] shadow-2xl border border-neutral-200 dark:border-neutral-800 flex flex-col overflow-hidden transition-all duration-300 origin-bottom-right z-[140] print:hidden ${supportLiveChatOpen ? 'scale-100 opacity-100 translate-y-0' : 'scale-90 opacity-0 translate-y-10 pointer-events-none'}`}>

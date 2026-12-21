@@ -287,8 +287,12 @@ export interface StudentProfileData {
   coins: number;
   streak: number;
   streak_count?: number;
+  streak_freezes?: number;
+  avatar_url?: string;
+  inventory?: string[];
+  activity_dates?: string[];
   last_activity_date?: string | null;
-  achievements?: any[];
+  achievements?: unknown[];
   password?: string;
   className?: string;
   classId?: number;
@@ -319,14 +323,16 @@ export async function getStudentProfile(studentId: string): Promise<StudentProfi
     }
 
     if (!errNew && eduNew) {
-      let className = 'Turma 4A';
+      let className = String(eduNew.class_name || '').trim();
       try {
         const { data: enr } = await supabase
           .from('education_enrollments')
           .select('class_name')
           .eq('student_id', eduNew.id)
+          .order('academic_year', { ascending: false })
+          .limit(1)
           .maybeSingle();
-        if (enr?.class_name) className = enr.class_name;
+        if (enr?.class_name) className = String(enr.class_name).trim();
       } catch (caughtErr) { reportError('education:rede', caughtErr); }
 
       return {
@@ -339,6 +345,10 @@ export async function getStudentProfile(studentId: string): Promise<StudentProfi
         coins: eduNew.coins || 0,
         streak: eduNew.streak_count || eduNew.streak || 0,
         streak_count: eduNew.streak_count || 0,
+        streak_freezes: Number(eduNew.streak_freezes || 0),
+        avatar_url: eduNew.avatar_url || '',
+        inventory: Array.isArray(eduNew.inventory) ? eduNew.inventory.map(String) : [],
+        activity_dates: Array.isArray(eduNew.activity_dates) ? eduNew.activity_dates.map(String) : [],
         last_activity_date: eduNew.last_activity_date,
         className,
         classId: className.includes('5') ? 2 : 1
@@ -1268,7 +1278,7 @@ export async function assignStudentClass(params: {
         .insert({
           student_id: sUuid,
           student_name: studentName,
-          school_name: 'Escola Municipal Monteiro Lobato',
+          school_name: 'Rede Municipal de Ensino',
           class_name: className,
           shift: className.includes('5') ? 'Vespertino' : 'Matutino',
           academic_year: 2026,
@@ -1846,6 +1856,7 @@ export interface AttendanceRecord {
 
 export interface AnnouncementRecord {
   id: string;
+  institution_id?: string;
   title: string;
   content: string;
   category: 'geral' | 'reuniao' | 'urgente' | 'falta' | string;
@@ -2057,6 +2068,9 @@ export interface ClassAttendanceSheetData {
  */
 export async function getEnrollments(filters?: { 
   class_name?: string; 
+  school_id?: string;
+  school_name?: string;
+  class_id?: string;
   status?: string; 
   academic_year?: number;
   institutionId?: string;
@@ -2071,6 +2085,15 @@ export async function getEnrollments(filters?: {
     if (filters?.institutionId) {
       query = query.eq('institution_id', filters.institutionId);
     }
+    if (filters?.school_id) {
+      query = query.eq('school_id', filters.school_id);
+    }
+    if (filters?.school_name && filters.school_name !== 'Todas') {
+      query = query.eq('school_name', filters.school_name);
+    }
+    if (filters?.class_id) {
+      query = query.eq('class_id', filters.class_id);
+    }
     if (filters?.class_name && filters.class_name !== 'Todas') {
       query = query.eq('class_name', filters.class_name);
     }
@@ -2082,73 +2105,14 @@ export async function getEnrollments(filters?: {
     }
 
     const { data, error } = await query;
-    if (!error && data && data.length > 0) {
+    if (!error && Array.isArray(data)) {
       return data as EnrollmentRecord[];
     }
   } catch (err) {
     console.warn('Erro ao consultar education_enrollments no Supabase:', err);
   }
 
-  // Fallback com matrículas locais do ano 2026
-  const fallbackList: EnrollmentRecord[] = [
-    {
-      id: 'b0000000-0000-0000-0000-000000000001',
-      student_id: '00000000-0000-0000-0000-000000000001',
-      student_name: 'Ana Silva',
-      school_name: 'Escola Municipal Monteiro Lobato',
-      class_name: '4º Ano A',
-      shift: 'Matutino',
-      academic_year: 2026,
-      status: 'matriculado'
-    },
-    {
-      id: 'b0000000-0000-0000-0000-000000000002',
-      student_id: '00000000-0000-0000-0000-000000000002',
-      student_name: 'Bruno Souza',
-      school_name: 'Escola Municipal Monteiro Lobato',
-      class_name: '4º Ano A',
-      shift: 'Matutino',
-      academic_year: 2026,
-      status: 'matriculado'
-    },
-    {
-      id: 'b0000000-0000-0000-0000-000000000003',
-      student_id: '00000000-0000-0000-0000-000000000003',
-      student_name: 'Carla Dias',
-      school_name: 'Escola Municipal Monteiro Lobato',
-      class_name: '4º Ano A',
-      shift: 'Matutino',
-      academic_year: 2026,
-      status: 'matriculado'
-    },
-    {
-      id: 'b0000000-0000-0000-0000-000000000004',
-      student_id: '00000000-0000-0000-0000-000000000004',
-      student_name: 'Diego Ramos',
-      school_name: 'Escola Municipal Monteiro Lobato',
-      class_name: '5º Ano B',
-      shift: 'Vespertino',
-      academic_year: 2026,
-      status: 'matriculado'
-    },
-    {
-      id: 'b0000000-0000-0000-0000-000000000005',
-      student_id: '00000000-0000-0000-0000-000000000005',
-      student_name: 'Enzo Costa',
-      school_name: 'Escola Municipal Monteiro Lobato',
-      class_name: '5º Ano B',
-      shift: 'Vespertino',
-      academic_year: 2026,
-      status: 'matriculado'
-    }
-  ];
-
-  return fallbackList.filter(item => {
-    if (filters?.class_name && filters.class_name !== 'Todas' && item.class_name !== filters.class_name) return false;
-    if (filters?.status && filters.status !== 'Todos' && item.status !== filters.status) return false;
-    if (filters?.academic_year && item.academic_year !== filters.academic_year) return false;
-    return true;
-  });
+  return [];
 }
 
 /**
@@ -2339,7 +2303,7 @@ export async function getStudentReportCardData(
     const resolvedSchool =
       studentHint?.schoolName ||
       (typeof localStorage !== 'undefined' ? localStorage.getItem('gestao360_teacher_school') : null) ||
-      'Escola Municipal Monteiro Lobato';
+      'Rede Municipal de Ensino';
 
     enrollment = {
       id: cleanId || 'b0000000-0000-0000-0000-000000000001',
@@ -3376,6 +3340,181 @@ export async function acknowledgeFamilyAnnouncement(
     return false;
   }
 }
+
+export interface GeneratedGuardianCodeResult {
+  activation_code: string;
+  student_id: string;
+  student_name: string;
+  expires_at: string;
+}
+
+/**
+ * Gera um código de ativação de uso único (FAM-XXXX-XXXX) para o responsável
+ * ativar o acesso no Portal da Família (/familia).
+ */
+export async function generateGuardianActivationCode(params: {
+  studentId: string;
+  guardianName?: string;
+  relationship?: string;
+  validHours?: number;
+}): Promise<{ data: GeneratedGuardianCodeResult | null; error: string | null }> {
+  if (!params.studentId || !isValidUUID(params.studentId)) {
+    return { data: null, error: 'ID de aluno inválido para geração de código.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('generate_guardian_activation_code', {
+      p_student_id: params.studentId,
+      p_guardian_name: params.guardianName?.trim() || null,
+      p_relationship: params.relationship?.trim() || 'Responsável',
+      p_valid_hours: params.validHours ?? 168
+    });
+
+    if (error || !data) {
+      reportError('education:generateGuardianActivationCode', error);
+      return {
+        data: null,
+        error: error?.message || 'Não foi possível gerar o código de ativação.'
+      };
+    }
+
+    const row = data as Partial<GeneratedGuardianCodeResult>;
+    if (!row.activation_code) {
+      return { data: null, error: 'Resposta inválida ao gerar código de ativação.' };
+    }
+
+    return {
+      data: {
+        activation_code: String(row.activation_code),
+        student_id: String(row.student_id || params.studentId),
+        student_name: String(row.student_name || 'Aluno'),
+        expires_at: String(row.expires_at || '')
+      },
+      error: null
+    };
+  } catch (err) {
+    reportError('education:generateGuardianActivationCode', err);
+    return { data: null, error: 'Erro de conexão ao gerar código de ativação.' };
+  }
+}
+
+export interface StudentStorePurchaseResult {
+  success: boolean;
+  coins?: number;
+  inventory?: string[];
+  avatar_url?: string;
+  streak_freezes?: number;
+  error?: string;
+}
+
+/**
+ * Compra atômica na Loja do Aluno (avatar ou escudo de ofensiva) via RPC no Supabase.
+ */
+export async function purchaseStudentStoreItem(params: {
+  itemId: string;
+  price: number;
+  itemType: 'avatar' | 'freeze';
+  avatarUrl?: string;
+}): Promise<StudentStorePurchaseResult> {
+  try {
+    const { data, error } = await supabase.rpc('purchase_student_store_item', {
+      p_item_id: params.itemId,
+      p_price: params.price,
+      p_item_type: params.itemType,
+      p_avatar_url: params.avatarUrl || null
+    });
+
+    if (error) {
+      reportError('education:purchaseStudentStoreItem', error);
+      return { success: false, error: 'Não foi possível concluir a compra no servidor.' };
+    }
+
+    const payload = (data || {}) as StudentStorePurchaseResult;
+    return {
+      success: Boolean(payload.success),
+      coins: typeof payload.coins === 'number' ? payload.coins : undefined,
+      inventory: Array.isArray(payload.inventory) ? payload.inventory.map(String) : undefined,
+      avatar_url: typeof payload.avatar_url === 'string' ? payload.avatar_url : undefined,
+      streak_freezes: typeof payload.streak_freezes === 'number' ? payload.streak_freezes : undefined,
+      error: payload.error
+    };
+  } catch (err) {
+    reportError('education:purchaseStudentStoreItem', err);
+    return { success: false, error: 'Erro de conexão ao comprar item.' };
+  }
+}
+
+/**
+ * Equipa um avatar já presente no inventário do aluno via RPC no Supabase.
+ */
+export async function equipStudentAvatar(
+  itemId: string,
+  avatarUrl: string
+): Promise<{ success: boolean; avatar_url?: string; error?: string }> {
+  try {
+    const { data, error } = await supabase.rpc('equip_student_avatar', {
+      p_item_id: itemId,
+      p_avatar_url: avatarUrl
+    });
+
+    if (error) {
+      reportError('education:equipStudentAvatar', error);
+      return { success: false, error: 'Não foi possível atualizar o avatar.' };
+    }
+
+    const payload = (data || {}) as { success?: boolean; avatar_url?: string; error?: string };
+    return {
+      success: Boolean(payload.success),
+      avatar_url: payload.avatar_url,
+      error: payload.error
+    };
+  } catch (err) {
+    reportError('education:equipStudentAvatar', err);
+    return { success: false, error: 'Erro de conexão ao equipar avatar.' };
+  }
+}
+
+export interface DailyActivityResult {
+  success: boolean;
+  already_recorded?: boolean;
+  streak_count?: number;
+  streak_freezes?: number;
+  activity_dates?: string[];
+  last_activity_date?: string;
+  error?: string;
+}
+
+/**
+ * Registra o dia de atividade do aluno e recalcula a ofensiva no servidor.
+ */
+export async function recordStudentDailyActivity(
+  activityDate: string
+): Promise<DailyActivityResult> {
+  try {
+    const { data, error } = await supabase.rpc('record_student_daily_activity', {
+      p_activity_date: activityDate
+    });
+
+    if (error) {
+      reportError('education:recordStudentDailyActivity', error);
+      return { success: false, error: 'Não foi possível registrar atividade diária.' };
+    }
+
+    const payload = (data || {}) as DailyActivityResult;
+    return {
+      success: Boolean(payload.success),
+      already_recorded: Boolean(payload.already_recorded),
+      streak_count: typeof payload.streak_count === 'number' ? payload.streak_count : undefined,
+      streak_freezes: typeof payload.streak_freezes === 'number' ? payload.streak_freezes : undefined,
+      activity_dates: Array.isArray(payload.activity_dates) ? payload.activity_dates.map(String) : undefined,
+      last_activity_date: payload.last_activity_date,
+      error: payload.error
+    };
+  } catch (err) {
+    reportError('education:recordStudentDailyActivity', err);
+    return { success: false, error: 'Erro de conexão ao registrar ofensiva.' };
+  }
+}
+
 
 
 

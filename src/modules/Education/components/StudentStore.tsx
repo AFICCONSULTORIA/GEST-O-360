@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Store, Coins, Snowflake, User, AlertCircle, CheckCircle2, Check } from 'lucide-react';
-import { spendCoins } from '../../../lib/api/education';
+import { equipStudentAvatar, purchaseStudentStoreItem } from '../../../lib/api/education';
 
 interface StudentStoreProps {
   studentData: {
@@ -53,23 +53,45 @@ export const StudentStore: React.FC<StudentStoreProps> = ({
     }
 
     const avatarUrl = AVATAR_URLS[id] || '';
-    setStudentData((prev: any) => ({
-      ...prev,
-      coins: prev.coins - price,
-      inventory: [...prev.inventory, id],
-      avatar: avatarUrl || prev.avatar
-    }));
-
     if (studentData.id) {
-      await spendCoins(studentData.id, price);
+      const res = await purchaseStudentStoreItem({
+        itemId: id,
+        price,
+        itemType: 'avatar',
+        avatarUrl
+      });
+      if (!res.success) {
+        showToast(res.error || 'Não foi possível concluir a compra do avatar.', 'error');
+        return;
+      }
+      setStudentData((prev: any) => ({
+        ...prev,
+        coins: typeof res.coins === 'number' ? res.coins : prev.coins - price,
+        inventory: Array.isArray(res.inventory) ? res.inventory : [...prev.inventory, id],
+        avatar: res.avatar_url || avatarUrl || prev.avatar
+      }));
+    } else {
+      setStudentData((prev: any) => ({
+        ...prev,
+        coins: prev.coins - price,
+        inventory: [...prev.inventory, id],
+        avatar: avatarUrl || prev.avatar
+      }));
     }
 
     showToast('Avatar desbloqueado e equipado no seu perfil!', 'success');
   };
 
-  const handleEquipAvatar = (id: string) => {
+  const handleEquipAvatar = async (id: string) => {
     const avatarUrl = AVATAR_URLS[id];
     if (!avatarUrl) return;
+    if (studentData.id) {
+      const res = await equipStudentAvatar(id, avatarUrl);
+      if (!res.success) {
+        showToast(res.error || 'Não foi possível equipar o avatar.', 'error');
+        return;
+      }
+    }
     setStudentData((prev: any) => ({
       ...prev,
       avatar: avatarUrl
@@ -83,14 +105,27 @@ export const StudentStore: React.FC<StudentStoreProps> = ({
       return;
     }
 
-    setStudentData((prev: any) => ({
-      ...prev,
-      coins: prev.coins - price,
-      streakFreezes: prev.streakFreezes + 1
-    }));
-
     if (studentData.id) {
-      await spendCoins(studentData.id, price);
+      const res = await purchaseStudentStoreItem({
+        itemId: 'streak_freeze',
+        price,
+        itemType: 'freeze'
+      });
+      if (!res.success) {
+        showToast(res.error || 'Não foi possível adquirir o Escudo de Sequência.', 'error');
+        return;
+      }
+      setStudentData((prev: any) => ({
+        ...prev,
+        coins: typeof res.coins === 'number' ? res.coins : prev.coins - price,
+        streakFreezes: typeof res.streak_freezes === 'number' ? res.streak_freezes : prev.streakFreezes + 1
+      }));
+    } else {
+      setStudentData((prev: any) => ({
+        ...prev,
+        coins: prev.coins - price,
+        streakFreezes: prev.streakFreezes + 1
+      }));
     }
 
     showToast('Escudo de Sequência adquirido!', 'success');
