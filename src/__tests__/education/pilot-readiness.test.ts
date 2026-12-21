@@ -105,4 +105,23 @@ describe('Prontidão Escolar — Portais de Educação (Aluno, Família e Profes
     expect(staffAdminSrc).toContain('schoolStructureService.listSchools');
     expect(staffAdminSrc).not.toContain('VotingService.getSchools');
   });
+
+  it('7. RLS de menor privilégio para edu_staff isola docentes apenas nas tabelas de Educação sem GRANT TO anon', () => {
+    const staffRlsSql = fs.readFileSync(
+      path.join(ROOT, 'supabase/migrations/20261221170000_education_staff_rls_policies.sql'),
+      'utf-8'
+    );
+    const provisionSrc = fs.readFileSync(
+      path.join(ROOT, 'api/education/provision-staff-account.ts'),
+      'utf-8'
+    );
+    expect(staffRlsSql).toContain('CREATE OR REPLACE FUNCTION public.get_education_staff_institution_id');
+    expect(staffRlsSql).toContain('education_class_diary_staff_rw');
+    expect(staffRlsSql).toContain('education_attendance_staff_rw');
+    expect(staffRlsSql).toContain('education_proficiencies_staff_rw');
+    expect(staffRlsSql).toContain('education_announcements_staff_rw');
+    expect(staffRlsSql).toContain('edu_courses_staff_rw');
+    expect(staffRlsSql).not.toMatch(/GRANT\s+EXECUTE[\s\S]*?TO\s+anon/i);
+    expect(provisionSrc).toContain('edu_institution_id');
+  });
 });

@@ -246,6 +246,10 @@ export default async function handler(
         email: cleanEmail,
         password: chosenPassword,
         email_confirm: true,
+        app_metadata: {
+          role: staffRole,
+          edu_institution_id: institutionId
+        },
         user_metadata: {
           name: cleanName,
           role: staffRole,
@@ -267,7 +271,11 @@ export default async function handler(
         return;
       }
       const { error: updPassErr } = await adminClient.auth.admin.updateUserById(authUserId, {
-        password: chosenPassword
+        password: chosenPassword,
+        app_metadata: {
+          role: staffRole,
+          edu_institution_id: institutionId
+        }
       });
       if (updPassErr) {
         sendJson(res, 500, { error: 'Não foi possível atualizar a senha de acesso do educador.' });
